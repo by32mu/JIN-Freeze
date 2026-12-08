@@ -345,7 +345,7 @@ public class AppFreezeActivity extends BaseActivity {
             return;
         }
         boolean list = listView();
-        viewModeBtn.setImageResource(list ? R.drawable.ic_qp_grid : R.drawable.ic_view_list);
+        viewModeBtn.setImageResource(list ? R.drawable.ic_qp_grid_compact : R.drawable.ic_view_list);
         // 矢量图里写死的是黑色，深色模式下会看不见：这里按主题/壁纸前景色上 tint
         viewModeBtn.setImageTintList(
                 android.content.res.ColorStateList.valueOf(Ui.wpPrimary(this)));
@@ -362,7 +362,8 @@ public class AppFreezeActivity extends BaseActivity {
             return;
         }
         // 当前显示的是「点一下会切过去的那种视图」的标识：列表模式显示宫格标识，反之显示列表标识
-        float inkRight = list ? 22.0f : 21.3f;
+        // 新宫格是 2×2 圆环，右缘 x=20.25（原方块是 22.0）
+        float inkRight = list ? 20.25f : 21.3f;
         int glyphInset = Math.round(Ui.dp(this, 16) * (24f - inkRight) / 24f);
         int pad = Ui.dp(this, 27) - Ui.dp(this, 14) - Ui.dp(this, 8) - glyphInset
                 + Ui.dp(this, 8);   // 在右缘对齐的基础上整体内收（2dp + 再 6dp）
