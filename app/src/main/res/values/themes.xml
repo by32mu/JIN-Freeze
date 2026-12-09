@@ -24,8 +24,14 @@
         <item name="android:windowMinWidthMinor">@android:dimen/dialog_min_width_minor</item>
     </style>
 
-    <!-- 入口壳：启动预览/过渡帧统一深黑，避免拉起时露出白底 -->
-    <style name="Theme.Jin.Entry" parent="@android:style/Theme.Translucent.NoTitleBar">
+    <!-- 二级弹窗（关于凚 / 更新日志）出场不做淡入：窗口动画置空，
+         否则系统默认动画会让大尺寸弹窗先半透明地"弹一下"再实心 -->
+    <style name="JinNoWindowAnimation">
+        <item name="android:windowEnterAnimation">@null</item>
+        <item name="android:windowExitAnimation">@null</item>
+    </style>
+
+    <!-- 入口壳：启动预览/过渡帧统一深黑，避免拉起时露出白底 -->    <style name="Theme.Jin.Entry" parent="@android:style/Theme.Translucent.NoTitleBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@color/launch_scrim</item>
         <item name="android:backgroundDimEnabled">false</item>

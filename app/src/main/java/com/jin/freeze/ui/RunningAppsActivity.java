@@ -124,6 +124,9 @@ public class RunningAppsActivity extends JinPanelActivity {
     @Override
     protected void buildPanel(LinearLayout body) {
         useCenteredCard();
+        // 宽度刚好盖住全屏首页的搜索框：搜索框左右各留 21dp，弹窗同款宽度即可齐平
+        // （默认居中卡片 min(86%屏宽,340dp) 偏窄，盖不住搜索框）。
+        setCardWidthPx(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42));
         setPanelTitle("正在运行");
         // 标题栏右上角的放大镜（与「创建快捷方式」页同一套）：点开就地换成搜索框
         searchBar = PanelSearchBar.install(this, q -> {

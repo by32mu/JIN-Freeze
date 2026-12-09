@@ -180,6 +180,8 @@ public class PowerAuditActivity extends JinPanelActivity {
     @Override
     protected void buildPanel(LinearLayout body) {
         useCenteredCard();
+        // 卡片宽度与首页搜索框齐平（屏宽 - 42dp），与正在运行/应用详情等页面统一
+        setCardWidthPx(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42));
         setPanelTitle("耗电审计");
         // 标题栏右上角的放大镜（与「创建快捷方式」页同一套）：点开就地换成搜索框
         searchBar = PanelSearchBar.install(this, q -> {

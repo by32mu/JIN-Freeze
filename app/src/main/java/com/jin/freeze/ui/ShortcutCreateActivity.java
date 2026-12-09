@@ -85,7 +85,7 @@ public class ShortcutCreateActivity extends JinPanelActivity {
         useCenteredCard();
         setPanelTitle("创建快捷方式");
         // 与长按图标那层浮层同宽：菜单外层左右各 26dp
-        setCardWidthPx(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 52));
+        setCardWidthPx(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42));
 
         pkg = getIntent() == null ? "" : getIntent().getStringExtra(EXTRA_PKG);
         appLabel = getIntent() == null ? "" : getIntent().getStringExtra(EXTRA_LABEL);

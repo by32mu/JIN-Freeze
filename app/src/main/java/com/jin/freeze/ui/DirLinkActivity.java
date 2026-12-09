@@ -49,7 +49,7 @@ public class DirLinkActivity extends JinPanelActivity {
     protected void buildPanel(LinearLayout body) {
         useCenteredCard();
         setPanelTitle("目录关联");
-        setCardWidthPx(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 52));
+        setCardWidthPx(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42));
 
         pkg = getIntent() == null ? "" : getIntent().getStringExtra(EXTRA_PKG);
         appLabel = getIntent() == null ? "" : getIntent().getStringExtra(EXTRA_LABEL);

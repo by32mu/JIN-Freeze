@@ -9463,7 +9463,7 @@ public class FreezeListActivity extends BaseActivity {
                         | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
                 it.suspended = userId == 0 && suspended.contains(pkg);
                 it.disabled = userId == 0 && !ai.enabled;
-                it.sysOff = it.disabled && isSystemDisabled(pkg);
+                it.sysOff = it.disabled && isSystemDisabled(pkg, it.system);
                 it.hidden = hidden.contains(key);
                 // 首帧就按系统真值判断，避免「打开过的隐藏应用先闪一下雪花再消失」
                 it.hiddenOn = HideSupport.systemHiddenOne(this, pkg, userId);
@@ -12284,22 +12284,23 @@ public class FreezeListActivity extends BaseActivity {
         batchDivider(content, lineColor);
 
         // 先扫一遍选中项，看隐藏 / 冻结 / 未冻结 / 可暂停各有多少（按钮上标数量，按钮常驻）
-        int frozenCnt = 0;
-        int unfrozenCnt = 0;
-        int hiddenCnt = 0;
-        int pauseTargetCnt = 0;
+        // 「多选直接转」：按钮数 = 点了会实际处理的目标数，跟选中项当前状态无关
+        // （只排除本来就是目标态的项，免得显示一个数、点了却跳过）。
+        int frozenCnt = 0;       // 解冻目标：暂停态 + 真冻结态
+        int freezeTargetCnt = 0; // 冻结目标：运行态 + 暂停态（暂停的可转成真冻结）
+        int pauseTargetCnt = 0;  // 暂停目标：运行态 + 真冻结态（已暂停的跳过）
+        int hiddenCnt = 0;       // 取消隐藏目标
+        int hideTargetCnt = 0;   // 隐藏目标：所有非隐藏项（隐藏与冻结/暂停无关）
         for (Item it : batchTargets) {
             if (it.hidden) {
                 hiddenCnt++;
-            } else if (it.frozen) {
-                frozenCnt++;
-            } else {
-                unfrozenCnt++;
+                continue;
             }
-            // 已暂停的不再算暂停目标；冻结（停用）项算——批量暂停会先把它恢复启用态
-            if (!it.hidden && !it.suspended) {
-                pauseTargetCnt++;
-            }
+            boolean realFrozen = it.frozen && !it.suspended; // 真冻结/系统停用，暂停不算
+            if (it.frozen) frozenCnt++;
+            if (!realFrozen) freezeTargetCnt++;
+            if (!it.suspended) pauseTargetCnt++;
+            hideTargetCnt++;
         }
         // 冻结白名单：选中项全在白名单时显示「移出白名单」，否则「添加到白名单」
         boolean whiteAll = true;
@@ -12313,7 +12314,7 @@ public class FreezeListActivity extends BaseActivity {
 
         // 条目先攒成一份，列表与宫格两种排布共用同一份数据，切换只切显隐（弹窗不重建）
         final java.util.List<BatchEntry> entries = new java.util.ArrayList<>();
-        entries.add(new BatchEntry(R.drawable.ic_sc_fab_freeze, "冻结（" + unfrozenCnt + "）",
+        entries.add(new BatchEntry(R.drawable.ic_sc_fab_freeze, "冻结（" + freezeTargetCnt + "）",
                 this::batchFreeze, true, false));
         entries.add(new BatchEntry(R.drawable.ic_action_pause, "暂停（" + pauseTargetCnt + "）",
                 this::batchPause, true, false));
@@ -12324,7 +12325,7 @@ public class FreezeListActivity extends BaseActivity {
         //   此时连入口都不显示，免得点了只会报错；
         // - 「取消隐藏」只要选中项里本来就有隐藏项就必须给，否则这些应用在多选里永远摘不掉。
         if (HideSupport.modeOn(this) && HideSupport.available(this)) {
-            entries.add(new BatchEntry(R.drawable.ic_qp_eye_hidden, "隐藏（" + unfrozenCnt + "）",
+            entries.add(new BatchEntry(R.drawable.ic_qp_eye_hidden, "隐藏（" + hideTargetCnt + "）",
                     this::batchHide, true, false));
         }
         if (hideMode || hiddenCnt > 0) {
@@ -12544,8 +12545,9 @@ public class FreezeListActivity extends BaseActivity {
         List<Item> todo = new ArrayList<>();
         int whiteSkipped = 0;
         for (Item it : batchTargets) {
-            // 隐藏与冻结相互独立：冻结入口不改变隐藏项
-            if (it.frozen || it.hidden) {
+            // 「多选直接转」：隐藏项不动；真冻结（非暂停）已是目标态才跳过。
+            // 暂停态 suspended 的 frozen 也是 true，但它不是真冻结，要能转成 disable-user 冻结。
+            if (it.hidden || (it.frozen && !it.suspended)) {
                 continue;
             }
             if (isWhitelisted(it.pkg)) {
@@ -12638,8 +12640,18 @@ public class FreezeListActivity extends BaseActivity {
                                 ? "" : suspendResult.out);
                     }
                 } else {
+                    // 「暂停 → 冻结」：先撤销暂停再停用（和单选长按菜单的互换同一套）。
+                    // 不撤的话 suspend 标记还在，disable-user 后会同时顶着两个状态，
+                    // applied() 也可能被残留的暂停真值误判成成功。
+                    if (it.suspended) {
+                        SuspendSupport.unsuspend(packagePart(it.pkg), it.userId);
+                        if (it.userId == 0) {
+                            SuspendSupport.forget(this, packagePart(it.pkg));
+                        }
+                    }
                     PrivShell.Result r = execPm(it.pkg, it.userId, true);
-                    ok = applied(it.pkg, true, r);                    if (ok) {
+                    ok = applied(it.pkg, true, r);
+                    if (ok) {
                         FreezeListStore.clearRomLocked(this, packagePart(it.pkg));
                     }
                     // 停用被 ROM 拦住时，和单个冻结一样自动降级为暂停
@@ -13672,28 +13684,19 @@ public class FreezeListActivity extends BaseActivity {
         }
         final List<Item> todo = new ArrayList<>();
         int skipped = 0;
-        int notRunning = 0;
-        boolean dhizuku = DhizukuGate.only(this);
-        // 这两样按批算一次就够：桌面包名整批相同，/proc 存活表整批共用。
-        // 以前是每个选中项各查一次（resolveActivity 跨进程 + 扫一遍 /proc），
-        // 选十几个应用时点确定会先卡一下才关弹窗。
+        // 「多选直接转」：用户明确勾了要隐藏，就跟单选 hideSingle 一样隐藏选中项本身，
+        // 不再看它是不是正在运行、也不再因 frozen（暂停态也算 frozen）而跳过。
+        // 隐藏只绕开真正不能碰的：桌面、SystemUI、凚自身（白名单允许隐藏，用户明确要求）。
         final String homePkg = hide ? HideSupport.homePackage(this) : "";
-        final java.util.Set<String> runningCmds = (hide && !dhizuku)
-                ? HideSupport.runningCmds() : null;
         for (Item it : shown) {
             if (hide) {
-                if (it.frozen) {
+                // 已经是隐藏项的走「取消隐藏」，不重复隐藏
+                if (it.hidden) {
                     skipped++;
                     continue;
                 }
-                // 白名单允许隐藏（用户明确要求）：不再在这里拦截白名单
                 if (HideSupport.isProtected(this, packagePart(it.pkg), homePkg)) {
                     skipped++;
-                    continue;
-                }
-                // 一键隐藏只处理仍在运行的进程：已经退出的不需要再隐藏
-                if (!dhizuku && !HideSupport.isRunning(runningCmds, packagePart(it.pkg))) {
-                    notRunning++;
                     continue;
                 }
                 todo.add(it);
@@ -13703,7 +13706,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         if (todo.isEmpty()) {
             if (hide) {
-                FrozenTip.show(this, "没有运行中的应用需要隐藏");
+                FrozenTip.show(this, "没有可隐藏的应用");
             } else {
                 FrozenTip.show(this, "无需取消隐藏");
             }
@@ -13716,7 +13719,6 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         beginWorking();
-        final int runningN = notRunning;
         if (hide) {
             startFreezeSpin();
         } else {
@@ -13799,9 +13801,6 @@ public class FreezeListActivity extends BaseActivity {
                         .append(doneN).append(" 个应用");
                 if (failedN > 0) {
                     msg.append("，失败 ").append(failedN).append(" 个");
-                }
-                if (hide && runningN > 0) {
-                    msg.append("，").append(runningN).append(" 个未运行已跳过");
                 }
                 if (failedN > 0) {
                     Ui.smallDialog(this, action + "结果", msg + "\n\n首个失败：" + errorN, "知道了");
@@ -20447,7 +20446,7 @@ public class FreezeListActivity extends BaseActivity {
                 return;
             }
             // 首帧兜底：万一参数在 show 前没生效，这里再压一次同样的值，避免露默认位
-            applyDialogGeometry(dialog, w, root, title, defaultDialogWidth(), shadowPad);
+            applyDialogGeometry(dialog, w, root, title, homeSearchCardWidth(), shadowPad);
             // 布局落地后重新算「不侵入半屏」的最大值：半屏直接按最大值显示
             w.getDecorView().post(() -> {
                 int maxDp = openSliderMaxDp();
@@ -20469,7 +20468,7 @@ public class FreezeListActivity extends BaseActivity {
         // 在 show 之前就把坐标与高度写进窗口参数：第一帧直接落在记忆位置，不再先默认后跳
         android.view.Window pre = dialog.getWindow();
         if (pre != null) {
-            applyDialogGeometry(dialog, pre, root, title, defaultDialogWidth(), shadowPad);
+            applyDialogGeometry(dialog, pre, root, title, homeSearchCardWidth(), shadowPad);
         }
         dialog.setOnDismissListener(d -> {
             if (dialogFrameAnim != null) {
@@ -27273,7 +27272,8 @@ public class FreezeListActivity extends BaseActivity {
         int pad = Ui.dp(this, 18);
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
-        int widthPx = Math.min(Math.round(screenW * 0.86f), Ui.dp(this, 340));
+        // 与正在运行/设置页等统一：宽度刚好盖住首页搜索框（屏宽 - 42dp）
+        int widthPx = homeSearchCardWidth();
 
         // 圆角底板固定在窗口内，只有内部内容滚动，滚动时圆角不会被裁掉
         // 裁切圆角必须与底板描边同源（prompt_radius = 16dp）：写死 24dp 会把 16dp 的
@@ -27344,15 +27344,10 @@ public class FreezeListActivity extends BaseActivity {
             }
         });
         close.setFocusable(false);
-        d.show();
-        trackInfoDialog(d, key);
-        Ui.attachLiquidBg(d);
-        // 打开期间隐藏设置页；关掉（最后一个二级弹窗）后设置页自动回来
-        Ui.autoHideSettings(d);
+        // 位置必须在 show() 之前定好：先 show 再 setAttributes，窗口会先按默认居中位置
+        // 画出一帧再跳到目标位置，看着就是「弹一下才落位」（关于凚 / 更新日志原来就是这个毛病）。
+        // 阴影壳也一并提前包好，否则窗口宽度会在 show 后再变一次。
         int shadowPad = applySettingsDialogShadow(d);
-        applySettingsSurfaceAlpha(d);
-        // 内容超高时默认可能被焦点带到尾部，这里强制回到顶部
-        scroller.post(() -> scroller.scrollTo(0, 0));
         if (w != null) {
             android.view.WindowManager.LayoutParams lp = w.getAttributes();
             lp.width = widthPx + shadowPad * 2;
@@ -27360,29 +27355,67 @@ public class FreezeListActivity extends BaseActivity {
             // 顶部与设置页顶对齐（全屏即状态栏下沿），底部正好停在底栏上沿
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
             lp.y = dialogTopY - shadowPad;
+            // 先整窗透明入座：等下面那轮"按真实底栏收高度"跑完、几何彻底定下来再显形。
+            // 否则长内容的「更新日志」会先按高个子画出来、再一帧一帧收矮，看着就是弹一下。
+            lp.alpha = 0f;
             w.setAttributes(lp);
-            // 每次布局后按真实位置校正：卡片最下沿绝不越过底栏最上沿（首帧高度还没落地也管用）
-            shell.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-                if (isFinishing() || isDestroyed()) {
-                    return;
-                }
-                int limit = bottomBarTopOnScreen();
-                if (limit <= 0) {
-                    return;
-                }
-                int[] loc = new int[2];
-                shell.getLocationOnScreen(loc);
-                // 底部那圈阴影也算进去：卡片下沿 + 12dp 阴影不能越过底栏
-                int overflow = loc[1] + shell.getHeight() + shadowPad - limit;
-                if (overflow > 0) {
-                    android.view.WindowManager.LayoutParams cur = w.getAttributes();
-                    int target = Math.max(Ui.dp(this, 200), cur.height - overflow);
-                    if (target < cur.height) {
-                        cur.height = target;
-                        w.setAttributes(cur);
+            // 关掉窗口入场/退场动画：系统默认是「淡入」几百毫秒，期间底下设置页的字会透过来，
+            // 大尺寸弹窗看着就是先弹一下再出现。关掉后第一帧就是最终位置、完全不透明。
+            w.setWindowAnimations(R.style.JinNoWindowAnimation);
+        }
+        d.show();
+        trackInfoDialog(d, key);
+        Ui.attachLiquidBg(d);
+        // 打开期间隐藏设置页；关掉（最后一个二级弹窗）后设置页自动回来
+        Ui.autoHideSettings(d);
+        applySettingsSurfaceAlpha(d);
+        // 内容超高时默认可能被焦点带到尾部，这里强制回到顶部
+        scroller.post(() -> scroller.scrollTo(0, 0));
+        if (w != null) {
+            // 每次布局后按真实位置校正：卡片最下沿绝不越过底栏最上沿（首帧高度还没落地也管用）。
+            // 收高度的那几帧窗口还是透明的；等到某一轮不需要再收，才显形并摘掉监听。
+            final boolean[] revealed = {false};
+            shell.getViewTreeObserver().addOnGlobalLayoutListener(
+                    new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+                @Override
+                public void onGlobalLayout() {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
                     }
+                    int limit = bottomBarTopOnScreen();
+                    if (limit > 0) {
+                        int[] loc = new int[2];
+                        shell.getLocationOnScreen(loc);
+                        // 底部那圈阴影也算进去：卡片下沿 + 12dp 阴影不能越过底栏
+                        int overflow = loc[1] + shell.getHeight() + shadowPad - limit;
+                        if (overflow > 0) {
+                            android.view.WindowManager.LayoutParams cur = w.getAttributes();
+                            int target = Math.max(Ui.dp(FreezeListActivity.this, 200),
+                                    cur.height - overflow);
+                            if (target < cur.height) {
+                                cur.height = target;
+                                w.setAttributes(cur);
+                                return;   // 这一轮还在收，保持透明
+                            }
+                        }
+                    }
+                    revealed[0] = true;
+                    shell.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                    android.view.WindowManager.LayoutParams cur = w.getAttributes();
+                    cur.alpha = 1f;
+                    w.setAttributes(cur);
                 }
             });
+            // 兜底：万一布局一直不稳定，最迟 300ms 也要显形，绝不能留个透明弹窗
+            shell.postDelayed(() -> {
+                if (revealed[0] || isFinishing() || isDestroyed()) {
+                    return;
+                }
+                revealed[0] = true;
+                android.view.WindowManager.LayoutParams cur = w.getAttributes();
+                cur.alpha = 1f;
+                w.setAttributes(cur);
+            }, 300);
         }
     }
 
@@ -27416,7 +27449,8 @@ public class FreezeListActivity extends BaseActivity {
         addThanksSection(card, "赞赏名单",
                 new String[][]{
                         {"酷安@知岁的里昂", null},
-                        {"酷安@时迁刻星眸", null}});
+                        {"酷安@时迁刻星眸", null},
+                        {"酷安@陳阿三", null}});
         addThanksSection(card, "测试专员",
                 new String[][]{{"酷安@知岁的里昂", null}});
 
@@ -29041,8 +29075,28 @@ public class FreezeListActivity extends BaseActivity {
         return "  " + cutDiagText(s, 3000).replace("\n", "\n  ");
     }
 
-    /** 系统预置停用：enabled 设置是 DISABLED（ROM 干的），不是凚的 DISABLED_USER。 */
+    /**
+     * 「停用」标只给系统应用。
+     *
+     * <p>系统应用（含系统应用的更新包）被 ROM 预置停用时，enabled 设置是 DISABLED，
+     * 凚再怎么点也开不回来 —— 这时才挂红圈斜杠的停用标。
+     *
+     * <p>普通应用也会出现 DISABLED：用户自己在系统设置里「停用/关闭」过的就是这种，
+     * 那不是 ROM 干的、也不代表凚开不回来，挂停用标会被读成「凚弄坏了/弄不动」，
+     * 所以这里必须同时满足「系统应用」这一条（2026-12-09 用户指令）。
+     *
+     * <p>凚自己 pm disable-user 出来的是 DISABLED_USER，本来就不会走到这里（防误判红线）。
+     */
     private boolean isSystemDisabled(String pkg) {
+        return isSystemPartitionApp(pkg) && isEnabledStateDisabled(pkg);
+    }
+
+    /** 已经知道「是不是系统应用」时走这个重载，省一次 getApplicationInfo。 */
+    private boolean isSystemDisabled(String pkg, boolean systemApp) {
+        return systemApp && isEnabledStateDisabled(pkg);
+    }
+
+    private boolean isEnabledStateDisabled(String pkg) {
         try {
             return getPackageManager().getApplicationEnabledSetting(pkg)
                     == PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
@@ -29753,6 +29807,14 @@ public class FreezeListActivity extends BaseActivity {
         return Math.min(screenW - Ui.dp(this, 104), Ui.dp(this, 304));
     }
 
+    /**
+     * 首页搜索框同款宽度：屏宽 - 42dp（左右各 21dp）。
+     * 只给点名的设置页主面板、快面板、关于凚/更新日志用；其它弹窗仍走 defaultDialogWidth()。
+     */
+    private int homeSearchCardWidth() {
+        return getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42);
+    }
+
     /** 另一形态的 key：半屏加 panel_ 前缀。 */
     private String otherKey(String base) {
         return panelMode ? base : "panel_" + base;
@@ -30036,13 +30098,12 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         int width = settingsDialogWidth();
-        int screenW = getResources().getDisplayMetrics().widthPixels;
-        int centeredLeft = (screenW - width) / 2;
         int pad = applySettingsDialogShadow(d);
         w.setLayout(width + pad * 2, ViewGroup.LayoutParams.WRAP_CONTENT);
         android.view.WindowManager.LayoutParams lp = w.getAttributes();
-        int left = settingsPanelLeft >= 0 ? settingsPanelLeft : centeredLeft;
-        lp.x = left - centeredLeft;
+        // 保持自身宽度，只做屏幕居中（不再跟随设置页左边缘偏移）
+        lp.x = 0;
+        lp.gravity = Gravity.CENTER;
         w.setAttributes(lp);
         applySettingsSurfaceAlpha(d);
         applyPanelBottomLimit(d);
@@ -30202,8 +30263,8 @@ public class FreezeListActivity extends BaseActivity {
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
         float density = getResources().getDisplayMetrics().density;
-        // 宽度与设置面板完全一致
-        int width = defaultDialogWidth();
+        // 宽度与首页搜索框齐平（设置页主面板同款）
+        int width = homeSearchCardWidth();
         int shadowPad = Ui.dp(this, 12);
         int insetDp = Math.round((screenW - width) / density);
         int defaultX = (screenW - width) / 2 - shadowPad;

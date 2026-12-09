@@ -38,6 +38,8 @@ public class ShortcutListActivity extends JinPanelActivity {
     @Override
     protected void buildPanel(LinearLayout body) {
         useCenteredCard();
+        // 卡片宽度与首页搜索框齐平（屏宽 - 42dp），与正在运行/应用详情等页面统一
+        setCardWidthPx(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42));
         setPanelTitle("快捷方式列表");
 
         summaryView = Ui.text(this, "正在读取…", 12, Ui.TEXT_SECONDARY, false);
