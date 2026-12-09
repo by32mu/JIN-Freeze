@@ -9631,7 +9631,7 @@ public class FreezeListActivity extends BaseActivity {
                     // 「停用」标识只认系统真停用（enabled=false）：暂停包 enabled 仍为 true，
                     // 被 ROM 接手、其实还停在暂停的应用必须如实显示暂停标，不能挂成停用
                     it.disabled = truthOk ? disabled.contains(pkg) : (ai != null && !ai.enabled);
-                    it.sysOff = it.disabled && isSystemDisabled(pkg);
+                    it.sysOff = it.disabled && isSystemDisabled(pkg, it.system);
                     // 兜底口径：暂停包 enabled 仍为 true，必须把暂停缓存一并算进冻结态
                     it.frozen = it.disabled || it.suspended;
                     // 冻结态且该应用偏好暂停时，即便本机暂停缓存没记（如 Xposed 层暂停的），
@@ -14666,7 +14666,7 @@ public class FreezeListActivity extends BaseActivity {
                 if (failed == 0) {
                     toast("已切换 " + done + " 个应用：图标保留并变灰"
                             + (romSkipped > 0
-                            ? "（" + romSkipped + " 个由系统停用，凚无法启用）" : ""));
+                            ? "（" + romSkipped + " 个由系统停用，无法转冻结）" : ""));
                 } else if (enableFailedLastRun) {
                     // 停用态的应用必须先启用才能暂停，启用被系统拒了后面全是白做：
                     // 与其报「N 个失败」，不如直接指向开关（小米/HyperOS 的 shell 限制）

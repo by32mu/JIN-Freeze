@@ -580,7 +580,7 @@ public final class AppActionSheet {
             try {
                 if (c.getPackageManager().getApplicationEnabledSetting(pkg)
                         == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
-                    return "系统停用，凚无法启用";
+                    return "系统停用，无法转冻结/暂停";
                 }
             } catch (Throwable ignored) {
             }
