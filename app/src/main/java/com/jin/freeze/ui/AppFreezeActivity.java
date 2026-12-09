@@ -1938,7 +1938,7 @@ public class AppFreezeActivity extends BaseActivity {
             final boolean ok = cp != null && cp.code == 0;
             runOnUiThread(() -> {
                 if (ok) {
-                    ApkExportDone.show(this, dst, a.label);
+                    ApkExportDone.show(this, pkg, dst, a.label);
                 } else {
                     JinToast.show(this, "提取失败，请检查授权");
                 }

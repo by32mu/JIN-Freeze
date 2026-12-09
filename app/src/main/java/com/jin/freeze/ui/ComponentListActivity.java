@@ -31,8 +31,9 @@ import java.util.Locale;
  *
  * <p>点一行（或直接点右侧开关）停用 / 启用这枚组件：走特权通道 {@code pm disable|enable}
  * 改的是组件级 enabled 状态，不动整个应用。只有 uid=0 的通道能改（Root，或用 Root 启动的
- * Shizuku）；Shizuku 的 shell 身份与 Dhizuku 会被系统直接拒绝，标题下写明
- * 「Shizuku 只可预览，无法操作」（识别到哪个通道就写哪个）。
+ * Shizuku）；标题下按当前权限写一行：能改的写「Root可操作，请谨慎操作」/
+ * 「Shizuku(Root)可操作，请谨慎操作」，Shizuku 的 shell 身份与 Dhizuku 会被系统直接拒绝，
+ * 写「Shizuku 只可预览，无法操作」。
  *
  * <p>只读部分不需要任何特权：数据全部来自 {@link PackageManager}（含已停用的组件）。
  * 行上不另标「导出 / 未导出」和「已停用」——开关本身就是开没开的唯一表达。
@@ -115,6 +116,12 @@ public class ComponentListActivity extends JinPanelActivity {
 
         // 头部统一：图标 + 名称 + 包名，下面这行写组件数（搜索时写匹配数）
         headView = addAppHeader(body, pkg, appLabel);
+        // 2026-12-09 用户：「共 N 个组件」与「X可操作，请谨慎操作」两行整体往下移一点，
+        // 让它们和上面的图标/名称头部松开一些；给头部灰字加 6dp 上边距，下面两行跟着一起走。
+        android.widget.LinearLayout.LayoutParams hlp =
+                (android.widget.LinearLayout.LayoutParams) headView.getLayoutParams();
+        hlp.topMargin = Ui.dp(this, 6);
+        headView.setLayoutParams(hlp);
 
         // 没有可用的 uid=0 通道时先说清楚「只能看，不能改」，别让用户点了没反应
         noteView = Ui.text(this, "", 12, Ui.TEXT_SECONDARY, false);
@@ -186,13 +193,20 @@ public class ComponentListActivity extends JinPanelActivity {
         return PrivShell.rootLike();
     }
 
-    /** 开关点不动时把原因写在标题下面，别让用户以为坏了。 */
+    /** 标题下面那行说明：能改时写「可操作，请谨慎操作」，不能改时写为什么点不动。 */
     private void updateNote() {
         if (noteView == null) {
             return;
         }
         if (canToggle) {
-            noteView.setVisibility(View.GONE);
+            // 2026-12-09 用户：Root / Shizuku(Root) 能操作，也要按当前权限写明并提示谨慎。
+            String operable = PrivShell.componentOperableLabel();
+            if (!operable.isEmpty()) {
+                noteView.setText(operable + "可操作，请谨慎操作");
+                noteView.setVisibility(View.VISIBLE);
+            } else {
+                noteView.setVisibility(View.GONE);
+            }
             return;
         }
         if (!limitedLabel.isEmpty()) {

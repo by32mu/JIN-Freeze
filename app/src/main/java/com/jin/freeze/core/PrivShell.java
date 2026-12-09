@@ -221,6 +221,22 @@ public final class PrivShell {
     }
 
     /**
+     * 组件级「可操作」的通道名：Root / root 身份的 Shizuku —— 只有这两种能改组件状态，
+     * 返回名字给组件页写「X可操作，请谨慎操作」；其余通道返回空串（另走只读提示）。
+     * 2026-12-09 用户要求：能操作时也要写一行，按当前权限显示对应通道名。
+     */
+    public static String componentOperableLabel() {
+        Mode m = mode();
+        if (m == Mode.ROOT) {
+            return "Root";
+        }
+        if (m == Mode.SHIZUKU && rootLike()) {
+            return "Shizuku(Root)";
+        }
+        return "";
+    }
+
+    /**
      * 组件级操作受限的通道名：Shizuku（shell 身份）和 Dhizuku 都改不了组件状态，
      * 返回名字给页面写「只可预览，无法操作」；Root、root 身份的 Shizuku 返回空串（不提示）。
      */

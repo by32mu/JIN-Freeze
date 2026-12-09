@@ -30,22 +30,24 @@ final class ApkExportDone {
     private ApkExportDone() {
     }
 
-    static void show(final Activity act, final String path, final String name) {
+    static void show(final Activity act, final String pkg, final String path, final String name) {
         if (act == null || act.isFinishing() || TextUtils.isEmpty(path)) {
             return;
         }
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = Ui.dp(act, 18);
-        box.setPadding(pad, Ui.dp(act, 16), pad, Ui.dp(act, 8));
-        // roundAlertDialog 会把窗口底清成全透明（液态皮肤才铺色光），自绘内容得自带底板，
-        // 否则弹窗只剩几个字浮在图标上
-        // page_bg 底会跟列表底一个色、看着像没底板，这里用卡片白（夜间随主题变）
-        box.setBackgroundResource(com.jin.freeze.R.drawable.bg_card);
+        box.setPadding(pad, Ui.dp(act, 12), pad, Ui.dp(act, 8));
+        // 底板不再自绘 bg_card（白色、和别的弹窗不一致）：和功能模式弹窗一样交给
+        // Ui.roundAlertDialog 统一铺 panel 底（经典皮肤纯白卡片 / 液态玻璃各自分发）。
+        // 顶部补应用头部：图标 + 名称 + 包名，与二级页 addAppHeader 同一套观感。
+        addAppHead(act, box, pkg, name);
 
-        TextView title = Ui.text(act, "已提取「" + (TextUtils.isEmpty(name) ? "安装包" : name) + "」",
-                13, Ui.TEXT_PRIMARY, true);
-        box.addView(title);
+        TextView title = Ui.text(act, "安装包已提取", 13, Ui.TEXT_PRIMARY, true);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = Ui.dp(act, 10);
+        box.addView(title, tlp);
 
         TextView file = Ui.text(act, path, 11, Ui.TEXT_SECONDARY, false);
         file.setTextIsSelectable(true);
@@ -97,6 +99,49 @@ final class ApkExportDone {
             int sw = act.getResources().getDisplayMetrics().widthPixels;
             w.setLayout(Math.round(sw * 0.8f), ViewGroup.LayoutParams.WRAP_CONTENT);
         }
+    }
+
+    /**
+     * 应用头部：图标 + 名称 + 包名，与 {@link JinPanelActivity#addAppHeader} 同一套观感。
+     * 图标圆角方块 + 应用自身图标（取不到就留空位），下面两行名称 / 包名。
+     */
+    private static void addAppHead(Activity act, LinearLayout box, String pkg, String name) {
+        LinearLayout head = new LinearLayout(act);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        android.widget.ImageView icon = new android.widget.ImageView(act);
+        android.graphics.drawable.Drawable appIcon = null;
+        if (!TextUtils.isEmpty(pkg)) {
+            try {
+                appIcon = act.getPackageManager().getApplicationIcon(pkg);
+            } catch (Throwable ignored) {
+                // 分身 / 已卸载取不到图标，留空位，名称包名照常显示
+            }
+        }
+        if (appIcon != null) {
+            icon.setImageDrawable(appIcon);
+        } else {
+            icon.setBackgroundResource(com.jin.freeze.R.drawable.bg_menu_item);
+        }
+        head.addView(icon, new LinearLayout.LayoutParams(Ui.dp(act, 40), Ui.dp(act, 40)));
+
+        LinearLayout texts = new LinearLayout(act);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tl.leftMargin = Ui.dp(act, 10);
+        String label = TextUtils.isEmpty(name) ? (pkg == null ? "安装包" : pkg) : name;
+        TextView title = Ui.text(act, label, 14, Ui.TEXT_PRIMARY, true);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(title);
+        TextView sub = Ui.text(act, pkg == null ? "" : pkg, 11, Ui.TEXT_SECONDARY, false);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(sub);
+        head.addView(texts, tl);
+        box.addView(head);
     }
 
     /** 12sp 蓝色文字按钮，点击区给足 8dp 内边距。 */

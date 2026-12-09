@@ -15163,7 +15163,7 @@ public class FreezeListActivity extends BaseActivity {
             runOnUiThread(() -> {
                 if (ok) {
                     // 成功后给「分享 / 路径」两个直连动作，省得用户自己去 Download/凚 里翻
-                    ApkExportDone.show(this, dst, label);
+                    ApkExportDone.show(this, pkg, dst, label);
                 } else {
                     toast("提取失败：没有写入权限");
                 }
