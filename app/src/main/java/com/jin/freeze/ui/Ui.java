@@ -153,6 +153,75 @@ public final class Ui {
         b.setGravity(Gravity.CENTER);
     }
 
+    /** 胶囊下拉的选中回调：参数是选项下标。 */
+    public interface ChipPick {
+        void onPick(int index);
+    }
+
+    /**
+     * 胶囊下拉：点胶囊才展开选项，选中的一项用蓝色加粗标出。
+     * 「正在运行 / 耗电审计」上方的范围筛选与排序共用这一套，不再「点一下闷头切换」。
+     *
+     * @param labels   选项文案
+     * @param selected 当前选中下标（-1 表示无）
+     * @param onPick   选中回调，参数是下标
+     */
+    public static void showChipMenu(final View anchor, String[] labels, int selected,
+                                    final ChipPick onPick) {
+        Context c = anchor.getContext();
+        LinearLayout panel = new LinearLayout(c);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        applyDialogBg(panel);
+        // 框本身几乎不留内边距，宽度直接等于胶囊文字宽度，看起来才像「贴在上面那行字下面」
+        panel.setPadding(0, dp(c, 4), 0, dp(c, 4));
+
+        final android.widget.PopupWindow pw = new android.widget.PopupWindow(panel,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        pw.setOutsideTouchable(true);
+        pw.setElevation(dp(c, 6));
+
+        int hp = dp(c, 12);
+        int vp = dp(c, 7);
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            boolean on = i == selected;
+            TextView t = text(c, labels[i], 13, on ? BLUE : TEXT_PRIMARY, on);
+            t.setPadding(hp, vp, hp, vp);
+            t.setSingleLine(true);
+            // 左对齐：选项文字与上方胶囊文字同一条竖线
+            t.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            t.setOnClickListener(v -> {
+                pw.dismiss();
+                onPick.onPick(index);
+            });
+            panel.addView(t, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        // 先量一遍，再把每行统一成最宽那行：框是规整的矩形，文字仍左对齐
+        panel.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int maxW = 0;
+        for (int i = 0; i < panel.getChildCount(); i++) {
+            maxW = Math.max(maxW, panel.getChildAt(i).getMeasuredWidth());
+        }
+        for (int i = 0; i < panel.getChildCount(); i++) {
+            View child = panel.getChildAt(i);
+            LinearLayout.LayoutParams lp =
+                    (LinearLayout.LayoutParams) child.getLayoutParams();
+            lp.width = maxW;
+            child.setLayoutParams(lp);
+        }
+        try {
+            // 贴胶囊正下方展开，左边缘与胶囊对齐（胶囊自身 12dp 内边距 = 选项的 12dp 内边距）；
+            // 底部空间不够时系统会自动翻到上方
+            pw.showAsDropDown(anchor, 0, dp(c, 4));
+        } catch (Exception ignored) {
+        }
+    }
+
     /** 统计卡：左侧标签 + 右侧大数字。 */
     public static LinearLayout statCard(Context c, String label, TextView value, View.OnClickListener click) {
         LinearLayout card = card(c, R.drawable.bg_card);
@@ -414,6 +483,36 @@ public final class Ui {
     }
 
     /**
+     * 当前皮肤的整页背景：有「同步全局」壁纸就用壁纸，否则按皮肤/深浅取页面底渐变色。
+     * 半屏浮层页用它整页铺底，替代原来那层压暗主界面的透黑遮罩。
+     */
+    public static android.graphics.drawable.Drawable pageBg(Context c) {
+        android.graphics.drawable.Drawable wp = globalWallpaperBg(c);
+        if (wp != null) {
+            return wp;
+        }
+        boolean night = Skin.night(c);
+        int family = Skin.glassFamily(c);
+        int top, bottom;
+        if (Skin.liquidGlass(c)) {
+            top = LiquidGlassBg.bgTop(night);
+            bottom = LiquidGlassBg.bgBottom(night);
+        } else if (family >= 0) {
+            top = GlassPalettes.bgTop(family, night);
+            bottom = GlassPalettes.bgBottom(family, night);
+        } else if (Skin.classic(c)) {
+            top = ClassicBg.bgTop(night);
+            bottom = ClassicBg.bgBottom(night);
+        } else {
+            top = LiquidThemes.bgTop(Skin.theme(c), night);
+            bottom = LiquidThemes.bgBottom(Skin.theme(c), night);
+        }
+        return new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{top, bottom});
+    }
+
+    /**
      * 全应用统一的一套壁纸底：明暗度 0–100 叠黑（100 = 原图），
      * 100–200 叠白提亮（200 = 全白）；出厂 100 就是原图亮度。
      */
@@ -578,9 +677,41 @@ public final class Ui {
         hostTint(v);
     }
 
-    /** 纯色面板（浅灰白皮肤）：一块整色圆角卡片，圆角与 bg_dialog 一致。 */
-    private static void applyFlatPanelBg(View v, int color) {
+    /**
+     * 给居中卡片补一圈 1dp 边缘高光。
+     *
+     * <p>设置页的卡片底本身带细描边，勾得出轮廓；「正在运行 / 耗电审计」这类页面的底板
+     * 与页面同色（{@link #applyDialogBg} 的纯色分支），两层像素完全相同，
+     * 边界就消失了——用户看到的就是「设置页有高光、这两页没有」。
+     * 玻璃家族与光晕的面板底自带细边，这里不重复叠，避免边缘发粗。
+     */
+    public static void applyPanelEdge(View v) {
+        if (v == null) {
+            return;
+        }
         Context c = v.getContext();
+        if (Skin.glassFamily(c) >= 0 || Skin.liquidGlass(c)) {
+            return;
+        }
+        boolean night = Skin.night(c);
+        int edge = night ? 0x2EFFFFFF : 0xB8FFFFFF;
+        GradientDrawable rim = new GradientDrawable();
+        rim.setShape(GradientDrawable.RECTANGLE);
+        rim.setCornerRadius(promptRadius(c));
+        rim.setColor(Color.TRANSPARENT);
+        rim.setStroke(Math.max(1, Math.round(
+                c.getResources().getDisplayMetrics().density)), edge);
+        android.graphics.drawable.Drawable base = v.getBackground();
+        if (base == null) {
+            v.setBackground(rim);
+            return;
+        }
+        LayerDrawable ld = new LayerDrawable(new android.graphics.drawable.Drawable[]{base, rim});
+        v.setBackground(ld);
+    }
+
+    /** 纯色面板（浅灰白皮肤）：一块整色圆角卡片，圆角与 bg_dialog 一致。 */
+    private static void applyFlatPanelBg(View v, int color) {        Context c = v.getContext();
         float radius = promptRadius(c);
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.RECTANGLE);

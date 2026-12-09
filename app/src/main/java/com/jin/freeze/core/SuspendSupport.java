@@ -65,6 +65,18 @@ public final class SuspendSupport {
      * 不存在的包名会让系统界面进程崩溃（Package root does not exist!）。
      */
     public static PrivShell.Result suspend(Context c, String pkg, String label) {
+        return suspend(c, pkg, label, 0);
+    }
+
+    /**
+     * 指定用户暂停：分身（userId != 0）同样支持。
+     * 系统侧 pm suspend --user N 实测可用；root 下仍走 app_process CLI，
+     * 避免 pm 以 root 身份暂停后 suspender 记成 root、系统界面取不到资源而崩溃。
+     */
+    public static PrivShell.Result suspend(Context c, String pkg, String label, int userId) {
+        if (userId != 0) {
+            return suspendAsUser(c, pkg, label, userId);
+        }
         if (DhizukuGate.only(c)) {
             return DhizukuGate.suspend(c, pkg, label);
         }
@@ -96,13 +108,30 @@ public final class SuspendSupport {
      * 应用名可能带空格/中文，按 Base64(UTF-8) 传参，不经过 shell 引号。
      * suspender 用 CLI 默认值 com.android.shell，和 pm 命令身份一致，之后 pm unsuspend 能撤销。
      */
+    private static PrivShell.Result suspendAsUser(Context c, String pkg, String label, int userId) {
+        // Dhizuku 的 DPM 暂停只作用主用户
+        if (DhizukuGate.only(c) || AuthMode.isDhizuku(c)) {
+            return new PrivShell.Result(-1, "Dhizuku 只作用于主用户", false);
+        }
+        if (PrivShell.rootLike() && rootSuspend(c, pkg, label, userId)) {
+            return new PrivShell.Result(0, "", false);
+        }
+        // 分身没有定制弹窗通道（SuspendDialog 拿不到目标 userId），直接走 pm；
+        // suspender 是 com.android.shell，之后 pm unsuspend 能撤销
+        return PrivShell.exec(suspendCommand(pkg, label, userId), 20);
+    }
+
     private static boolean rootSuspend(Context c, String pkg, String label) {
+        return rootSuspend(c, pkg, label, 0);
+    }
+
+    private static boolean rootSuspend(Context c, String pkg, String label, int userId) {
         try {
             String b64 = Base64.encodeToString(
                     (label == null ? "" : label).getBytes(StandardCharsets.UTF_8),
                     Base64.NO_WRAP);
             PrivShell.Result r = PrivShell.exec(
-                    cliCommand(c, pkg, b64, null, null), 20);
+                    cliCommand(c, pkg, b64, null, null, userId), 20);
             if (r.code == 0 && r.out != null && r.out.contains("JIN_SUSPEND_OK")) {
                 return true;
             }
@@ -257,12 +286,16 @@ public final class SuspendSupport {
      * 所以逐个试 shell / 凚 / root（JinLite 服务以 shell 身份暂停、旧版本 CLI 以凚身份暂停）。
      */
     private static boolean rootUnsuspend(Context c, String pkg) {
+        return rootUnsuspend(c, pkg, 0);
+    }
+
+    private static boolean rootUnsuspend(Context c, String pkg, int userId) {
         for (String caller : new String[]{"com.android.shell", "com.jin.freeze", "root"}) {
-            PrivShell.Result r = PrivShell.exec(cliCommand(c, pkg, "", "u", caller), 20);
+            PrivShell.Result r = PrivShell.exec(cliCommand(c, pkg, "", "u", caller, userId), 20);
             if (r.code != 0 || r.out == null || !r.out.contains("JIN_SUSPEND_OK")) {
                 continue;
             }
-            if (!Boolean.TRUE.equals(suspendedOne(pkg))) {
+            if (!Boolean.TRUE.equals(suspendedOne(pkg, userId))) {
                 return true;
             }
         }
@@ -272,10 +305,15 @@ public final class SuspendSupport {
     /** app_process CLI 命令：CLASSPATH=<apk> app_process /system/bin <SuspendCli> pkg userId label [u] [caller]。 */
     private static String cliCommand(Context c, String pkg, String labelB64,
                                      String mode, String caller) {
+        return cliCommand(c, pkg, labelB64, mode, caller, 0);
+    }
+
+    private static String cliCommand(Context c, String pkg, String labelB64,
+                                     String mode, String caller, int userId) {
         String apk = c.getApplicationInfo().sourceDir;
         StringBuilder cmd = new StringBuilder("CLASSPATH=").append(shellQuote(apk))
                 .append(" app_process /system/bin com.jin.freeze.lite.SuspendCli ")
-                .append(pkg).append(" 0 ")
+                .append(pkg).append(' ').append(userId).append(' ')
                 // 空正文也要占位，否则后面的 u / caller 参数会整体前移
                 .append(labelB64 == null || labelB64.isEmpty() ? "-" : labelB64);
         if (mode != null) {
@@ -292,10 +330,15 @@ public final class SuspendSupport {
      * 应用名可能含空格和中文标点，统一用单引号包住并转义单引号本身。
      */
     public static String suspendCommand(String pkg, String label) {
+        return suspendCommand(pkg, label, 0);
+    }
+
+    /** 同上，指定用户：分身（userId != 0）也要暂停时用。 */
+    public static String suspendCommand(String pkg, String label, int userId) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return "pm suspend --user 0 " + pkg;
+            return "pm suspend --user " + userId + " " + pkg;
         }
-        return "pm suspend --user 0 --dialogMessage "
+        return "pm suspend --user " + userId + " --dialogMessage "
                 + shellQuote(SuspendDialog.message(label)) + " " + pkg;
     }
 
@@ -309,6 +352,21 @@ public final class SuspendSupport {
      *（JinLite 服务的 shell 身份、旧版 root CLI 的凚身份），再按候选 suspender 用 CLI 撤一次。
      */
     public static PrivShell.Result unsuspend(String pkg) {
+        return unsuspend(pkg, 0);
+    }
+
+    /** 指定用户撤销暂停：分身与主用户各自独立，不能拿 --user 0 去撤 999。 */
+    public static PrivShell.Result unsuspend(String pkg, int userId) {
+        if (userId != 0) {
+            PrivShell.Result r = PrivShell.exec("pm unsuspend --user " + userId + " " + pkg, 20);
+            if (r.out == null || !r.out.contains("new suspended state: true")) {
+                return r;
+            }
+            if (clearForeignSuspension(pkg, userId)) {
+                return new PrivShell.Result(0, "", false);
+            }
+            return r;
+        }
         if (dhizukuOnly()) {
             return DhizukuGate.unsuspend(appCtx, pkg);
         }
@@ -331,10 +389,14 @@ public final class SuspendSupport {
      * 只有 root 模式可用（要起 app_process）；返回是否已撤销。
      */
     public static boolean clearForeignSuspension(String pkg) {
+        return clearForeignSuspension(pkg, 0);
+    }
+
+    public static boolean clearForeignSuspension(String pkg, int userId) {
         if (appCtx == null || !PrivShell.rootLike()) {
             return false;
         }
-        return rootUnsuspend(appCtx, pkg);
+        return rootUnsuspend(appCtx, pkg, userId);
     }
 
     /**
@@ -447,7 +509,7 @@ public final class SuspendSupport {
     /** 按候选 suspender 逐个尝试撤销，直到真值变 false。 */
     private static boolean unsuspendAnyCaller(Context c, String pkg) {
         for (String caller : new String[]{"root", "com.android.shell", "com.jin.freeze"}) {
-            PrivShell.Result r = PrivShell.exec(cliCommand(c, pkg, "", "u", caller), 20);
+            PrivShell.Result r = PrivShell.exec(cliCommand(c, pkg, "", "u", caller, 0), 20);
             if (r.code == 0 && r.out != null && r.out.contains("JIN_SUSPEND_OK")
                     && !Boolean.TRUE.equals(suspendedOne(pkg))) {
                 return true;
@@ -500,11 +562,35 @@ public final class SuspendSupport {
      * 只给单条操作/成败判定用；列表刷新走 {@link #suspendedAmong} 的批量口径。
      */
     public static Boolean suspendedOne(String pkg) {
+        return suspendedOne(pkg, 0);
+    }
+
+    /**
+     * 单个包在指定用户下的暂停真值。
+     * dumpsys 里每个用户一行「User 999: … suspended=true …」，所以要按行取，
+     * 不能像主用户那样直接 grep 第一个 suspended=（那读到的是 User 0）。
+     */
+    public static Boolean suspendedOne(String pkg, int userId) {
         if (pkg == null || !pkg.matches("[A-Za-z0-9._]+")) {
             return null;
         }
         if (dhizukuOnly()) {
-            return DhizukuGate.isSuspended(appCtx, pkg);
+            return userId == 0 ? DhizukuGate.isSuspended(appCtx, pkg) : Boolean.FALSE;
+        }
+        if (userId != 0) {
+            PrivShell.Result rr = PrivShell.exec("dumpsys package " + pkg
+                    + " 2>/dev/null | grep -m1 -E '^ +User " + userId + ":'"
+                    + " | grep -o 'suspended=[a-z]*'", 20);
+            if (rr.timeout || rr.out == null) {
+                return null;
+            }
+            if (rr.out.contains("suspended=true")) {
+                return Boolean.TRUE;
+            }
+            if (rr.out.contains("suspended=false")) {
+                return Boolean.FALSE;
+            }
+            return null;
         }
         PrivShell.Result r = PrivShell.exec("dumpsys package " + pkg
                 + " 2>/dev/null | grep -m1 -o 'suspended=[a-z]*'", 20);
@@ -548,8 +634,25 @@ public final class SuspendSupport {
      * 返回 null 表示读失败，调用方不要拿空集合覆盖缓存；正常读到没有暂停项时返回空集合。
      */
     public static Set<String> suspendedTruth(Collection<String> pkgs) {
+        return suspendedTruth(pkgs, 0);
+    }
+
+    /** 同上，读指定用户的暂停真值（分身用）。 */
+    public static Set<String> suspendedTruth(Collection<String> pkgs, int userId) {
         if (pkgs == null || pkgs.isEmpty()) {
             return new HashSet<>();
+        }
+        if (userId != 0) {
+            String script = truthScript(pkgs, userId);
+            if (script == null) {
+                return new HashSet<>();
+            }
+            PrivShell.Result r = PrivShell.exec(script + "echo __JIN_DONE__",
+                    Math.max(30, 8 + pkgs.size() * 2));
+            if (r == null || r.timeout || r.out == null || !r.out.contains("__JIN_DONE__")) {
+                return null;
+            }
+            return parseTruth(r.out);
         }
         if (dhizukuOnly()) {
             // Dhizuku 的批量查询保留三态：读不到返回 null，不能当成「没有暂停」
@@ -635,6 +738,23 @@ public final class SuspendSupport {
 
     /** 拼「echo 包名 + dumpsys 暂停字段」脚本；没有合法包名时返回 null。 */
     private static String truthScript(Collection<String> pkgs) {
+        return truthScript(pkgs, 0);
+    }
+
+    private static String truthScript(Collection<String> pkgs, int userId) {
+        if (userId != 0) {
+            StringBuilder c2 = new StringBuilder();
+            for (String p : pkgs) {
+                if (p == null || !p.matches("[A-Za-z0-9._]+")) {
+                    continue;
+                }
+                c2.append("echo -n '").append(p).append(" '; ")
+                        .append("dumpsys package ").append(p)
+                        .append(" 2>/dev/null | grep -m1 -E '^ +User ").append(userId)
+                        .append(":' | grep -o 'suspended=[a-z]*' || true; ");
+            }
+            return c2.length() == 0 ? null : c2.toString();
+        }
         StringBuilder cmd = new StringBuilder();
         for (String p : pkgs) {
             if (p == null || !p.matches("[A-Za-z0-9._]+")) {

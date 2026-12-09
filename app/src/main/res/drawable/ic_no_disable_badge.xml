@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 「停用」标识（名称左侧小角标）：系统预置停用时显示，代替雪花/暂停双竖杠。
+         判定只认 enabled 设置 = DISABLED（ROM 干的、凚改不动）；
+         凚自己 pm disable-user 出来的是 DISABLED_USER，仍用雪花，两者绝不混用。
+         2026-12-09 用户要求去掉白底，直接透出列表底色，只留红圈红斜杠。 -->
+    <path
+        android:strokeColor="#E5484D"
+        android:strokeWidth="3.2"
+        android:pathData="M12,12m-9.6,0a9.6,9.6 0,1 1,19.2 0a9.6,9.6 0,1 1,-19.2 0" />
+    <path
+        android:strokeColor="#E5484D"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:pathData="M5.2,5.2L18.8,18.8" />
+</vector>

@@ -34,6 +34,12 @@ final class DoLHook {
     private static final long ENABLE_SETTLE_MS = 50L;
     /** 清 suspend 标记后等后台解暂停收尾的最长时间；超时也放行，避免卡 system_server 主线程。 */
     private static final long UNSUSPEND_WAIT_MS = 250L;
+    /**
+     * 启用后重解析的重试次数与间隔。真机实测：pm enable 之后立刻 resolve-activity
+     * 常常仍然返回 No activity found，隔几十毫秒才恢复，所以一次失败不能直接放行。
+     */
+    private static final int RESOLVE_RETRY = 8;
+    private static final long RESOLVE_GAP_MS = 30L;
 
     private DoLHook() {
     }
@@ -90,8 +96,13 @@ final class DoLHook {
         // 与网页免解链的「任意来源」区分开。命中后解冻并在退后台时自动回冻。
         boolean appJump = JinHookConfig.jumpThawEnabled() && !launcherStart
                 && isThirdPartyCaller(request, intent);
+        // 快捷方式免解打开：桌面图标 / 磁贴都由凚的中转壳（QuickLaunchActivity）发起，
+        // callingPackage 是凚自己。开启后走同一套 DoL 解冻 + 回冻登记，
+        // 回冻延时用「快捷方式」那条独立滑块，不和跳转唤醒共用。
+        boolean shortcutStart = JinHookConfig.shortcutThawEnabled() && isJinSelf(request);
         if (!JinHookConfig.silentOpenEnabled() && !JinHookConfig.linkThawEnabled()
-                && !appJump && !(JinHookConfig.launcherShowEnabled() && launcherStart)) {
+                && !appJump && !shortcutStart
+                && !(JinHookConfig.launcherShowEnabled() && launcherStart)) {
             return;
         }
         ActivityInfo activityInfo = (ActivityInfo) getField(request, "activityInfo");
@@ -99,46 +110,152 @@ final class DoLHook {
         // 因此可能非空；只按「activityInfo 为空」判断 disable-user 会漏掉这条路，
         // 表现就是「点开了但没解冻」。这里补一次真实状态查询。
         boolean disabledNow = !JinFreeze.isEnabledNow(pkg, targetUser);
-        if (activityInfo != null && activityInfo.applicationInfo != null && !disabledNow) {
+        if (activityInfo != null && activityInfo.applicationInfo != null) {
+            // 已有 activityInfo：本次启动本来就拿得到入口，只需要把暂停/停用这两层
+            // 系统态在内存里抹平即可。
+            //
+            // 2026-12-09 定位的坑：这里绝不能调 resolveAgain ——
+            // Request.resolveActivity 一旦解析失败，会把 request.activityInfo 直接写成
+            // null，把系统已经给好的 ActivityInfo 抹掉，executeRequest 随即判
+            // 「Activity class ... does not exist」（result code=-92），桌面就停在原地
+            // 或跳「应用信息」。表现正是「点第一下打不开，再点一下才行」，且只在
+            // 解析偶发失败时出现。启用后立刻解析本来就常常拿不到（真机实测：
+            // pm enable 后马上 resolve-activity 返回 No activity found）。
             ApplicationInfo app = activityInfo.applicationInfo;
-            if ((app.flags & FLAG_SUSPENDED) != 0) {
-                // 只清启动用的 suspend 标记，不在 system_server 主线程里做解暂停的重活
-                // （在 ActivityStarter 里同步调 PMS 可能卡死主线程，触发 Watchdog 重启系统）。
-                app.flags &= ~FLAG_SUSPENDED;
-                kit.log("DoL 清除 suspend 标记: " + pkg);
-                // 真正解暂停放后台线程，但放行前短超时等它收尾：否则本次启动请求
-                // 仍带着旧的 suspend 状态被系统拦下，表现为「要点好几次才拉起」。
-                // 只等后台任务的 Future（最多 250ms），不在主线程同步调 PMS。
-                java.util.concurrent.Future<?> unfreeze = JinFreeze.unfreezeNowAsync(pkg, targetUser);
-                try {
-                    unfreeze.get(UNSUSPEND_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
-                } catch (Throwable ignored) {
+            if (!disabledNow) {
+                if ((app.flags & FLAG_SUSPENDED) != 0) {
+                    // 只清启动用的 suspend 标记，不在 system_server 主线程里做解暂停的重活
+                    // （在 ActivityStarter 里同步调 PMS 可能卡死主线程，触发 Watchdog 重启系统）。
+                    makeLaunchable(activityInfo);
+                    kit.log("DoL 清除 suspend 标记: " + pkg);
+                    // 真正解暂停放后台线程，但放行前短超时等它收尾：否则本次启动请求
+                    // 仍带着旧的 suspend 状态被系统拦下，表现为「要点好几次才拉起」。
+                    // 只等后台任务的 Future（最多 250ms），不在主线程同步调 PMS。
+                    java.util.concurrent.Future<?> unfreeze = JinFreeze.unfreezeNowAsync(pkg, targetUser);
+                    try {
+                        unfreeze.get(UNSUSPEND_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    } catch (Throwable ignored) {
+                    }
+                    kit.log((JinHookConfig.linkThawEnabled() ? "免解链" : "静默打开")
+                            + "解暂停完成: " + pkg);
                 }
-                kit.log((JinHookConfig.linkThawEnabled() ? "免解链" : "静默打开")
-                        + "解暂停完成: " + pkg);
-                // 重新解析，让后续校验拿到不带 suspend 标记的 activityInfo
-                resolveAgain(starterObj, request, pkg, kit);
+                scheduleRefreeze(pkg, targetUser, appJump, shortcutStart);
+                thawSubs(pkg, targetUser, kit);
+                return;
             }
-            scheduleRefreeze(pkg, targetUser, appJump);
+            // 系统里仍是停用：真启用（凚列表才跟着变），但沿用已有的 activityInfo。
+            kit.log("DoL 启用并沿用已有 activityInfo: " + pkg + " user=" + targetUser
+                    + " fromLauncher=" + launcherStart);
+            JinFreeze.unfreezeNow(pkg, targetUser);
+            waitEnabled(pkg, targetUser);
+            makeLaunchable(activityInfo);
+            scheduleRefreeze(pkg, targetUser, appJump, shortcutStart);
+            thawSubs(pkg, targetUser, kit);
             return;
         }
-        // 解析不到 ActivityInfo，或解析到了但系统里仍是停用：disable-user 冻结，
-        // 先真启用再重新解析。只靠 QueryShield 伪造的话，系统状态不变，
-        // 凚列表还显示冻结，应用退出后进程被杀，下次启动就是冷启动。
+        // 解析不到 ActivityInfo：disable-user 冻结让解析直接失败，先真启用再重新解析。
+        // 只靠 QueryShield 伪造的话，系统状态不变，凚列表还显示冻结，应用退出后
+        // 进程被杀，下次启动就是冷启动。
         kit.log("DoL 解冻并重新解析: " + pkg + " user=" + targetUser
                 + " disabled=" + disabledNow + " aiNull=" + (activityInfo == null)
                 + " fromLauncher=" + launcherStart);
         JinFreeze.unfreezeNow(pkg, targetUser);
+        waitEnabled(pkg, targetUser);
+        // 重试到解析出结果为止：启用后立刻解析经常还是旧态，一次失败就放行等于白解冻。
+        for (int i = 0; i < RESOLVE_RETRY; i++) {
+            resolveAgain(starterObj, request, pkg, kit);
+            ActivityInfo again = (ActivityInfo) getField(request, "activityInfo");
+            if (again != null) {
+                makeLaunchable(again);
+                break;
+            }
+            if (i + 1 < RESOLVE_RETRY) {
+                SystemClock.sleep(RESOLVE_GAP_MS);
+            }
+        }
+        scheduleRefreeze(pkg, targetUser, appJump, shortcutStart);
+        thawSubs(pkg, targetUser, kit);
+    }
+
+    /** 等 enable 生效：先轮询真值，再留一点缓冲让 PMS 把新状态同步到解析缓存。 */
+    private static void waitEnabled(String pkg, int userId) {
         long deadline = SystemClock.elapsedRealtime() + ENABLE_TIMEOUT_MS;
-        while (!JinFreeze.isEnabledNow(pkg, targetUser)
+        while (!JinFreeze.isEnabledNow(pkg, userId)
                 && SystemClock.elapsedRealtime() < deadline) {
             SystemClock.sleep(20);
         }
-        // 启用不杀进程后不会再出现「起来又被 kill」，这里只留一点缓冲让 PMS
-        // 的状态同步到解析缓存，避免 resolveActivity 拿到旧的停用态。
-        SystemClock.sleep(ENABLE_SETTLE_MS);
-        resolveAgain(starterObj, request, pkg, kit);
-        scheduleRefreeze(pkg, targetUser, appJump);
+        if (ENABLE_SETTLE_MS > 0L) {
+            SystemClock.sleep(ENABLE_SETTLE_MS);
+        }
+    }
+
+    /**
+     * 把已解析出来的 ActivityInfo 抹成「可启动」：清 suspend 标记、置 enabled。
+     * 只改内存里的这一份（本次启动用），不动系统里的真实状态——真实状态由
+     * JinFreeze.unfreezeNow / unmute 那条链路负责。
+     */
+    private static void makeLaunchable(ActivityInfo ai) {
+        if (ai == null) {
+            return;
+        }
+        setField(ai, "enabled", Boolean.TRUE);
+        ApplicationInfo app = ai.applicationInfo;
+        if (app == null) {
+            return;
+        }
+        app.flags &= ~FLAG_SUSPENDED;
+        setField(app, "enabled", Boolean.TRUE);
+        setField(app, "enabledSetting", 0);
+    }
+
+    /**
+     * 主应用解冻后，把它登记的副应用一起解冻。
+     *
+     * <p>从凚列表里点开主应用时本来就会连带解冻副应用，但桌面图标走的是这条 hook：
+     * 只认 intent 里的那一个包，副应用留着冻结，用户看到的就是「桌面打开主应用，
+     * 副应用没解冻」。这里补上同一套联动。
+     *
+     * <p>副应用的解冻一律丢后台：它们在这次启动路径上不挡任何东西，
+     * 在 ActivityStarter 里同步做 PMS 操作容易把 system_server 主线程拖住。
+     */
+    private static void thawSubs(String pkg, int userId, HookKit kit) {
+        String mainKey = userId == 0 ? pkg : pkg + "@" + userId;
+        java.util.List<String> subs = JinHookConfig.subsOf(mainKey);
+        if (subs.isEmpty()) {
+            return;
+        }
+        for (String sub : subs) {
+            String subPkg = packagePart(sub);
+            int subUser = userIdPart(sub);
+            if (subPkg.isEmpty() || (subPkg.equals(pkg) && subUser == userId)) {
+                continue;
+            }
+            JinFreeze.unfreezeNowAsync(subPkg, subUser);
+            kit.log("副应用随主应用解冻: " + sub);
+        }
+    }
+
+    /** 实例键里的包名部分（pkg@999 → pkg）。 */
+    private static String packagePart(String key) {
+        if (key == null) {
+            return "";
+        }
+        int at = key.lastIndexOf('@');
+        return at > 0 ? key.substring(0, at) : key;
+    }
+
+    /** 实例键里的用户号（pkg@999 → 999，没有则 0）。 */
+    private static int userIdPart(String key) {
+        if (key != null) {
+            int at = key.lastIndexOf('@');
+            if (at > 0) {
+                try {
+                    return Integer.parseInt(key.substring(at + 1).trim());
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return 0;
     }
 
     /** 重新解析 activityInfo：清 suspend 标记 / 真启用之后都走一次，让本次启动拿到新状态。 */
@@ -169,8 +286,14 @@ final class DoLHook {
      * 静默打开/桌面图标启动不登记回冻，回冻仍交给划卡/锁屏通道。
      * 只有真正「本次执行了免解链或跳转唤醒解冻」才调度，避免影响其它通道。
      */
-    private static void scheduleRefreeze(String pkg, int userId, boolean appJump) {
-        if (appJump) {
+    private static void scheduleRefreeze(String pkg, int userId, boolean appJump,
+                                        boolean shortcutStart) {
+        if (shortcutStart) {
+            // 快捷方式有自己的档位（立即 / N 秒 / 不回冻），优先于另外两条
+            RefreezeScheduler.schedule(pkg, userId,
+                    JinHookConfig.shortcutRefreezeSeconds(), true,
+                    RefreezeScheduler.REASON_SHORTCUT);
+        } else if (appJump) {
             RefreezeScheduler.schedule(pkg, userId,
                     JinHookConfig.jumpRefreezeSeconds(), true);
         } else if (JinHookConfig.linkThawEnabled()) {
@@ -195,6 +318,16 @@ final class DoLHook {
             }
             String home = homePackage();
             return home != null && home.equals(caller);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 这次启动是不是凚自己发起的（快捷方式 / 磁贴都经 QuickLaunchActivity 中转）。 */
+    private static boolean isJinSelf(Object request) {
+        try {
+            Object caller = getField(request, "callingPackage");
+            return caller instanceof String && "com.jin.freeze".equals(caller);
         } catch (Throwable t) {
             return false;
         }
@@ -291,6 +424,32 @@ final class DoLHook {
         }
         field.setAccessible(true);
         return field.get(target);
+    }
+
+    /** 反射写字段（含父类）；写不进去就返回 false，调用方不依赖结果。 */
+    private static boolean setField(Object target, String name, Object value) {
+        if (target == null) {
+            return false;
+        }
+        Field field = null;
+        Class<?> clazz = target.getClass();
+        while (clazz != null && field == null) {
+            try {
+                field = clazz.getDeclaredField(name);
+            } catch (NoSuchFieldException ignored) {
+                clazz = clazz.getSuperclass();
+            }
+        }
+        if (field == null) {
+            return false;
+        }
+        try {
+            field.setAccessible(true);
+            field.set(target, value);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static Class<?> findClass(String name, ClassLoader classLoader) {

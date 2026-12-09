@@ -23,15 +23,15 @@ import java.util.Set;
 /**
  * 即停Lite：进程级冻结（保留进程、再次打开秒恢复）。
  *
- * 四种方式与 NoActive 对应：
+ * 四种冻结方式：
  * - v2   ：写 /sys/fs/cgroup/uid_&lt;uid&gt;/pid_&lt;pid&gt;/cgroup.freeze = 1 / 0
  * - v1   ：cgroup v1 freezer，写 freezer.state + cgroup.procs
  * - kill ：SIGSTOP / SIGCONT
  * - api  ：反射 Process.setProcessFrozen（系统缓存冻结接口，实验性）
  *
  * 只在 system_server 内被 JinFreeze / BackgroundFreezeHook / DoLHook 调用。
- * 冻结前不做 binder 冻结（NoActive 的 nativeFreezeBinder 无法移植），
- * 因此这是「Lite」版：能力可用，但不如 NoActive 稳定。
+ * 冻结前不做 binder 冻结（native 层的 binder 冻结无法在纯 Java 侧移植），
+ * 因此这是「Lite」版：能力可用，但未覆盖 binder 冻结，稳定性有限。
  */
 final class ProcessFreezer {
 

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 安卓机器人（爱心眼）：圆头 + 两根天线 + 心形眼睛 + 小嘴，单色线稿，随 tint 上色 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:pathData="M5.6,8.6 L4.2,5.2 M18.4,8.6 L19.8,5.2" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="round"
+        android:pathData="M3,20 L3,16 C3,11.6 7,8.2 12,8.2 C17,8.2 21,11.6 21,16 L21,20 Z" />
+    <!-- 左眼：爱心 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M8.6,13.1 C8.6,12.3 9.5,11.9 10.1,12.4 L10.6,12.8 L11.1,12.4 C11.7,11.9 12.6,12.3 12.6,13.1 C12.6,13.8 12.1,14.4 10.6,15.5 C9.1,14.4 8.6,13.8 8.6,13.1 Z" />
+    <!-- 右眼：爱心 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M13.9,13.1 C13.9,12.3 14.8,11.9 15.4,12.4 L15.9,12.8 L16.4,12.4 C17,11.9 17.9,12.3 17.9,13.1 C17.9,13.8 17.4,14.4 15.9,15.5 C14.4,14.4 13.9,13.8 13.9,13.1 Z" />
+    <!-- 嘴 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M11.1,17.1 C11.6,17.9 12.4,17.9 12.9,17.1 C12.4,18.4 11.6,18.4 11.1,17.1 Z" />
+</vector>

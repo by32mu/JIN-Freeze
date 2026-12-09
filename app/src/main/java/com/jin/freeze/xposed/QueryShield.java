@@ -2,6 +2,8 @@ package com.jin.freeze.xposed;
 
 import android.content.Intent;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -30,7 +32,9 @@ import java.util.Map;
  * 清掉 label/icon 缓存，再按桌面口径去重成一个图标交回去。
  *
  * 三道闸（缺一不可，vc261/265/267 三次崩桌面就是闸没上全）：
- * 1. 只处理「空结果」——系统本来就看得到入口时，任何改写都是纯风险；
+ * 1. 空结果才回填；结果非空时**只追加**（每个包最多一个入口、已有的包跳过），
+ *    且只在桌面扫描时追加——第三方桌面的全量查询靠这一步才补得到停用包
+ *    （2.10.46 只补空结果，Nova 类桌面因此永远补不到，2026-12-09 回归）；
  * 2. 名单先行——先过凚名单（{@link LauncherHideHook#isManaged}），绝不探测第三方包；
  * 3. userId 只认 UserHandle.myUserId()，不从查询参数里猜。
  *
@@ -54,6 +58,25 @@ final class QueryShield {
 
     /** install 时留下的 kit，只为把「补了哪个包」写进诊断日志。 */
     private static volatile HookKit kitRef;
+
+    /**
+     * 诊断计数（2.10.48-1）：只在内存里累加，**日常路径不写盘**。
+     * 凚 导出诊断包时写一次 {@link #DIAG_REQ_PATH}（touch），这里下一次被调用时才发现戳变了、
+     * 把累计值落一次 {@link #DIAG_STATS_PATH}，代价是一次 stat + 一次小文件写，
+     * 只为回答「始终显示桌面图标到底补没补、为什么没补」。
+     */
+    private static final String DIAG_REQ_PATH = "/data/system/jin_diag_req";
+    private static final String DIAG_STATS_PATH = "/data/system/jin_query_stats.json";
+    private static volatile long diagReqStamp = -1;
+    private static int nEmptyFill;
+    private static int nEmptyFillPkgs;
+    private static int nAppendFill;
+    private static int nAppendPkgs;
+    private static int nSkipNotLauncher;
+    private static int nSkipSwitchOff;
+    private static int nSkipTypeFail;
+    private static int nSkipNoManaged;
+    private static long lastQueryAt;
 
     private QueryShield() {
     }
@@ -230,23 +253,38 @@ final class QueryShield {
         if (Boolean.TRUE.equals(RESTORING.get())) {
             return result;
         }
-        // 闸一：只处理空结果。冻结管家 $2.afterHookedMethod 的 isEmpty 判断就是这道闸；
-        // vc267 丢了它，于是普通查询也被整表重建，143 个正常包被当成冻结包，桌面当场崩。
-        if (!isEmptyResult(result)) {
-            return result;
-        }
+        // 闸一（2026-12-09 起分两档）：
+        // - 空结果 → 全量回填（冻结管家 $2.afterHookedMethod 的 isEmpty 口径）；
+        // - 非空结果 → 只「追加」名单内仍被停用的包，且只对桌面扫描生效（见 appendToQuery）。
+        //
+        // 为什么必须放宽：Nova 这类第三方桌面一次查询就把全部入口查完，结果永远非空，
+        // 「只补空结果」在它们身上永不触发 → 图标只剩桌面数据库里的残影，点上去系统
+        // 发现是停用包，直接落到「应用信息」（2.10.46 之前没有此问题，2026-12-09 反馈）。
+        // 但绝不整表重建：vc267 就是整表重建，把 143 个正常包当成冻结包，桌面当场崩。
+        final boolean appendOnly = !isEmptyResult(result);
         Intent intent = firstIntent(args);
         boolean launcherScan = isLauncherScan(intent);
+        lastQueryAt = System.currentTimeMillis();
+        // 诊断请求戳：只在导出诊断包后第一次被调用时多一次 stat + 一次小文件写
+        flushDiagIfRequested();
+        // 非空结果只在桌面扫描时补：分享面板 / 打开方式多出幽灵条目风险更高，收益为零
+        if (appendOnly && !launcherScan) {
+            nSkipNotLauncher++;
+            return result;
+        }
         // 桌面图标走「在桌面显示」开关；分享面板 / 打开方式 / 网页链接走「网页免解链启动」开关
         if (launcherScan) {
             if (!JinHookConfig.launcherShowEnabled()) {
+                nSkipSwitchOff++;
                 return result;
             }
         } else if (!JinHookConfig.linkThawEnabled()) {
+            nSkipSwitchOff++;
             return result;
         }
         JinHookConfig.Snapshot snap = JinHookConfig.snapshot();
         if (snap == null || snap.packages.isEmpty()) {
+            nSkipNoManaged++;
             return result;
         }
         Object[] patched = args == null ? null : args.clone();
@@ -288,6 +326,10 @@ final class QueryShield {
         if (groups.isEmpty()) {
             return result;
         }
+        if (appendOnly) {
+            // 结果非空：只往已有结果后面追加，绝不重排、绝不重建成整表
+            return appendToQuery(result, groups, userId, method);
+        }
         ArrayList<Object> rebuilt = new ArrayList<>();
         for (Map.Entry<String, ArrayList<Object>> entry : groups.entrySet()) {
             String pkg = entry.getKey();
@@ -314,7 +356,109 @@ final class QueryShield {
         Object wrapped = wrapLike(result, rebuilt);
         // 包不回原类型（比如 ParceledListSlice 造不出来）就整单放弃：宁可不显示，
         // 也不能把 List 塞给等 ParceledListSlice 的调用方（那是直接崩）
-        return wrapped == null ? result : wrapped;
+        if (wrapped == null) {
+            nSkipTypeFail++;
+            return result;
+        }
+        nEmptyFill++;
+        nEmptyFillPkgs += groups.size();
+        return wrapped;
+    }
+
+    /**
+     * 追加模式（2.10.48 / 2026-12-09 修 Nova 类桌面）：
+     * 调用方这次已经查到东西了，说明它是「全量查询」（第三方桌面一次查所有入口），
+     * 名单内被停用的包只是被 PMS 当停用剔掉，于是图标只剩桌面数据库残影、
+     * 点上去落到「应用信息」。这里把「名单内 + 仍停用 + 结果里没有」的包补进结果末尾。
+     *
+     * 与空结果回填的区别（安全边界）：
+     * - 只 append，不新建整表、不改动原有条目的顺序与内容；
+     * - 每个包最多补一个入口（桌面口径去重），已存在的包一律跳过；
+     * - 回包失败（造不出 ParceledListSlice）就退回原结果，等于没发生过。
+     */
+    private static Object appendToQuery(Object result,
+                                        LinkedHashMap<String, ArrayList<Object>> groups,
+                                        int userId, Method method) {
+        List<?> existing = sliceOf(result);
+        if (existing == null) {
+            return result;
+        }
+        java.util.HashSet<String> present = new java.util.HashSet<>();
+        for (Object item : existing) {
+            String p = itemPackage(item);
+            if (p != null) {
+                present.add(p);
+            }
+        }
+        ArrayList<Object> merged = new ArrayList<>(existing.size() + groups.size());
+        merged.addAll(existing);
+        int added = 0;
+        for (Map.Entry<String, ArrayList<Object>> entry : groups.entrySet()) {
+            String pkg = entry.getKey();
+            // 已经查得到入口：说明它没被剔掉，再补一个就是第二个同款图标
+            if (present.contains(pkg)) {
+                continue;
+            }
+            ArrayList<Object> group = entry.getValue();
+            Object pick = group.size() == 1
+                    ? group.get(0) : pickLauncherEntry(pkg, userId, group);
+            fakeEnabled(pick);
+            merged.add(pick);
+            added++;
+            HookKit kit = kitRef;
+            if (kit != null) {
+                kit.log("QueryShield append pkg=" + pkg + " n=" + group.size()
+                        + " method=" + method.getName());
+            }
+        }
+        if (added == 0) {
+            return result;
+        }
+        Object wrapped = wrapLike(result, merged);
+        // 类型包不回去就整单放弃：宁可不补，也不能把 List 塞给等 ParceledListSlice 的调用方
+        if (wrapped == null) {
+            nSkipTypeFail++;
+            return result;
+        }
+        nAppendFill++;
+        nAppendPkgs += added;
+        return wrapped;
+    }
+
+    /**
+     * 诊断落盘：凚 导出诊断包时 touch {@link #DIAG_REQ_PATH}，这里发现戳变了就把内存计数写一次。
+     * 没有请求时只有一次 File.lastModified()（stat），不写盘、不唤醒、不占 CPU。
+     */
+    private static void flushDiagIfRequested() {
+        try {
+            long stamp = new File(DIAG_REQ_PATH).lastModified();
+            if (stamp == 0L || stamp == diagReqStamp) {
+                return;
+            }
+            diagReqStamp = stamp;
+            String json = "{\"boot_ms\":" + (System.currentTimeMillis()
+                    - android.os.SystemClock.elapsedRealtime())
+                    + ",\"empty_fill\":" + nEmptyFill
+                    + ",\"empty_fill_pkgs\":" + nEmptyFillPkgs
+                    + ",\"append_fill\":" + nAppendFill
+                    + ",\"append_fill_pkgs\":" + nAppendPkgs
+                    + ",\"skip_not_launcher\":" + nSkipNotLauncher
+                    + ",\"skip_switch_off\":" + nSkipSwitchOff
+                    + ",\"skip_type_fail\":" + nSkipTypeFail
+                    + ",\"skip_no_config\":" + nSkipNoManaged
+                    + ",\"last_query_at\":" + lastQueryAt
+                    + ",\"req_stamp\":" + stamp + "}";
+            File f = new File(DIAG_STATS_PATH);
+            FileOutputStream out = new FileOutputStream(f);
+            try {
+                out.write(json.getBytes("UTF-8"));
+            } finally {
+                out.close();
+            }
+            // 让凚 自己也能直接读；root/Shizuku 通道读也行，这里多留一层
+            f.setReadable(true, false);
+        } catch (Throwable ignored) {
+        }
     }
 
     /**

@@ -13,8 +13,9 @@ import java.util.Set;
  *
  * - 充电时不冻结：充电中任何冻结入口都不执行。
  * - 有通知不冻结：有活跃通知的应用跳过本次冻结（通知划掉后也不补冻）。
- * - 系统保护（仅普通模式）：42 个系统关键应用永不冻结、不能加入列表，
- *   列表显示时名称后面带「（普通模式保护）」；极客模式不受限制。
+ *
+ * 普通模式原先的「42 个系统关键应用永不冻结」名单已取消（2026-12-09 用户要求）：
+ * 两种模式的冻结口径完全一致，系统应用可以正常加入列表、冻结、参与冻结/暂停互转。
  *
  * 通知必须借 root / Shizuku 通道查（普通 App 进程与 Dhizuku 都查不到其它应用的通知）；
  * 查询结果缓存 2 秒，一次批量冻结只起一次 shell，避免逐包 dumpsys 慢到卡顿。
@@ -29,78 +30,9 @@ public final class FreezeProtect {
     /** 功能模式偏好键，与凚列表（freeze_list）里的 geek_mode 同一份 prefs。 */
     public static final String KEY_GEEK_MODE = "geek_mode";
 
-    /**
-     * 系统关键应用名单（43 个，普通模式保护）。
-     * 口径取自冻结管家 1.3.018 的 DEFAULT_PROTECTED（其 dex 内为 42 个，宣传口径 43），
-     * 凚补上 com.google.android.permissioncontroller（部分 ROM 用 Google 系权限控制器）：
-     * 系统界面、桌面、电话、Provider 九件套、MIUI 安全组件、小米推送/账号/定位、
-     * WebView、权限控制器、双输入法、LSPosed 管理器。
-     * 非 MIUI 机型上 com.miui.* / com.xiaomi.* 多数不存在，按包名集合判断，无副作用。
-     */
-    public static final String[] DEFAULT_PROTECTED = {
-            // AOSP 核心
-            "com.android.systemui",
-            "com.android.settings",
-            "com.android.phone",
-            "com.android.server.telecom",
-            "com.android.bluetooth",
-            "com.android.nfc",
-            "com.android.emergency",
-            "com.android.cellbroadcastreceiver",
-            "com.android.location.fused",
-            "com.android.externalstorage",
-            "com.android.keychain",
-            "com.android.packageinstaller",
-            "com.android.permissioncontroller",
-            "com.google.android.permissioncontroller",
-            // Provider 六件套 + 杂项
-            "com.android.providers.telephony",
-            "com.android.providers.media",
-            "com.android.providers.media.module",
-            "com.android.providers.settings",
-            "com.android.providers.contacts",
-            "com.android.providers.downloads",
-            "com.android.providers.calendar",
-            "com.android.providers.userdictionary",
-            "com.android.providers.blockednumber",
-            // MIUI / HyperOS
-            "com.miui.home",
-            "com.miui.securitycenter",
-            "com.miui.securitycore",
-            "com.lbe.security.miui",
-            "com.miui.powerkeeper",
-            "com.miui.daemon",
-            "com.miui.system",
-            "com.miui.core",
-            "com.miui.core.internal.services",
-            "com.miui.packageinstaller",
-            "com.miui.contentcatcher",
-            "com.miui.micloudsync",
-            "com.miui.cloudbackup",
-            // 小米基础服务
-            "com.xiaomi.xmsf",
-            "com.xiaomi.account",
-            "com.xiaomi.location.fused",
-            "com.xiaomi.bluetooth",
-            // 输入法 / WebView / LSPosed
-            "com.google.android.webview",
-            "com.baidu.input_mi",
-            "com.sohu.inputmethod.sogou.xiaomi",
-            "org.lsposed.manager",
-    };
-
-    /** 普通模式下列表名称的后缀。 */
-    public static final String SUFFIX = "（普通模式保护）";
-
     private static final long NOTIFY_CACHE_MS = 2000L;
     private static volatile long notifyAt;
     private static volatile Set<String> notifyPkgs = Collections.emptySet();
-
-    /** 名单做成 HashSet：skipReason 是每次冻结的必经点，避免逐个比对。 */
-    private static final Set<String> PROTECTED = new HashSet<>();
-    static {
-        Collections.addAll(PROTECTED, DEFAULT_PROTECTED);
-    }
 
     private FreezeProtect() {
     }
@@ -154,31 +86,18 @@ public final class FreezeProtect {
         return m == PrivShell.Mode.ROOT || m == PrivShell.Mode.SHIZUKU;
     }
 
-    /** 功能模式：true = 极客（全部功能不限制），false = 普通（带系统保护）。 */
+    /** 功能模式：true = 极客（全部功能不限制），false = 普通（精简部分功能）。 */
     public static boolean geekMode(Context c) {
         return c == null || prefs(c).getBoolean(KEY_GEEK_MODE, true);
     }
 
-    /** 实例键（pkg 或 pkg@用户）是否属于普通模式保护名单（不看模式，模式由调用方判断）。 */
-    public static boolean isProtectedKey(String key) {
-        return key != null && PROTECTED.contains(packageOf(key.trim()));
-    }
-
-    /** 普通模式下该应用是否受保护：极客模式一律放行。 */
-    public static boolean isProtected(Context c, String key) {
-        return !geekMode(c) && isProtectedKey(key);
-    }
-
     /**
-     * 本次冻结是否该跳过：返回 null = 放行，否则返回原因（{@link #REASON_PROTECTED} /
-     * {@link #REASON_CHARGING} / {@link #REASON_NOTIFY}）。必须在 IO 线程调用（可能要起一次 shell 查通知）。
+     * 本次冻结是否该跳过：返回 null = 放行，否则返回原因（{@link #REASON_CHARGING} /
+     * {@link #REASON_NOTIFY}）。必须在 IO 线程调用（可能要起一次 shell 查通知）。
      */
     public static String skipReason(Context c, String key) {
         if (c == null || key == null || key.isEmpty()) {
             return null;
-        }
-        if (isProtected(c, key)) {
-            return REASON_PROTECTED;
         }
         if (chargingEnabled(c) && isCharging(c)) {
             return REASON_CHARGING;
@@ -189,15 +108,11 @@ public final class FreezeProtect {
         return null;
     }
 
-    public static final String REASON_PROTECTED = "protected";
     public static final String REASON_CHARGING = "charging";
     public static final String REASON_NOTIFY = "notification";
 
     /** 跳过原因给用户看的中文。 */
     public static String reasonText(String reason) {
-        if (REASON_PROTECTED.equals(reason)) {
-            return "系统保护";
-        }
         if (REASON_CHARGING.equals(reason)) {
             return "充电中";
         }

@@ -1342,10 +1342,9 @@ public class AppFreezeActivity extends BaseActivity {
         }
     }
 
-    /** 名称显示：普通模式下保护名单应用带「（普通模式保护）」后缀；极客模式原样。 */
+    /** 名称显示：直接用应用名（普通模式的系统保护后缀已取消）。 */
     private String protectedLabel(App a) {
-        return FreezeProtect.isProtected(this, instanceKey(a.pkg, a.userId))
-                ? a.label + FreezeProtect.SUFFIX : a.label;
+        return a.label;
     }
 
     /** 取某应用的格子视图：同形态下复用已建好的，避免搜索时整页重建。 */
@@ -1528,6 +1527,9 @@ public class AppFreezeActivity extends BaseActivity {
 
     /** 网格/列表共用的点击与长按行为。 */
     private void bindActions(App a, Cell cell, View target) {
+        // View 自身的长按判定（CheckForLongPress）会补一次 LONG_PRESS 震动，
+        // 只在监听里不调用是拦不住的，这里把整个控件的震动反馈关掉
+        target.setHapticFeedbackEnabled(false);
         target.setOnClickListener(v -> {
             if (pickMode || batchMode) {
                 // 选择页保持 v2.9 的交互：点一下选中，右上角「确定」再加入列表
@@ -1550,10 +1552,7 @@ public class AppFreezeActivity extends BaseActivity {
         });
         target.setOnLongClickListener(v -> {
             if (pickMode) {
-                // 与列表长按图标同一套震动反馈
-                target.performHapticFeedback(
-                        android.view.HapticFeedbackConstants.LONG_PRESS,
-                        android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                // 长按只弹操作单，不震动：这一处震动不在需求里，去掉
                 // 与半屏列表共用同一套操作单，不再单独维护一份「解冻确认」
                 showAppSheet(a);
                 return true;
@@ -1568,7 +1567,10 @@ public class AppFreezeActivity extends BaseActivity {
 
     /** 底部操作单：选项与顺序由 AppActionSheet 统一，行为映射到本页已有逻辑。 */
     private void showAppSheet(App a) {
-        AppActionSheet.show(this, a.label, a.icon, a.frozen, new AppActionSheet.Actions() {
+        // 限制说明与半屏列表同源：系统停用 / 只能暂停，都在标题下说清楚
+        AppActionSheet.show(this, a.label, a.icon, a.frozen,
+                a.userId == 0 ? AppActionSheet.limitNote(this, a.pkg, a.frozen, a.suspended) : null,
+                AppActionSheet.PAD_BOTTOM_FULL_DP, new AppActionSheet.Actions() {
             @Override
             public void run() {
                 if (a.frozen) {
@@ -1642,6 +1644,65 @@ public class AppFreezeActivity extends BaseActivity {
             public boolean listRemoveEnabled() {
                 return false;
             }
+
+            @Override
+            public boolean flatAppManage() {
+                // 选择应用页：不要「应用管理」那一层，提取安装包 / 暂停 / 系统信息直接露
+                return true;
+            }
+
+            @Override
+            public boolean pauseActionEnabled() {
+                return true;
+            }
+
+            @Override
+            public boolean flatAppInfoEnabled() {
+                // 选择应用页也要「系统信息」（与列表长按 → 应用管理里那个同一动作、同一图标）
+                return true;
+            }
+
+            @Override
+            public void togglePauseAction() {
+                AppFreezeActivity.this.togglePause(a);
+            }
+
+            @Override
+            public boolean extractApkEnabled() {
+                return PrivShell.mode() != PrivShell.Mode.NONE;
+            }
+
+            @Override
+            public void extractApk() {
+                AppFreezeActivity.this.extractApk(a);
+            }
+
+            @Override
+            public void createShortcut() {
+                openShortcutCreate(a);
+            }
+
+            @Override
+            public void signatureQuery() {
+                startActivity(new Intent(AppFreezeActivity.this, SignatureInfoActivity.class)
+                        .putExtra(SignatureInfoActivity.EXTRA_PKG, a.pkg)
+                        .putExtra(SignatureInfoActivity.EXTRA_LABEL, a.label));
+            }
+
+            @Override
+            public void dirLink() {
+                startActivity(new Intent(AppFreezeActivity.this, DirLinkActivity.class)
+                        .putExtra(DirLinkActivity.EXTRA_PKG, a.pkg)
+                        .putExtra(DirLinkActivity.EXTRA_LABEL, a.label));
+            }
+
+            @Override
+            public void appDetail() {
+                startActivity(new Intent(AppFreezeActivity.this, AppDetailActivity.class)
+                        .putExtra(AppDetailActivity.EXTRA_PKG, a.pkg)
+                        .putExtra(AppDetailActivity.EXTRA_LABEL, a.label));
+            }
+
         });
     }
 
@@ -1838,6 +1899,93 @@ public class AppFreezeActivity extends BaseActivity {
             }
             return true;
         });
+    }
+
+    /** 创建快捷方式：列出这个应用的页面，挑一个建桌面快捷方式 / 磁贴。 */
+    private void openShortcutCreate(final App a) {
+        startActivity(new Intent(this, ShortcutCreateActivity.class)
+                .putExtra(ShortcutCreateActivity.EXTRA_PKG, a.pkg)
+                .putExtra(ShortcutCreateActivity.EXTRA_LABEL, a.label));
+    }
+
+    /** 提取安装包：pm path 取 base.apk，shell 侧复制到公共下载目录。 */
+    private void extractApk(final App a) {
+        final String pkg = a.pkg;
+        JinToast.show(this, "正在提取「" + a.label + "」的安装包…");
+        new Thread(() -> {
+            PrivShell.Result r = PrivShell.exec("pm path " + pkg, 15);
+            String src = null;
+            if (r != null && r.out != null) {
+                for (String line : r.out.split("\n")) {
+                    String t = line.trim();
+                    if (t.startsWith("package:") && t.endsWith("/base.apk")) {
+                        src = t.substring("package:".length()).trim();
+                        break;
+                    }
+                }
+            }
+            if (src == null) {
+                runOnUiThread(() -> JinToast.show(this, "提取失败：取不到安装包路径"));
+                return;
+            }
+            String safe = a.label.replaceAll("[\\/:*?\"<>|]", "_");
+            java.io.File dir = new java.io.File(
+                    android.os.Environment.getExternalStoragePublicDirectory(
+                            android.os.Environment.DIRECTORY_DOWNLOADS), "凚");
+            final String dst = new java.io.File(dir, safe + ".apk").getAbsolutePath();
+            PrivShell.Result cp = PrivShell.exec(
+                    "mkdir -p '" + dir.getAbsolutePath() + "' && cp '" + src + "' '" + dst + "'", 30);
+            final boolean ok = cp != null && cp.code == 0;
+            runOnUiThread(() -> {
+                if (ok) {
+                    ApkExportDone.show(this, dst, a.label);
+                } else {
+                    JinToast.show(this, "提取失败，请检查授权");
+                }
+            });
+        }, "jin-extract-apk").start();
+    }
+
+    /** 选择应用页的「暂停 / 取消暂停」：走系统 suspend，成功后原地刷新格子。 */
+    private void togglePause(final App a) {
+        if (!root) {
+            JinToast.show(this, "需要 root、Shizuku 或 Dhizuku 权限才能暂停/取消暂停");
+            requestPrivAfterFail();
+            return;
+        }
+        if (working) {
+            JinToast.show(this, "正在执行其他操作，请稍后再试");
+            return;
+        }
+        final boolean wantPause = !a.suspended;
+        JinToast.show(this, wantPause ? "正在暂停「" + a.label + "」…" : "正在取消暂停…");
+        new Thread(() -> {
+            boolean ok;
+            // 按该实例所在用户执行：分身和主应用各读各的状态，
+            // 否则在分身那一格点暂停会暂停到主应用上
+            if (wantPause) {
+                PrivShell.Result r = SuspendSupport.suspend(this, a.pkg, a.label, a.userId);
+                Boolean truth = SuspendSupport.suspendedOne(a.pkg, a.userId);
+                ok = truth != null ? truth : (r != null && r.code == 0);
+            } else {
+                PrivShell.Result r = SuspendSupport.unsuspend(a.pkg, a.userId);
+                Boolean truth = SuspendSupport.suspendedOne(a.pkg, a.userId);
+                ok = truth != null ? !truth : (r != null && r.code == 0);
+            }
+            final boolean success = ok;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (success) {
+                    a.suspended = wantPause;
+                    a.frozen = wantPause;
+                    render(search == null ? "" : search.getText().toString().trim());
+                }
+                JinToast.show(this, success
+                        ? (wantPause ? "已暂停" : "已取消暂停") : "操作失败，请检查授权");
+            });
+        }, "jin-toggle-pause").start();
     }
 
     private void openAppSettings(String pkg) {
@@ -2131,17 +2279,19 @@ public class AppFreezeActivity extends BaseActivity {
         IO.execute(() -> {
             PrivShell.Result r = execPm(a.pkg, a.userId, toFreeze);
             boolean ok = applied(a, toFreeze, r);
-            // 系统应用被 ROM 拦住停用时，自动降级为 pm suspend（只覆盖主用户）；
-            // Dhizuku-only 没有 shell，冻结直接走暂停通道
-            boolean blocked = toFreeze && a.userId == 0 && !ok
+            // 系统应用被 ROM 拦住停用时，自动降级为暂停（命令带该实例的用户）；
+            // Dhizuku-only 没有 shell，冻结直接走暂停通道，但它的暂停只作用主用户
+            boolean blocked = toFreeze && !ok
                     && (SuspendSupport.romBlocked(r.out)
-                    || DhizukuGate.only(this) || AuthMode.isDhizuku(this));
+                    || ((DhizukuGate.only(this) || AuthMode.isDhizuku(this)) && a.userId == 0));
             PrivShell.Result failShow = r;
             if (blocked) {
-                PrivShell.Result s = SuspendSupport.suspend(this, a.pkg, a.label);
-                if (suspendApplied(a.pkg, s)) {
+                PrivShell.Result s = SuspendSupport.suspend(this, a.pkg, a.label, a.userId);
+                if (suspendApplied(a.pkg, a.userId, s)) {
                     ok = true;
-                    SuspendSupport.remember(this, Collections.singleton(a.pkg));
+                    if (a.userId == 0) {
+                        SuspendSupport.remember(this, Collections.singleton(a.pkg));
+                    }
                 } else {
                     failShow = s;
                     android.util.Log.w("JinPm", "suspend fallback failed: code=" + s.code
@@ -2434,6 +2584,15 @@ public class AppFreezeActivity extends BaseActivity {
     /** 按应用实例判定：分身查不到主用户禁用列表，只能按命令输出判断。 */
     private boolean applied(App a, boolean freeze, PrivShell.Result r) {
         if (a.userId != 0) {
+            // 分身的停用名单按该用户读；冻结还额外认一次该用户的暂停真值
+            Set<String> cloneTruth = disabledPackages(a.userId);
+            if (cloneTruth != null && freeze == cloneTruth.contains(a.pkg)) {
+                return true;
+            }
+            if (freeze && Boolean.TRUE.equals(
+                    SuspendSupport.suspendedOne(a.pkg, a.userId))) {
+                return true;
+            }
             return isPmOk(r);
         }
         return applied(a.pkg, freeze, r);
@@ -2474,7 +2633,11 @@ public class AppFreezeActivity extends BaseActivity {
 
     /** 降级执行 pm suspend 后确认暂停确实生效：优先 dumpsys 真值，读不到才看命令结果。 */
     private boolean suspendApplied(String pkg, PrivShell.Result r) {
-        if (Boolean.TRUE.equals(SuspendSupport.suspendedOne(pkg))) {
+        return suspendApplied(pkg, 0, r);
+    }
+
+    private boolean suspendApplied(String pkg, int userId, PrivShell.Result r) {
+        if (Boolean.TRUE.equals(SuspendSupport.suspendedOne(pkg, userId))) {
             return true;
         }
         return isPmOk(r) && !SuspendSupport.romBlocked(r == null ? null : r.out);

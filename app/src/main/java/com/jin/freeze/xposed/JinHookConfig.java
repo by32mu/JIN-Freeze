@@ -55,6 +55,10 @@ public final class JinHookConfig {
         final boolean jumpThaw;
         /** 无感跳转唤醒的回冻延时：-1 不回冻 / 0 立即 / 1-300 秒。 */
         final int jumpRefreeze;
+        /** 快捷方式免解打开：桌面图标 / 磁贴拉起冻结应用时也解冻放行。 */
+        final boolean shortcutThaw;
+        /** 快捷方式打开后的回冻延时：-1 不回冻 / 0 立即 / 1-300 秒。 */
+        final int shortcutRefreeze;
         /** 保留桌面图标（转暂停）：划卡/锁屏冻结用 suspend 而不是 disable。 */
         final boolean suspend;
         /** 用户标记隐藏的实例键：划卡/锁屏遇到它们改走隐藏，不再冻结。 */
@@ -81,6 +85,8 @@ public final class JinHookConfig {
         final boolean protectNotify;
         /** 在桌面显示：false = 冻结中的列表应用从桌面查询里滤掉（默认，与冻结管家口径一致）。 */
         final boolean launcherShow;
+        /** 主副应用关联：主键 → 副键。启动主应用时副应用一起解冻。 */
+        final Map<String, List<String>> pairs;
 
         Snapshot(boolean enabled, boolean lockEnabled, int lockDelaySeconds,
                  Set<String> packages, Map<String, Set<String>> tags,
@@ -91,7 +97,9 @@ public final class JinHookConfig {
                  boolean bgEnabled, int bgDelaySeconds,
                  Set<String> bgSelected, Set<String> tombSelected, Set<String> tombExempt,
                  Set<String> tombSystem, String tombMode,
-                 boolean protectCharging, boolean protectNotify, boolean launcherShow) {
+                 boolean protectCharging, boolean protectNotify, boolean launcherShow,
+                 Map<String, List<String>> pairs,
+                 boolean shortcutThaw, int shortcutRefreeze) {
             this.enabled = enabled;
             this.lockEnabled = lockEnabled;
             this.lockDelaySeconds = lockDelaySeconds;
@@ -106,6 +114,8 @@ public final class JinHookConfig {
             this.linkRefreeze = linkRefreeze;
             this.jumpThaw = jumpThaw;
             this.jumpRefreeze = jumpRefreeze;
+            this.shortcutThaw = shortcutThaw;
+            this.shortcutRefreeze = shortcutRefreeze;
             this.suspend = suspend;
             this.hiddenIntent = hiddenIntent;
             this.freezeStyle = freezeStyle;
@@ -119,6 +129,7 @@ public final class JinHookConfig {
             this.protectCharging = protectCharging;
             this.protectNotify = protectNotify;
             this.launcherShow = launcherShow;
+            this.pairs = pairs;
         }
     }
 
@@ -281,6 +292,19 @@ public final class JinHookConfig {
     public static boolean launcherShowEnabled() {
         Snapshot snap = snapshot();
         return snap != null && snap.launcherShow;
+    }
+
+    /**
+     * 某个实例键（pkg 或 pkg@999）的副应用。
+     * 从桌面点开主应用时，副应用也要跟着解冻 —— 与凚列表里的联动一致。
+     */
+    public static List<String> subsOf(String mainKey) {
+        Snapshot snap = snapshot();
+        if (snap == null || mainKey == null || mainKey.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> subs = snap.pairs.get(mainKey);
+        return subs == null ? Collections.<String>emptyList() : subs;
     }
 
     /** 当前配置快照标记（mtime+长度）；null = 还没读到过配置。供探测开关翻转用。 */
@@ -491,6 +515,8 @@ public final class JinHookConfig {
         int linkRefreeze = clampRefreeze(root.optInt("link_refreeze", -1));
         boolean jumpThaw = root.optBoolean("jump_thaw", false);
         int jumpRefreeze = clampRefreeze(root.optInt("jump_refreeze", 120));
+        boolean shortcutThaw = root.optBoolean("shortcut_thaw", false);
+        int shortcutRefreeze = clampRefreeze(root.optInt("shortcut_refreeze", 0));
         boolean suspend = root.optBoolean("suspend", false);
         boolean bgEnabled = root.optBoolean("bg_enabled", false);
         int bgDelaySeconds = Math.max(0, Math.min(300, root.optInt("bg_delay", 0)));
@@ -521,6 +547,30 @@ public final class JinHookConfig {
                 }
             }
         }
+        // 主副应用关联：主键 → 副键列表。桌面点主应用时，副应用也要一起解冻，
+        // 否则只有从凚列表里点开才会联动（2.10.50 修）
+        java.util.Map<String, List<String>> pairs = new java.util.HashMap<>();
+        JSONObject pairsObj = root.optJSONObject("pairs");
+        if (pairsObj != null) {
+            java.util.Iterator<String> it = pairsObj.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                JSONArray arr = pairsObj.optJSONArray(k);
+                if (k == null || k.isEmpty() || arr == null) {
+                    continue;
+                }
+                List<String> subs = new ArrayList<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    String v = arr.optString(i, "").trim();
+                    if (!v.isEmpty() && !v.equals(k) && !subs.contains(v)) {
+                        subs.add(v);
+                    }
+                }
+                if (!subs.isEmpty()) {
+                    pairs.put(k, subs);
+                }
+            }
+        }
         return new Snapshot(enabled, lockEnabled, lockDelaySeconds,
                 Collections.unmodifiableSet(packages),
                 Collections.unmodifiableMap(tags), Collections.unmodifiableMap(labels),
@@ -532,7 +582,8 @@ public final class JinHookConfig {
                 tombMode,
                 root.optBoolean("protect_charging", false),
                 root.optBoolean("protect_notify", false),
-                root.optBoolean("launcher_show", false));
+                root.optBoolean("launcher_show", false),
+                Collections.unmodifiableMap(pairs), shortcutThaw, shortcutRefreeze);
     }
 
     /** 消除启动白底开关：配置里显式打开才生效，默认关、完全走系统默认。 */
@@ -563,6 +614,18 @@ public final class JinHookConfig {
     public static boolean jumpThawEnabled() {
         Snapshot snap = snapshot();
         return snap != null && snap.jumpThaw;
+    }
+
+    /** 快捷方式免解打开：桌面图标 / 磁贴拉起冻结应用时也走 DoL 解冻。 */
+    public static boolean shortcutThawEnabled() {
+        Snapshot snap = snapshot();
+        return snap != null && snap.shortcutThaw;
+    }
+
+    /** 快捷方式打开后的回冻延时：-1 不回冻 / 0 立即 / 1-300 秒。 */
+    public static int shortcutRefreezeSeconds() {
+        Snapshot snap = snapshot();
+        return snap == null ? 0 : snap.shortcutRefreeze;
     }
 
     /** 无感跳转唤醒的回冻延时：-1 不回冻 / 0 立即 / 1-300 秒。 */

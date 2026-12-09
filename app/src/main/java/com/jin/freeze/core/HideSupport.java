@@ -127,19 +127,7 @@ public final class HideSupport {
 
     /** 凚自身、SystemUI、当前桌面不允许隐藏，避免把手机变砖。 */
     public static boolean isProtected(Context c, String pkg) {
-        if (pkg == null || pkg.isEmpty()) {
-            return true;
-        }
-        if (pkg.equals(c.getPackageName()) || pkg.equals("com.android.systemui")) {
-            return true;
-        }
-        try {
-            Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
-            ResolveInfo ri = c.getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
-            return ri != null && ri.activityInfo != null && pkg.equals(ri.activityInfo.packageName);
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return isProtected(c, pkg, homePackage(c));
     }
 
     // ---------------- 读真值 ----------------
@@ -433,6 +421,106 @@ public final class HideSupport {
                     } catch (Throwable ignored) {
                     }
                 }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 桌面（Launcher）包名。批量判断 {@link #isProtected} 时先取一次传进去，
+     * 不必为每个应用都做一次 resolveActivity（那是跨进程查询）。
+     */
+    public static String homePackage(Context c) {
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+            ResolveInfo ri = c.getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+            if (ri != null && ri.activityInfo != null) {
+                return ri.activityInfo.packageName;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    /** 同 {@link #isProtected(Context, String)}，但桌面包名由调用方一次算好复用。 */
+    public static boolean isProtected(Context c, String pkg, String homePkg) {
+        if (pkg == null || pkg.isEmpty()) {
+            return true;
+        }
+        if (pkg.equals(c.getPackageName()) || pkg.equals("com.android.systemui")) {
+            return true;
+        }
+        return !homePkg.isEmpty() && pkg.equals(homePkg);
+    }
+
+    /**
+     * 一次扫出 /proc 里所有存活进程的命令行，给批量判断复用。
+     *
+     * <p>{@link #isRunning(Context, String)} 是「一个应用扫一遍 /proc」的写法，
+     * 批量隐藏时 N 个选中项就要扫 N 遍（每遍都要列目录 + 逐个 pid 读 cmdline），
+     * 而且这段跑在主线程上，选得多时点确定会明显卡一下。批量场景用这个扫一次即可。
+     */
+    public static Set<String> runningCmds() {
+        Set<String> out = new HashSet<>();
+        File[] pids;
+        try {
+            pids = new File("/proc").listFiles();
+        } catch (Throwable t) {
+            return out;
+        }
+        if (pids == null) {
+            return out;
+        }
+        for (File pid : pids) {
+            if (!pid.isDirectory()) {
+                continue;
+            }
+            String name = pid.getName();
+            if (name.isEmpty() || name.charAt(0) < '0' || name.charAt(0) > '9') {
+                continue;
+            }
+            FileInputStream in = null;
+            try {
+                in = new FileInputStream(new File(pid, "cmdline"));
+                byte[] buf = new byte[256];
+                int n = in.read(buf);
+                if (n <= 0) {
+                    continue;
+                }
+                String cmd = new String(buf, 0, n).trim();
+                int zero = cmd.indexOf('\0');
+                if (zero >= 0) {
+                    cmd = cmd.substring(0, zero);
+                }
+                if (!cmd.isEmpty()) {
+                    out.add(cmd);
+                }
+            } catch (Throwable ignored) {
+                // 别的进程 /proc 读不到就跳过
+            } finally {
+                if (in != null) {
+                    try {
+                        in.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 用 {@link #runningCmds()} 的结果判断某个包是否在跑（含 pkg:子进程 形式）。 */
+    public static boolean isRunning(Set<String> cmds, String pkg) {
+        if (cmds == null || cmds.isEmpty() || pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        if (cmds.contains(pkg)) {
+            return true;
+        }
+        String prefix = pkg + ":";
+        for (String cmd : cmds) {
+            if (cmd != null && cmd.startsWith(prefix)) {
+                return true;
             }
         }
         return false;

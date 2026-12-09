@@ -220,6 +220,24 @@ public final class PrivShell {
         }
     }
 
+    /**
+     * 组件级操作受限的通道名：Shizuku（shell 身份）和 Dhizuku 都改不了组件状态，
+     * 返回名字给页面写「只可预览，无法操作」；Root、root 身份的 Shizuku 返回空串（不提示）。
+     */
+    public static String componentLimitedLabel() {
+        Mode m = mode();
+        if (m == Mode.ROOT) {
+            return "";
+        }
+        if (m == Mode.SHIZUKU) {
+            return rootLike() ? "" : "Shizuku";
+        }
+        if (AuthMode.isDhizuku(appCtx)) {
+            return "Dhizuku";
+        }
+        return "";
+    }
+
     public static String label() {
         String pref = AuthMode.get();
         if (AuthMode.ROOT.equals(pref)) {

@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- 目录关联读取应用缓存/数据大小：系统「设置-存储」同款，用户授权使用情况访问后可用，无需 root/Shizuku -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <!-- Dhizuku 客户端接口：API 权限与包可见性（原 Dhizuku-API AAR manifest 的并入内容） -->
     <uses-permission android:name="com.rosan.dhizuku.permission.API" />
     <queries>
@@ -111,6 +113,56 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- 偷电审计：极客模式专属，半屏浮层承载（透明窗口 + 底部圆角面板） -->
+        <activity
+            android:name=".ui.PowerAuditActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.Panel" />
+
+        <!-- 正在运行：快面板入口，普通/极客都可用，同样走半屏浮层 -->
+        <activity
+            android:name=".ui.RunningAppsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.Panel" />
+
+        <!-- 创建快捷方式：长按图标 → 应用管理进；只列当前这一个应用的页面 -->
+        <activity
+            android:name=".ui.ShortcutCreateActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.Panel" />
+
+        <!-- 快捷方式列表：设置 → 特殊功能，管理创建过的桌面快捷方式 -->
+        <activity
+            android:name=".ui.ShortcutListActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.Panel" />
+
+        <!-- 签名查询：长按图标 → 应用管理进；展示签名证书详情 -->
+        <activity
+            android:name=".ui.SignatureInfoActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.Panel" />
+
+        <!-- 目录关联：长按图标 → 应用管理进；展示安装/私有/内存/扩展目录 -->
+        <activity
+            android:name=".ui.DirLinkActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.Panel" />
+
+        <!-- 应用详情：长按图标 → 应用管理进；基本信息/安装信息/编译信息/运行状态四组，
+             全部走普通 PackageManager 接口，不需要 root / Shizuku -->
+        <activity
+            android:name=".ui.AppDetailActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.Panel" />
+
+        <!-- 组件：长按图标 → 应用管理进；活动 / 服务 / 广播接收器 / 内容提供者 四组，
+             只读，全部走 PackageManager，不需要 root / Shizuku -->
+        <activity
+            android:name=".ui.ComponentListActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.Panel" />
+
         <!-- 快捷方式落点：打开列表 / 一键冻结 / 一键解冻；批量动作在中转窗里跑，保持应用前台让提示能上屏 -->
         <activity
             android:name=".ui.QuickLaunchActivity"
@@ -183,6 +235,74 @@
             android:exported="true"
             android:icon="@drawable/ic_tile_unfreeze"
             android:label="@string/tile_unfreeze_all"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- 页面磁贴：创建快捷方式时可以给任意页面占一个槽位，绑哪个页面由 TileStore 决定。
+             槽位数必须与 TileStore.SLOTS、PageTileService.classOf() 保持一致。 -->
+        <service
+            android:name=".tile.PageTile1Service"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="凚 · 页面磁贴 1"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".tile.PageTile2Service"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="凚 · 页面磁贴 2"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".tile.PageTile3Service"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="凚 · 页面磁贴 3"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".tile.PageTile4Service"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="凚 · 页面磁贴 4"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".tile.PageTile5Service"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="凚 · 页面磁贴 5"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".tile.PageTile6Service"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="凚 · 页面磁贴 6"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

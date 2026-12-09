@@ -16,7 +16,7 @@ import java.util.Map;
  * （suspend）」的包从桌面查询结果里滤掉。不动任何包状态，关掉开关桌面立刻恢复显示。
  *
  * - 开关写在 /data/system/jin_freeze_list.json 的 launcher_show（默认 true = 显示）；
- * - 名单口径与划卡冻结一致（快照 packages，白名单已剔除，普通模式保护名单已剔除）；
+ * - 名单口径与划卡冻结一致（快照 packages，白名单已剔除）；
  * - 只处理「已暂停」的应用：pm disable / pm hide 的应用桌面本来就查不到，无需过滤；
  * - isPackageSuspended 走本进程 binder 自调用，结果缓存 2 秒，桌面滚动时不会逐包慢查；
  * - 查询失败一律放行（显示图标），绝不让桌面空掉；

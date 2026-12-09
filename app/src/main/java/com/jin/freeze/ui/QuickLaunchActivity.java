@@ -75,8 +75,13 @@ public class QuickLaunchActivity extends Activity {
             return;
         }
         if (ShortcutPin.ACTION_LAUNCH.equals(action)) {
-            launchApp(getIntent().getStringExtra(ShortcutPin.KEY_PACKAGE));
-            return;
+            String pkgKey = getIntent().getStringExtra(ShortcutPin.KEY_PACKAGE);
+            if (pkgKey != null && !pkgKey.isEmpty()) {
+                launchApp(pkgKey);
+                return;
+            }
+            // 早期版本建的页面级快捷方式：action 借用了「整个应用」那个，但只带 EXTRA_KEY。
+            // 这里不 return，让它落到下面的 key 分支，老图标照样能点开。
         }
         String key = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_KEY);
         LaunchTarget.Target t = LaunchTarget.launchKeyTarget(this, key);
@@ -121,6 +126,38 @@ public class QuickLaunchActivity extends Activity {
             SuspendSupport.unsuspend(pkg);
             PrivShell.exec("pm enable --user 0 " + pkg, 30);
         }
+    }
+
+    /**
+     * 主应用配了副应用时，从桌面图标 / 快捷方式 / 磁贴进来的启动也要把副应用一起解冻。
+     *
+     * <p>凚列表里点主应用本来就会连带解冻，但桌面这条路走的是这里：只解冻被点的那个包，
+     * 副应用留在冻结里，表现就是「列表里点能解冻副应用，桌面点不行」。
+     * 副应用一律丢后台，不挡启动。
+     */
+    private void thawCompanions(final String mainKey) {
+        final List<String> subs = com.jin.freeze.core.CompanionPairs.subsOf(this, mainKey);
+        if (subs.isEmpty()) {
+            return;
+        }
+        new Thread(() -> {
+            for (String sub : subs) {
+                String subPkg = packagePart(sub);
+                int subUser = userIdPart(sub);
+                if (subPkg == null || subPkg.isEmpty() || subPkg.equals(packagePart(mainKey))) {
+                    continue;
+                }
+                try {
+                    if (DhizukuGate.only(this)) {
+                        SuspendSupport.unsuspend(subPkg);
+                    } else {
+                        SuspendSupport.unsuspend(subPkg);
+                        PrivShell.exec("pm enable --user " + subUser + " " + subPkg, 20);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }, "jin-thaw-subs").start();
     }
 
     /** 照搬 Hail 的 launchApp：冻结先解冻，再用系统启动入口拉起；分身按自己的用户启动。 */
@@ -215,6 +252,9 @@ public class QuickLaunchActivity extends Activity {
         int result = LaunchTarget.launch(this, t);
         if (result != LaunchTarget.OK) {
             toast(LaunchTarget.problemText(result));
+        } else {
+            // 主应用起来了，副应用在后台一起解冻（与凚列表里的联动一致）
+            thawCompanions(t.pkg);
         }
         finish();
     }
@@ -229,8 +269,11 @@ public class QuickLaunchActivity extends Activity {
         new Thread(() -> {
             thawMain(t.pkg);
             boolean ready = false;
-            for (int i = 0; i < 15; i++) {
-                if (LaunchTarget.enabled(this, t.pkg)) {
+            for (int i = 0; i < 20; i++) {
+                // 只看 enabled 不够：pm unsuspend 撤暂停是异步生效的，撤令刚发出、
+                // 系统还没落到位时启动，会落到系统的「应用已被暂停」提示页——
+                // 表现就是「第一次点只弹个提示、再点一次才真打开」。这里等暂停真值也清掉。
+                if (LaunchTarget.enabled(this, t.pkg) && !stillSuspended(t.pkg)) {
                     ready = true;
                     break;
                 }
@@ -246,6 +289,15 @@ public class QuickLaunchActivity extends Activity {
                 }
             });
         }, "jin-thaw-launch").start();
+    }
+
+    /** 包当前是否仍处于暂停态（查系统真值，不看缓存）。 */
+    private boolean stillSuspended(String pkg) {
+        try {
+            return Boolean.TRUE.equals(SuspendSupport.suspendedOne(pkg));
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /**
@@ -290,10 +342,8 @@ public class QuickLaunchActivity extends Activity {
     private static void countProtectSkip(int[] c, String reason) {
         if (com.jin.freeze.core.FreezeProtect.REASON_CHARGING.equals(reason)) {
             c[0]++;
-        } else if (com.jin.freeze.core.FreezeProtect.REASON_NOTIFY.equals(reason)) {
-            c[1]++;
         } else {
-            c[2]++;
+            c[1]++;
         }
     }
 
@@ -304,9 +354,6 @@ public class QuickLaunchActivity extends Activity {
         }
         if (c[1] > 0) {
             sb.append("（已跳过有通知的 ").append(c[1]).append(" 个）");
-        }
-        if (c[2] > 0) {
-            sb.append("（已跳过系统保护的 ").append(c[2]).append(" 个）");
         }
         return sb.toString();
     }
@@ -388,7 +435,7 @@ public class QuickLaunchActivity extends Activity {
         if (dhizuku) {
             cloneRun.clear();
         }
-        // 冻结保护：磁贴/快捷方式一键冻结同样生效（充电 / 有通知 / 普通模式系统保护）。
+        // 冻结保护：磁贴/快捷方式一键冻结同样生效（充电 / 有通知）。
         // 这里是 Dhizuku 等通道的主要冻结入口，之前漏了保护，充电中照样整批压下去。
         protectNote = "";
         if (freeze) {

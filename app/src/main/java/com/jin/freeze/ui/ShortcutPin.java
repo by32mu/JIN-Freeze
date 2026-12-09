@@ -43,6 +43,13 @@ public final class ShortcutPin {
     public static final String ACTION_LAUNCH = "com.jin.freeze.action.LAUNCH";
     /** 快捷方式里携带的包名 extra。 */
     public static final String KEY_PACKAGE = "package";
+    /**
+     * 页面级快捷方式（应用管理 → 创建快捷方式）的 action。
+     * 不能用 ACTION_LAUNCH：那是「整个应用」的分支，会去读 KEY_PACKAGE 然后按包名拉起；
+     * 页面级只带 LaunchTarget 的 key，要落到 QuickLaunchActivity 的 EXTRA_KEY 分支。
+     * 同时系统 ShortcutInfo.Builder 要求 intent 必须带 action，所以这里给个专属的。
+     */
+    public static final String ACTION_LAUNCH_PAGE = "com.jin.freeze.action.LAUNCH_PAGE";
     /** 与 Hail R.dimen.app_icon_size 一致。 */
     private static final int ICON_SIZE_DP = 64;
     /** 单个图标的确认超时：桌面不回结果时也要继续下一个，避免整条队列卡死。 */
@@ -84,6 +91,165 @@ public final class ShortcutPin {
      */
     public static void pin(android.app.Activity a, String key, CharSequence name, Drawable icon) {
         request(a, key, name, icon, null);
+    }
+
+    /**
+     * 页面级快捷方式（应用管理 → 创建快捷方式）：
+     * 目标由 LaunchTarget 的 key 描述（可到具体 Activity，也能是非导出页面），
+     * 点开时走 QuickLaunchActivity 取回真实目标再启动，冻结/暂停中的包会先解冻。
+     *
+     * @param shortcutId 固定快捷方式的 ID，必须只含字母数字下划线，且同一页面要稳定
+     * @param icon       页面自己的图标（没有则回退应用图标）
+     */
+    public static void pinTarget(android.app.Activity a, String pkg, String launchKey,
+                                 String shortcutId, CharSequence name, Drawable icon) {
+        pinTarget(a, pkg, launchKey, shortcutId, name, icon, "");
+    }
+
+    /**
+     * 同上，另外可以带一个用户上传的图标（本地文件路径）。
+     * 路径读不出图时自动退回页面/应用图标，不会做出一张空白图标。
+     */
+    public static void pinTarget(android.app.Activity a, String pkg, String launchKey,
+                                 String shortcutId, CharSequence name, Drawable icon,
+                                 String iconPath) {
+        if (a == null || launchKey == null || launchKey.isEmpty()
+                || shortcutId == null || shortcutId.isEmpty()) {
+            return;
+        }
+        // 系统 ShortcutInfo.Builder 要求 intent 必须带 action，纯显式 component 会在
+        // build() 里抛「intent's action must be set」把整个进程带崩
+        Intent intent = new Intent(a, QuickLaunchActivity.class)
+                .setAction(ACTION_LAUNCH_PAGE)
+                .putExtra(QuickLaunchActivity.EXTRA_KEY, launchKey)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Bitmap custom = com.jin.freeze.core.IconPick.load(iconPath);
+        Bitmap bmp = custom != null ? custom : appIcon(a, pkg, icon);
+        CharSequence label = name == null || name.length() == 0 ? pkg : name;
+        pinRaw(a, shortcutId, label, bmp, intent, null);
+    }
+
+    /**
+     * 收走一个固定快捷方式：disableShortcuts 之后启动器会把图标移除。
+     * 只删本地记录不动桌面图标的话，用户会看到「列表里没了、桌面上还在」。
+     *
+     * <p>注意：Pixel 一系的启动器会把图标从桌面删掉，MIUI / HyperOS 只是把它置灰留在原位
+     * （点不开但仍占格子），所以 {@link #restorePinned} 能把置灰的图标原地复原，
+     * 这条路径不要改成本地记录直接删 —— 删了就再也恢复不了了。
+     */
+    public static void removePinned(Context c, String shortcutId) {
+        if (c == null || shortcutId == null || shortcutId.isEmpty()
+                || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
+        android.content.pm.ShortcutManager sm =
+                c.getSystemService(android.content.pm.ShortcutManager.class);
+        if (sm == null) {
+            return;
+        }
+        try {
+            sm.disableShortcuts(java.util.Collections.singletonList(shortcutId), null);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 系统里是否还有这条快捷方式（不管是否被停用）。
+     *
+     * <p>「停用」在 MIUI/HyperOS 上是把图标置灰留在原位，{@code getPinnedShortcuts()}
+     * 仍会返回它（isEnabled=false），所以列表页据此区分「可以原地恢复」和
+     * 「图标已被删掉、得重新添加」。
+     */
+    public static boolean hasPinned(Context c, String shortcutId) {
+        if (c == null || shortcutId == null || shortcutId.isEmpty()
+                || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return false;
+        }
+        android.content.pm.ShortcutManager sm =
+                c.getSystemService(android.content.pm.ShortcutManager.class);
+        if (sm == null) {
+            return false;
+        }
+        try {
+            for (android.content.pm.ShortcutInfo si : sm.getPinnedShortcuts()) {
+                if (si != null && shortcutId.equals(si.getId())) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /**
+     * 把 {@link #removePinned} 置灰的图标原地恢复：enableShortcuts 是官方 API，
+     * 不用重新走一次固定请求，桌面位置也不会变。
+     *
+     * @return true 表示 ID 还在系统里、已重新启用；false 表示这条已经没了（用户把图标删了）
+     */
+    public static boolean restorePinned(Context c, String shortcutId) {
+        if (c == null || shortcutId == null || shortcutId.isEmpty()
+                || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return false;
+        }
+        android.content.pm.ShortcutManager sm =
+                c.getSystemService(android.content.pm.ShortcutManager.class);
+        if (sm == null) {
+            return false;
+        }
+        try {
+            sm.enableShortcuts(java.util.Collections.singletonList(shortcutId));
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 原地改一个已固定快捷方式的名字 / 图标（设置页里「添加到桌面」时改名换图用）。
+     *
+     * <p>用系统的 {@code updateShortcuts}：同一个 ID 直接刷新标签和图标，桌面上的位置不变，
+     * 不用先停用再重新固定（那样会多一次确认框、位置也会变）。
+     *
+     * @return true 表示系统里确实有这条、并且已经改好
+     */
+    public static boolean updatePinned(Context c, String shortcutId, String pkg,
+                                      CharSequence name, String iconPath) {
+        if (c == null || shortcutId == null || shortcutId.isEmpty()
+                || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return false;
+        }
+        android.content.pm.ShortcutManager sm =
+                c.getSystemService(android.content.pm.ShortcutManager.class);
+        if (sm == null) {
+            return false;
+        }
+        try {
+            android.content.pm.ShortcutInfo old = null;
+            for (android.content.pm.ShortcutInfo si : sm.getPinnedShortcuts()) {
+                if (si != null && shortcutId.equals(si.getId())) {
+                    old = si;
+                    break;
+                }
+            }
+            if (old == null || old.getIntent() == null) {
+                return false;
+            }
+            android.content.pm.ShortcutInfo.Builder b =
+                    new android.content.pm.ShortcutInfo.Builder(c, shortcutId)
+                            .setShortLabel(name == null ? "" : name)
+                            .setIntent(old.getIntent());
+            Bitmap custom = com.jin.freeze.core.IconPick.load(iconPath);
+            // 没换图就沿用这个页面的默认取图逻辑（主题图标 → 应用图标）
+            Bitmap bmp = custom != null ? custom : appIcon(c, pkg, null);
+            if (bmp != null) {
+                b.setIcon(android.graphics.drawable.Icon.createWithBitmap(bmp));
+            }
+            sm.updateShortcuts(java.util.Collections.singletonList(b.build()));
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /**
@@ -168,6 +334,14 @@ public final class ShortcutPin {
         final String launchKey = userId == 0 ? pkg : pkg + "@" + userId;
         Intent intent = new Intent(ACTION_LAUNCH).putExtra(KEY_PACKAGE, launchKey);
         Bitmap bmp = appIcon(ctx, pkg, icon);
+        CharSequence label = name == null || name.length() == 0
+                ? fallbackLabel(ctx, key) : name;
+        pinRaw(ctx, shortcutId, label, bmp, intent, token);
+    }
+
+    /** 真正落桌面：26+ 走系统固定弹窗，24/25 走旧广播；MIUI 先兜「桌面快捷方式」权限。 */
+    private static void pinRaw(Context ctx, String shortcutId, CharSequence label,
+                               Bitmap bmp, Intent intent, String token) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             if (Boolean.FALSE.equals(miuiShortcutAllowed(ctx))) {
                 // MIUI/HyperOS 的「桌面快捷方式」权限没开时，系统不会弹确认框，图标加不上。
@@ -189,8 +363,6 @@ public final class ShortcutPin {
             IconCompat iconCompat = bmp != null
                     ? IconCompat.createWithBitmap(bmp)
                     : IconCompat.createWithResource(ctx, R.drawable.ic_launcher);
-            CharSequence label = name == null || name.length() == 0
-                    ? fallbackLabel(ctx, key) : name;
             ShortcutInfoCompat info = new ShortcutInfoCompat.Builder(ctx, shortcutId)
                     .setIcon(iconCompat)
                     .setShortLabel(label)
@@ -208,8 +380,7 @@ public final class ShortcutPin {
         } else {
             Intent legacy = new Intent("com.android.launcher.action.INSTALL_SHORTCUT");
             legacy.putExtra(Intent.EXTRA_SHORTCUT_INTENT, intent);
-            legacy.putExtra(Intent.EXTRA_SHORTCUT_NAME,
-                    name == null || name.length() == 0 ? fallbackLabel(ctx, key) : name);
+            legacy.putExtra(Intent.EXTRA_SHORTCUT_NAME, label);
             if (bmp != null) {
                 legacy.putExtra(Intent.EXTRA_SHORTCUT_ICON, bmp);
             } else {

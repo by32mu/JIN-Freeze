@@ -6,6 +6,7 @@ import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -46,7 +47,7 @@ public final class AppActionSheet {
             return true;
         }
 
-        /** 是否显示「添加到桌面」：选择应用页不需要这个入口。 */
+        /** 是否显示「添加到桌面」（一级菜单，紧跟「应用管理」）：选择应用页不需要这个入口。 */
         default boolean pinHomeEnabled() {
             return true;
         }
@@ -173,6 +174,66 @@ public final class AppActionSheet {
             // 默认空实现
         }
 
+        /** 宫格模式点「应用管理」：开二级面板（列表模式是就地折叠展开，不走这里）。 */
+        default void openAppManage() {
+            // 默认空实现
+        }
+
+        /** 是否显示「提取安装包」：需要 root / Shizuku 才能从 /data/app 里读出来。 */
+        default boolean extractApkEnabled() {
+            return false;
+        }
+
+        /** 把这个应用的 base.apk 复制到公共下载目录。 */
+        default void extractApk() {
+            // 默认空实现
+        }
+
+        /** 应用管理 → 创建快捷方式：列出这个应用的页面，给选中的页面建桌面快捷方式。 */
+        default void createShortcut() {
+            // 默认空实现
+        }
+
+        /** 应用管理 → 签名查询：展示该应用的签名证书详情。 */
+        default void signatureQuery() {
+            // 默认空实现
+        }
+
+        /** 应用管理 → 目录关联：展示安装/私有/内存/扩展目录与占用。 */
+        default void dirLink() {
+            // 默认空实现
+        }
+
+        /** 应用管理 → 应用详情：基本信息/安装信息/编译信息/运行状态（不需 root / Shizuku）。 */
+        default void appDetail() {
+            // 默认空实现
+        }
+
+        /** 应用管理 → 组件：活动 / 服务 / 广播接收器 / 内容提供者 四组清单（不需 root / Shizuku）。 */
+        default void components() {
+            // 默认空实现
+        }
+
+        /** 选择应用页：不要「应用管理」入口，把提取安装包 / 暂停 / 系统信息直接放主菜单。 */
+        default boolean flatAppManage() {
+            return false;
+        }
+
+        /** 平铺模式下是否还要「系统信息」（跳系统应用信息页）：选择应用页要给，其余平铺入口可关。 */
+        default boolean flatAppInfoEnabled() {
+            return true;
+        }
+
+        /** 是否显示「暂停 / 取消暂停」这一项（选择应用页用）。 */
+        default boolean pauseActionEnabled() {
+            return false;
+        }
+
+        /** 暂停或取消暂停（按当前 suspended 状态取反）。 */
+        default void togglePauseAction() {
+            // 默认空实现
+        }
+
         /** 选项框关闭（含点空白、返回键、切深浅重建导致的销毁）。 */
         default void onSheetDismissed() {
             // 默认空实现：不关心关闭时机的页面不用 override
@@ -182,8 +243,53 @@ public final class AppActionSheet {
     private AppActionSheet() {
     }
 
+    /** 长按菜单的排布形态存在 UI 同一份偏好里，跟壁纸/皮肤一起备份。 */
+    private static final String PREF = "freeze_list";
+    private static final String KEY_MENU_GRID = "menu_grid";
+
+    /** 半屏宿主：卡片贴着面板底边。 */
+    static final int PAD_BOTTOM_PANEL_DP = 2;
+    /** 全屏宿主：底部 54dp 底栏 + 2dp，与多选批量单同一条下沿基准线。 */
+    static final int PAD_BOTTOM_FULL_DP = 56;
+
+    /** 长按菜单是否用宫格（小方块：图标在上、名称在下）。默认宫格。 */
+    public static boolean gridOn(Context c) {
+        return c.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                .getBoolean(KEY_MENU_GRID, true);
+    }
+
+    public static void setGridOn(Context c, boolean on) {
+        c.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_MENU_GRID, on).apply();
+    }
+
+    /**
+     * 列表形态的行容器：一边把行加进来，一边把条目记进 rows，
+     * 这样点右上角切宫格时不用重建菜单，直接拿 rows 排方块。
+     */
+    private static final class MenuStack extends LinearLayout {
+        /** 每条：{iconRes, text, trail, trailOff, Runnable}。 */
+        final java.util.List<Object[]> rows = new java.util.ArrayList<>();
+
+        MenuStack(Context c) {
+            super(c);
+            setOrientation(VERTICAL);
+        }
+    }
+
     public static void show(Context c, String label, Drawable icon, boolean frozen, Actions actions) {
         show(c, label, icon, frozen, WallpaperSource.MODE_PANEL, 100, actions);
+    }
+
+    public static void show(Context c, String label, Drawable icon, boolean frozen,
+                            String note, Actions actions) {
+        show(c, label, icon, frozen, note, WallpaperSource.MODE_PANEL, 100, actions);
+    }
+
+    /** 同上，但指定卡片下沿离屏幕底边的距离（全屏宿主传 {@link #PAD_BOTTOM_FULL_DP}）。 */
+    public static void show(Context c, String label, Drawable icon, boolean frozen,
+                            String note, int bottomDp, Actions actions) {
+        show(c, label, icon, frozen, note, WallpaperSource.MODE_PANEL, 100, bottomDp, actions);
     }
 
     public static void show(Context c, String label, Drawable icon, boolean frozen,
@@ -198,6 +304,25 @@ public final class AppActionSheet {
      */
     public static void show(Context c, String label, Drawable icon, boolean frozen,
                             int wallpaperMode, int bgAlphaPct, Actions actions) {
+        show(c, label, icon, frozen, null, wallpaperMode, bgAlphaPct, actions);
+    }
+
+    /**
+     * @param note 标题下的一行小字：只写「这个应用为什么转不动」
+     *             （系统停用 / 只能暂停）。没有限制就传 null，不占高度。
+     */
+    public static void show(Context c, String label, Drawable icon, boolean frozen, String note,
+                            int wallpaperMode, int bgAlphaPct, Actions actions) {
+        show(c, label, icon, frozen, note, wallpaperMode, bgAlphaPct, PAD_BOTTOM_PANEL_DP, actions);
+    }
+
+    /**
+     * @param bottomDp 卡片下沿离屏幕底边的距离。全屏宿主传 {@link #PAD_BOTTOM_FULL_DP}：
+     *                 全屏列表底部有一条 54dp 底栏，卡片抬到它上沿再留 2dp，与多选批量单同一条基准线；
+     *                 半屏宿主没有这条底栏，传 {@link #PAD_BOTTOM_PANEL_DP} 贴着面板底边。
+     */
+    public static void show(Context c, String label, Drawable icon, boolean frozen, String note,
+                            int wallpaperMode, int bgAlphaPct, int bottomDp, Actions actions) {
         // 用自带样式：窗口与 BottomSheet 底板都是透明，否则系统默认的方角白底会盖住卡片圆角
         final BottomSheetDialog sheet = new BottomSheetDialog(c, R.style.Theme_Jin_Sheet);
         // 勾了「同步长按选项框」时用本形态那张壁纸做底（含它自己的模糊度），上面压一层深色 scrim 保证字和图可读
@@ -209,15 +334,21 @@ public final class AppActionSheet {
         final int fg = onWallpaper ? Ui.wallpaperFg(wallpaper, wpDim) : Ui.TEXT_PRIMARY;
         final int iconFg = onWallpaper ? Ui.wallpaperFg(wallpaper, wpDim) : Ui.primary(c);
         final int lineColor = onWallpaper ? Ui.wallpaperDivider(wallpaper, wpDim) : Ui.color(c, R.color.divider);
-        // 外层留边、内层圆角：左右 26dp；底部贴着半屏面板底边，
-        // 卡片下沿略低于底部冻结按钮区域，视觉上从面板底部掀起
+        // 外层留边、内层圆角：左右 26dp；底部按宿主形态取 2dp / 56dp，
+        // 全屏下与多选批量单同一条下沿（底栏上沿再留 2dp）
         android.widget.FrameLayout outer = new android.widget.FrameLayout(c);
-        outer.setPadding(Ui.dp(c, 26), 0, Ui.dp(c, 26), Ui.dp(c, 2));
+        outer.setPadding(Ui.dp(c, 26), 0, Ui.dp(c, 26), Ui.dp(c, bottomDp));
 
         // 底色/壁纸按宿主页的背景透明度一起淡出：0 = 全透明，100 = 实心
         final int bgAlpha = Math.round(255f * Math.max(0, Math.min(100, bgAlphaPct)) / 100f);
         LinearLayout content = new LinearLayout(c);
         content.setOrientation(LinearLayout.VERTICAL);
+        // 宫格列数：默认 4（选择应用页会改成 5），提前声明供标题栏切换按钮回调使用
+        final int[] colsRef = {4};
+        // 两种排布同时备好，右上角按钮只切显隐，菜单不会关也不会重建
+        final MenuStack rowBox = new MenuStack(c);
+        final LinearLayout tileBox = new LinearLayout(c);
+        tileBox.setOrientation(LinearLayout.VERTICAL);
         Drawable cardBg;
         if (onWallpaper) {
             cardBg = Ui.wallpaperWithScrim(wallpaper, wpDim);
@@ -257,80 +388,145 @@ public final class AppActionSheet {
         TextView headName = Ui.text(c, label, 14, fg, true);
         headName.setSingleLine(true);
         headName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout nameBox = new LinearLayout(c);
+        nameBox.setOrientation(LinearLayout.VERTICAL);
+        nameBox.addView(headName, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (note != null && !note.isEmpty()) {
+            // 限制说明：告诉用户「不是凚偷懒，是系统不让」，避免把转不动当成 bug
+            TextView headNote = Ui.text(c, note, 10, onWallpaper ? fg : Ui.TEXT_SECONDARY, false);
+            headNote.setSingleLine(true);
+            headNote.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            noteLp.topMargin = Ui.dp(c, 1);
+            nameBox.addView(headNote, noteLp);
+        }
         LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         nameLp.leftMargin = Ui.dp(c, 12);
-        header.addView(headName, nameLp);
+        header.addView(nameBox, nameLp);
+        // 右上角：宫格 / 列表切换。点一下就地换排布，菜单保持打开
+        final ImageButton toggle = gridToggle(c, iconFg);
+        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
+                Ui.dp(c, 28), Ui.dp(c, 28));
+        toggleLp.leftMargin = Ui.dp(c, 6);
+        header.addView(toggle, toggleLp);
         content.addView(header);
         divider(c, content, 18, lineColor);
+        content.addView(rowBox);
+        content.addView(tileBox);
+        toggle.setOnClickListener(v -> {
+            boolean next = !gridOn(c);
+            setGridOn(c, next);
+            applyMenuLayout(c, content, rowBox, tileBox, sheet, next, fg, iconFg, colsRef[0]);
+            toggle.setImageResource(next
+                    ? R.drawable.ic_view_list : R.drawable.ic_qp_grid_compact);
+        });
 
-        addItem(c, content, sheet, R.drawable.ic_action_run, "运行", actions::run, fg, iconFg);
+        // 顺序（按用户要求）：运行 → 冻结 → 暂停 → 隐藏 → 添加白名单 → 应用管理 → 添加到桌面
+        //                → 多选 → 更改标签页 → 从列表移除 → 移除列表并解冻
+        addItem(c, rowBox, sheet, R.drawable.ic_action_run, "运行", actions::run, fg, iconFg);
         boolean hidden = actions.hidden();
         boolean suspended = actions.suspended();
         // 文案跟着这个应用实际走的方式：暂停通道用「暂停 / 取消暂停」，停用通道用「冻结 / 解冻」
         int freezeIcon;
         String freezeText;
         if (frozen) {
-            freezeIcon = suspended ? R.drawable.ic_qp_pause : R.drawable.ic_sc_unfreeze;
+            freezeIcon = suspended ? R.drawable.ic_action_pause : R.drawable.ic_sc_unfreeze;
             freezeText = suspended ? "取消暂停" : "解冻";
         } else if (actions.pauseFreeze()) {
-            freezeIcon = R.drawable.ic_qp_pause;
+            freezeIcon = R.drawable.ic_action_pause;
             freezeText = "暂停";
         } else {
             freezeIcon = R.drawable.ic_sc_fab_freeze;
             freezeText = "冻结";
         }
-        addItem(c, content, sheet, freezeIcon, freezeText, actions::toggleFreeze, fg, iconFg);
-        // 冻结/暂停方式互换：紧跟冻结/解冻，放在「隐藏」上面；文案由调用方按该应用当前冻结方式给出，
+        addItem(c, rowBox, sheet, freezeIcon, freezeText, actions::toggleFreeze, fg, iconFg);
+        // 「暂停」这一项：冻结/暂停方式互换，紧跟冻结/解冻；文案由调用方按该应用当前冻结方式给出，
         // 只改这一个应用，不动全局默认（一键冻结/底部冻结仍走设置里选的方式）
         String swapLabel = actions.freezeStyleSwapLabel();
         if (swapLabel != null) {
-            addItem(c, content, sheet,
-                    "暂停".equals(swapLabel) ? R.drawable.ic_qp_pause : R.drawable.ic_sc_fab_freeze,
+            addItem(c, rowBox, sheet,
+                    "暂停".equals(swapLabel) ? R.drawable.ic_action_pause : R.drawable.ic_sc_fab_freeze,
                     swapLabel, actions::swapFreezeStyle, fg, iconFg);
         }
         // 隐藏与冻结/解冻相互独立：开了隐藏模式，或当前就是隐藏态时，额外给一行；
         // 普通模式整行不给（已隐藏的保持隐藏，但不能从这里取消）
         if (actions.allowHideAction() && (actions.hideMode() || hidden)) {
             // 与列表角标、快面板「隐藏应用」同一套眼睛符号：隐藏带斜杠、取消隐藏不带斜杠
-            addItem(c, content, sheet,
+            addItem(c, rowBox, sheet,
                     hidden ? R.drawable.ic_qp_eye : R.drawable.ic_qp_eye_hidden,
                     hidden ? "取消隐藏" : "隐藏", actions::toggleHide, fg, iconFg);
         }
-        if (actions.tagMoveEnabled()) {
-            addItem(c, content, sheet, R.drawable.ic_action_tag, "更改标签页", actions::moveTab, fg, iconFg);
-        }
-        // 移动图标：紧跟在「更改标签页」下方、多选上方
-        if (actions.moveIconEnabled()) {
-            addItem(c, content, sheet, R.drawable.ic_action_move, "移动图标",
-                    actions::startMoveMode, fg, iconFg);
-        }
-        // 多选入口：紧跟在「更改标签页」下方
-        if (actions.multiSelectEnabled()) {
-            addItem(c, content, sheet, R.drawable.ic_check_badge, "多选",
-                    actions::startMultiSelect, fg, iconFg);
-        }
-        // 重命名：放在多选下面，只改列表里的显示名称
-        if (actions.renameEnabled()) {
-            addItem(c, content, sheet, R.drawable.ic_action_edit, "重命名",
-                    actions::renameApp, fg, iconFg);
-        }
-        addItem(c, content, sheet, R.drawable.ic_action_app_info, "应用管理", actions::appSettings, fg, iconFg);
-        if (actions.pinHomeEnabled()) {
-            addItem(c, content, sheet, R.drawable.ic_action_home, "添加到桌面", actions::pinHome, fg, iconFg);
-        }
-        // 冻结白名单：在「添加到桌面」下面；已在白名单时同一枚盾牌图标，勾换成叉
+        // 冻结白名单：紧跟「隐藏」，放在「应用管理」上面；已在白名单时同一枚盾牌图标，勾换成叉
         if (actions.whitelistEnabled()) {
             boolean inWhite = actions.whitelisted();
-            addItem(c, content, sheet,
+            addItem(c, rowBox, sheet,
                     inWhite ? R.drawable.ic_action_whitelist_off : R.drawable.ic_action_whitelist,
                     inWhite ? "移出白名单" : "添加到白名单",
                     actions::toggleWhitelist, fg, iconFg);
         }
+        final boolean flat = actions.flatAppManage();
+        colsRef[0] = flat ? 5 : 4;
+        final int cols = colsRef[0];
+        if (flat) {
+            // 选择应用页：不套「应用管理」那一层，顺序固定为
+            // 运行 → 冻结 → 暂停 → 提取安装包 → 创建快捷方式（前两项已在上面加好）
+            if (actions.pauseActionEnabled()) {
+                // 暂停 / 取消暂停 按该应用当前是否暂停出文案，只这一项
+                boolean paused = actions.suspended();
+                addItem(c, rowBox, sheet, R.drawable.ic_action_pause,
+                        paused ? "取消暂停" : "暂停",
+                        actions::togglePauseAction, fg, iconFg);
+            }
+            if (actions.extractApkEnabled()) {
+                addItem(c, rowBox, sheet, R.drawable.ic_android_robot, "提取安装包",
+                        actions::extractApk, fg, iconFg);
+            }
+            addItem(c, rowBox, sheet, R.drawable.ic_shortcut_entry, "创建快捷方式",
+                    actions::createShortcut, fg, iconFg);
+            // 签名查询 / 目录关联：选择应用页长按图标也要能查
+            addItem(c, rowBox, sheet, R.drawable.ic_signature_query, "签名查询",
+                    actions::signatureQuery, fg, iconFg);
+            addItem(c, rowBox, sheet, R.drawable.ic_dir_link, "目录关联",
+                    actions::dirLink, fg, iconFg);
+            addItem(c, rowBox, sheet, R.drawable.ic_app_detail, "应用详情",
+                    actions::appDetail, fg, iconFg);
+            // 系统信息：跳系统「应用信息」页，与 列表长按 → 应用管理 → 系统信息 同一动作、同一图标，
+            // 只是位置和分类不同（这里平铺在主菜单，列表那边收在「应用管理」里）
+            if (actions.flatAppInfoEnabled()) {
+                addItem(c, rowBox, sheet, R.drawable.ic_action_app_info, "系统信息",
+                        actions::appSettings, fg, iconFg);
+            }
+        } else {
+            // 应用管理：提取安装包 / 创建快捷方式 / 签名查询 / 目录关联 / 应用详情 / 重命名 / 系统信息。
+            // 列表模式点一下就地折叠展开，宫格模式点进去开二级面板
+            addManageEntry(c, rowBox, sheet, actions, fg, iconFg);
+            // 添加到桌面：从「应用管理」里提出来，直接放一级（长按图标就能看到）
+            if (actions.pinHomeEnabled()) {
+                addItem(c, rowBox, sheet, R.drawable.ic_action_home, "添加到桌面",
+                        actions::pinHome, fg, iconFg);
+            }
+        }
+        // 多选入口：紧跟「应用管理」下方
+        if (actions.multiSelectEnabled()) {
+            addItem(c, rowBox, sheet, R.drawable.ic_multi_select, "多选",
+                    actions::startMultiSelect, fg, iconFg);
+        }
+        // 更改标签页：紧跟「多选」下方
+        if (actions.tagMoveEnabled()) {
+            addItem(c, rowBox, sheet, R.drawable.ic_action_tag, "更改标签页", actions::moveTab, fg, iconFg);
+        }
+        // 移动图标：紧跟在「更改标签页」下方
+        if (actions.moveIconEnabled()) {
+            addItem(c, rowBox, sheet, R.drawable.ic_action_move, "移动图标",
+                    actions::startMoveMode, fg, iconFg);
+        }
         // 即停Lite：未豁免时给「不执行即停机制」，已豁免时给「执行即停机制」，只显示适用的一项
         if (actions.tombExemptEnabled()) {
             boolean exempt = actions.tombExempt();
-            addItem(c, content, sheet,
+            addItem(c, rowBox, sheet,
                     exempt ? R.drawable.ic_tomb_action_on : R.drawable.ic_tomb_action_off,
                     exempt ? "执行即停机制" : "不执行即停机制",
                     actions::toggleTombExempt, fg, iconFg);
@@ -339,17 +535,21 @@ public final class AppActionSheet {
         // 打开后图标常驻红标、底部冻结按钮变成「完成」勾选
         if (actions.quickRemoveEnabled()) {
             boolean on = actions.quickRemoveOn();
-            addItem(c, content, sheet, R.drawable.ic_action_batch_remove,
+            addItem(c, rowBox, sheet, R.drawable.ic_action_batch_remove,
                     on ? "退出批量移除" : "批量移除应用",
                     actions::toggleQuickRemove, fg, iconFg);
         }
         if (actions.listRemoveEnabled() && actions.inList()) {
-            addItem(c, content, sheet, R.drawable.ic_minus, "从列表移除",
+            addItem(c, rowBox, sheet, R.drawable.ic_list_remove, "从列表移除",
                     actions::removeFromList, fg, iconFg);
-            addItem(c, content, sheet, R.drawable.ic_action_circle_unlock,
+            addItem(c, rowBox, sheet, R.drawable.ic_action_circle_unlock,
                     suspended ? "移除列表并取消暂停" : "移除列表并解冻",
                     actions::removeAndUnfreeze, fg, iconFg);
         }
+        // 上面的 addItem 已经把行和条目都备好了，这里只决定先露哪一种
+        applyMenuLayout(c, content, rowBox, tileBox, sheet, gridOn(c), fg, iconFg, cols);
+        toggle.setImageResource(gridOn(c)
+                ? R.drawable.ic_view_list : R.drawable.ic_qp_grid_compact);
         ScrollView sv = new ScrollView(c);
         // 去掉右侧滚动条：菜单内容变长时那条竖线既突兀又多出一条「尾巴」
         sv.setVerticalScrollBarEnabled(false);
@@ -367,6 +567,30 @@ public final class AppActionSheet {
     }
 
     /** 纯文字菜单项：iconRes 为 0 时不显示图标；trail 非空时在右侧显示状态（如「已开启」）。 */
+    /**
+     * 菜单标题下的限制说明：只讲「为什么转不动」，没有限制返回 null。
+     * 系统停用只认 enabled 设置 = DISABLED（ROM 预置，凚改不动）；
+     * 凚自己 pm disable-user 出来的是 DISABLED_USER，不算系统停用（这是防误判的关键一条）。
+     */
+    public static String limitNote(Context c, String pkg, boolean frozen, boolean paused) {
+        if (pkg == null || pkg.isEmpty()) return null;
+        // 分身的状态按主用户读，说明容易说错，宁可不写
+        if (pkg.indexOf('@') > 0) return null;
+        if (frozen) {
+            try {
+                if (c.getPackageManager().getApplicationEnabledSetting(pkg)
+                        == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                    return "系统停用，凚无法启用";
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (paused && com.jin.freeze.core.FreezeListStore.romLockedKeys(c).contains(pkg)) {
+            return "只能暂停，系统不允许停用";
+        }
+        return null;
+    }
+
     public static final class TextItem {
         final int iconRes;
         final String text;
@@ -398,7 +622,80 @@ public final class AppActionSheet {
      */
     public static void showTextMenu(Context c, String title, int wallpaperMode,
                                     int bgAlphaPct, java.util.List<TextItem> items) {
-        final BottomSheetDialog sheet = new BottomSheetDialog(c, R.style.Theme_Jin_Sheet);
+        showTextMenu(c, title, wallpaperMode, bgAlphaPct, items, true);
+    }
+
+    /** 标签页菜单用 5 列（比长按图标的 4 列多一列）。 */
+    public static void showTextMenu(Context c, String title, int wallpaperMode,
+                                    int bgAlphaPct, java.util.List<TextItem> items,
+                                    int cols) {
+        showTextMenu(c, title, wallpaperMode, bgAlphaPct, items, true, cols, null);
+    }
+
+    public static void showTextMenu(Context c, String title, int wallpaperMode,
+                                    int bgAlphaPct, java.util.List<TextItem> items,
+                                    boolean showLayoutToggle) {
+        showTextMenu(c, title, wallpaperMode, bgAlphaPct, items, showLayoutToggle, 4, null);
+    }
+
+    /**
+     * 带「上一页」的二级菜单（应用管理）：标题栏右上角给返回箭头，
+     * 系统返回手势/返回键也走同一个动作，不会一按就把整个浮层关掉。
+     *
+     * @param onBack 返回上一级要做什么（重弹上一层菜单）；null 表示普通菜单
+     */
+    public static void showTextMenu(Context c, String title, int wallpaperMode,
+                                    int bgAlphaPct, java.util.List<TextItem> items,
+                                    Runnable onBack) {
+        showTextMenu(c, title, wallpaperMode, bgAlphaPct, items, false, 4, onBack);
+    }
+
+    /**
+     * @param showLayoutToggle 标题栏是否给宫格/列表切换按钮；「应用管理」二级面板不需要
+     * @param cols 宫格列数；长按图标 4 列、长按标签页 5 列
+     * @param onBack 非空时标题栏加返回箭头，返回键也回上一级
+     * @param bottomDp 卡片下沿离屏幕底边的距离，口径同 {@link #show} 那一版
+     */
+    public static void showTextMenu(Context c, String title, int wallpaperMode,
+                                    int bgAlphaPct, java.util.List<TextItem> items,
+                                    boolean showLayoutToggle, int cols,
+                                    final Runnable onBack) {
+        showTextMenu(c, title, wallpaperMode, bgAlphaPct, items, showLayoutToggle, cols, onBack,
+                PAD_BOTTOM_PANEL_DP);
+    }
+
+    /** 全屏宿主用这一版：卡片下沿与多选批量单、长按图标菜单同一条基线（底栏上沿 2dp）。 */
+    public static void showTextMenu(Context c, String title, int wallpaperMode,
+                                    int bgAlphaPct, java.util.List<TextItem> items,
+                                    boolean showLayoutToggle, int cols,
+                                    final Runnable onBack, int bottomDp) {
+        // 二级菜单（应用管理）：返回键/返回手势先回上一级，而不是直接把整个浮层关掉。
+        // 只覆盖 onBackPressed 拦不住（新系统的预测性返回绕过了它），必须从按键分发这一层拦，
+        // Dialog.setOnKeyListener 在 dispatchKeyEvent 里优先于窗口与 decor 的处理
+        final BottomSheetDialog sheet = new BottomSheetDialog(c, R.style.Theme_Jin_Sheet) {
+            @Override
+            public void onBackPressed() {
+                if (onBack != null) {
+                    dismiss();
+                    onBack.run();
+                    return;
+                }
+                super.onBackPressed();
+            }
+        };
+        if (onBack != null) {
+            sheet.setOnKeyListener((dialog, keyCode, event) -> {
+                if (keyCode != android.view.KeyEvent.KEYCODE_BACK) {
+                    return false;
+                }
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                    sheet.dismiss();
+                    onBack.run();
+                }
+                // DOWN/UP 都吃掉，别再交给底下的默认处理把整个浮层关掉
+                return true;
+            });
+        }
         final android.graphics.Bitmap wallpaper =
                 WallpaperSource.sheetBgOn(c)
                         ? WallpaperSource.sheetBitmap(c, wallpaperMode) : null;
@@ -411,11 +708,14 @@ public final class AppActionSheet {
         final int lineColor = onWallpaper ? Ui.wallpaperDivider(wallpaper, wpDim) : Ui.color(c, R.color.divider);
 
         android.widget.FrameLayout outer = new android.widget.FrameLayout(c);
-        outer.setPadding(Ui.dp(c, 26), 0, Ui.dp(c, 26), Ui.dp(c, 2));
+        outer.setPadding(Ui.dp(c, 26), 0, Ui.dp(c, 26), Ui.dp(c, bottomDp));
 
         final int bgAlpha = Math.round(255f * Math.max(0, Math.min(100, bgAlphaPct)) / 100f);
         LinearLayout content = new LinearLayout(c);
         content.setOrientation(LinearLayout.VERTICAL);
+        final MenuStack rowBox = new MenuStack(c);
+        final LinearLayout tileBox = new LinearLayout(c);
+        tileBox.setOrientation(LinearLayout.VERTICAL);
         Drawable cardBg;
         if (onWallpaper) {
             cardBg = Ui.wallpaperWithScrim(wallpaper, wpDim);
@@ -450,13 +750,54 @@ public final class AppActionSheet {
         headName.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.addView(headName, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        content.addView(header);
-        divider(c, content, 18, lineColor);
+        if (onBack != null) {
+            // 标题栏右上角的返回箭头：与关闭叉同一套细线风格（ic_back，2px 描边）
+            ImageButton back = new ImageButton(c);
+            back.setImageResource(R.drawable.ic_back);
+            back.setImageTintList(ColorStateList.valueOf(iconFg));
+            back.setBackground(null);
+            back.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            back.setPadding(Ui.dp(c, 5), Ui.dp(c, 5), Ui.dp(c, 5), Ui.dp(c, 5));
+            back.setContentDescription("返回上一页");
+            LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(
+                    Ui.dp(c, 24), Ui.dp(c, 24));
+            backLp.leftMargin = Ui.dp(c, 6);
+            header.addView(back, backLp);
+            back.setOnClickListener(v -> {
+                sheet.dismiss();
+                onBack.run();
+            });
+        }
+        if (showLayoutToggle) {
+            final ImageButton toggle = gridToggle(c, iconFg);
+            LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
+                    Ui.dp(c, 28), Ui.dp(c, 28));
+            toggleLp.leftMargin = Ui.dp(c, 6);
+            header.addView(toggle, toggleLp);
+            content.addView(header);
+            divider(c, content, 18, lineColor);
+            content.addView(rowBox);
+            content.addView(tileBox);
+            toggle.setOnClickListener(v -> {
+                boolean next = !gridOn(c);
+                setGridOn(c, next);
+                applyMenuLayout(c, content, rowBox, tileBox, sheet, next, fg, iconFg, cols);
+                toggle.setImageResource(next
+                        ? R.drawable.ic_view_list : R.drawable.ic_qp_grid_compact);
+            });
+        } else {
+            // 不显示切换按钮，但排布仍跟随长按图标菜单当前形态（应用管理二级面板）
+            content.addView(header);
+            divider(c, content, 18, lineColor);
+            content.addView(rowBox);
+            content.addView(tileBox);
+        }
 
         for (TextItem it : items) {
-            addTextItem(c, content, sheet, it.iconRes, it.text, it.trail, it.action,
-                    fg, iconFg, it.trailOff ? trailOffFg : trailFg);
+            addTextItem(c, rowBox, sheet, it.iconRes, it.text, it.trail, it.action,
+                    fg, iconFg, it.trailOff ? trailOffFg : trailFg, it.trailOff);
         }
+        applyMenuLayout(c, content, rowBox, tileBox, sheet, gridOn(c), fg, iconFg, cols);
 
         ScrollView sv = new ScrollView(c);
         // 纯文字菜单同样去掉滚动条，避免右侧多出一条竖线
@@ -472,7 +813,7 @@ public final class AppActionSheet {
 
     private static void addTextItem(Context c, LinearLayout parent, final BottomSheetDialog sheet,
                                     int iconRes, String text, String trail, final Runnable action,
-                                    int fg, int iconFg, int trailFg) {
+                                    int fg, int iconFg, int trailFg, boolean trailOff) {
         LinearLayout row = new LinearLayout(c);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -494,7 +835,7 @@ public final class AppActionSheet {
         row.addView(label, lp);
         if (trail != null) {
             // 尾文字按文案固定配色：已开启/已选蓝，未开启/已关闭灰，调用方传错也兜回来
-            // 与 FreezeListActivity.okValueColor 同一口径
+            // 与 FreezeListActivity.okValueColor 同一口径（列表模式沿用上版本）
             String t = trail.trim();
             int tf = trailFg;
             if (t.startsWith("已开启") || t.startsWith("已选") || t.equals("开启")) {
@@ -512,11 +853,14 @@ public final class AppActionSheet {
             action.run();
         });
         parent.addView(row, rowLp(c));
+        if (parent instanceof MenuStack) {
+            // 关态标记要原样带进宫格，否则切到宫格后「设为默认」会被当成开态染成蓝色
+            ((MenuStack) parent).rows.add(new Object[]{iconRes, text, trail, trailOff, action});
+        }
     }
 
     /** 把 BottomSheet 的窗口、decor、底板全部清成透明，圆角只由内部卡片负责。 */
-    public static void makeSheetTransparent(BottomSheetDialog sheet) {
-        boolean liquid = Skin.flowing(sheet.getContext());
+    public static void makeSheetTransparent(BottomSheetDialog sheet) {        boolean liquid = Skin.flowing(sheet.getContext());
         final android.graphics.drawable.ColorDrawable clear =
                 new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT);
         if (sheet.getWindow() != null) {
@@ -534,6 +878,92 @@ public final class AppActionSheet {
             androidx.core.view.ViewCompat.setBackgroundTintList(
                     designSheet, ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
         }
+    }
+
+    /**
+     * 「应用管理」入口：提取安装包 / 创建快捷方式 / 签名查询 / 目录关联 / 应用详情 / 重命名 / 系统信息。
+     * 列表模式点一下就地展开、再点收起（菜单不关）；宫格模式点进去开二级面板。
+     * 注意：「添加到桌面」已从这一层提到一级菜单，不要加回来。
+     */
+    private static void addManageEntry(Context c, LinearLayout parent,
+                                       final BottomSheetDialog sheet, final Actions actions,
+                                       int fg, int iconFg) {
+        // 折叠区只在列表模式用，宫格走二级面板，所以不记进 rows
+        final LinearLayout sub = new LinearLayout(c);
+        sub.setOrientation(LinearLayout.VERTICAL);
+        sub.setVisibility(View.GONE);
+        // 创建快捷方式：给这个应用的任意页面建桌面快捷方式（列表模式下就地展开）
+        sub.addView(subRow(c, sheet, R.drawable.ic_shortcut_entry, "创建快捷方式",
+                actions::createShortcut, fg, iconFg));
+        // 签名查询 / 目录关联：查看该应用的证书与各个目录
+        sub.addView(subRow(c, sheet, R.drawable.ic_signature_query, "签名查询",
+                actions::signatureQuery, fg, iconFg));
+        sub.addView(subRow(c, sheet, R.drawable.ic_dir_link, "目录关联",
+                actions::dirLink, fg, iconFg));
+        // 应用详情：四组只读字段，全部来自 PackageManager，不需要特权
+        sub.addView(subRow(c, sheet, R.drawable.ic_app_detail, "应用详情",
+                actions::appDetail, fg, iconFg));
+        // 组件：活动 / 服务 / 广播接收器 / 内容提供者 四组清单，同样不需要特权
+        sub.addView(subRow(c, sheet, R.drawable.ic_components, "组件",
+                actions::components, fg, iconFg));
+        if (actions.extractApkEnabled()) {
+            sub.addView(subRow(c, sheet, R.drawable.ic_android_robot, "提取安装包",
+                    actions::extractApk, fg, iconFg));
+        }
+        if (actions.renameEnabled()) {
+            sub.addView(subRow(c, sheet, R.drawable.ic_action_edit, "重命名",
+                    actions::renameApp, fg, iconFg));
+        }
+        sub.addView(subRow(c, sheet, R.drawable.ic_action_app_info, "系统信息",
+                actions::appSettings, fg, iconFg));
+
+        final boolean grid = gridOn(c);
+        LinearLayout row = rowView(c, R.drawable.ic_app_manage, "应用管理", fg, iconFg);
+        row.setOnClickListener(v -> {
+            // 列表 / 宫格都进二级面板（showTextMenu 本身就是列表样式，列表进去仍是列表）
+            sheet.dismiss();
+            actions.openAppManage();
+        });
+        parent.addView(row, rowLp(c));
+        parent.addView(sub);
+        if (parent instanceof MenuStack) {
+            // 宫格里这一项 = 进二级面板
+            ((MenuStack) parent).rows.add(new Object[]{
+                    R.drawable.ic_app_manage, "应用管理", null, false,
+                    (Runnable) actions::openAppManage});
+        }
+    }
+
+    /** 折叠区里的子项：缩进一格，点一下关菜单并执行。 */
+    private static View subRow(Context c, final BottomSheetDialog sheet, int iconRes, String text,
+                               final Runnable action, int fg, int iconFg) {
+        LinearLayout row = rowView(c, iconRes, text, fg, iconFg);
+        row.setPadding(Ui.dp(c, 26), 0, Ui.dp(c, 10), 0);
+        row.setOnClickListener(v -> {
+            sheet.dismiss();
+            action.run();
+        });
+        return row;
+    }
+
+    /** 一行：图标 + 文字；点击行为由调用方挂（宫格入口、折叠入口各不一样）。 */
+    private static LinearLayout rowView(Context c, int iconRes, String text, int fg, int iconFg) {
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(c, 10), 0, Ui.dp(c, 10), 0);
+        row.setBackgroundResource(R.drawable.bg_menu_item);
+        row.setClickable(true);
+        ImageView ic = new ImageView(c);
+        ic.setImageResource(iconRes);
+        ic.setImageTintList(ColorStateList.valueOf(iconFg));
+        row.addView(ic, new LinearLayout.LayoutParams(Ui.dp(c, 18), Ui.dp(c, 18)));
+        TextView label = Ui.text(c, text, 13, fg, false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = Ui.dp(c, 10);
+        row.addView(label, lp);
+        return row;
     }
 
     private static void addItem(Context c, LinearLayout parent, final BottomSheetDialog sheet,
@@ -560,6 +990,9 @@ public final class AppActionSheet {
             action.run();
         });
         parent.addView(row, rowLp(c));
+        if (parent instanceof MenuStack) {
+            ((MenuStack) parent).rows.add(new Object[]{iconRes, text, null, false, action});
+        }
     }
 
     private static LinearLayout.LayoutParams rowLp(Context c) {
@@ -568,6 +1001,128 @@ public final class AppActionSheet {
         lp.leftMargin = Ui.dp(c, 4);
         lp.rightMargin = Ui.dp(c, 4);
         return lp;
+    }
+
+    /** 右上角的宫格 / 列表按钮：图标画的是「点了会变成什么」。 */
+    private static ImageButton gridToggle(Context c, int iconFg) {
+        ImageButton btn = new ImageButton(c);
+        btn.setImageResource(gridOn(c)
+                ? R.drawable.ic_view_list : R.drawable.ic_qp_grid_compact);
+        btn.setImageTintList(ColorStateList.valueOf(iconFg));
+        btn.setBackgroundResource(R.drawable.bg_menu_item);
+        btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        btn.setPadding(Ui.dp(c, 5), Ui.dp(c, 5), Ui.dp(c, 5), Ui.dp(c, 5));
+        btn.setContentDescription("切换宫格或列表");
+        return btn;
+    }
+
+    /** 切显隐即可：两种排布都已在卡片里，菜单不会关也不会重建。 */
+    private static void applyMenuLayout(Context c, LinearLayout card, MenuStack rows,
+                                        LinearLayout tileBox, BottomSheetDialog sheet,
+                                        boolean grid, int fg, int iconFg, int cols) {
+        if (grid && tileBox.getChildCount() == 0) {
+            renderTiles(c, rows, tileBox, sheet, fg, iconFg, cols);
+        }
+        rows.setVisibility(grid ? View.GONE : View.VISIBLE);
+        tileBox.setVisibility(grid ? View.VISIBLE : View.GONE);
+    }
+
+    /**
+     * 把攒下的条目排成宫格：一行 4 个正方形，图标居中在上、名称在下。
+     * 宽度按卡片实际可用宽度算（外层左右各留 26dp），方块尺寸写死，
+     * 这样最后一行不满 4 个时方块大小仍然一致。
+     */
+    private static void renderTiles(Context c, MenuStack rows, LinearLayout parent,
+                                    final BottomSheetDialog sheet, int fg, int iconFg, int cols) {
+        if (rows == null || rows.rows.isEmpty()) {
+            return;
+        }
+        java.util.List<Object[]> list = rows.rows;
+        int screenW = c.getResources().getDisplayMetrics().widthPixels;
+        int cardW = screenW - Ui.dp(c, 52);
+        int padH = Ui.dp(c, 8);
+        int gap = Ui.dp(c, 4);
+        int tile = Math.max(Ui.dp(c, 52),
+                (cardW - padH * 2 - gap * (cols - 1)) / cols);
+        LinearLayout wrap = new LinearLayout(c);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(padH, Ui.dp(c, 2), padH, Ui.dp(c, 4));
+        LinearLayout line = null;
+        for (int i = 0; i < list.size(); i++) {
+            if (i % cols == 0) {
+                line = new LinearLayout(c);
+                line.setOrientation(LinearLayout.HORIZONTAL);
+                wrap.addView(line, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            Object[] r = list.get(i);
+            View tileView = buildTile(c, sheet, tile, (Integer) r[0], (String) r[1],
+                    (String) r[2], (Boolean) r[3], (Runnable) r[4], fg, iconFg,
+                    i % cols == 0 ? 0 : gap);
+            line.addView(tileView);
+        }
+        parent.addView(wrap);
+    }
+
+    /** 单个方块：图标 22dp 在上、名称 10sp 在下（有状态时再补一行小字），整块可点。 */
+    private static View buildTile(Context c, final BottomSheetDialog sheet, int size,
+                                  int iconRes, String text, String trail, boolean trailOff,
+                                  final Runnable action, int fg, int iconFg, int leftMargin) {
+        LinearLayout tile = new LinearLayout(c);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackgroundResource(R.drawable.bg_menu_item);
+        tile.setClickable(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+        lp.leftMargin = leftMargin;
+        tile.setLayoutParams(lp);
+
+        // 长按标签菜单的「默认标签」：宫格只留一行大标题，去掉下面那行「设为默认」小字。
+        // 列表模式仍是「已开启 / 未开启」；宫格按同一状态显示蓝色「当前默认」（文字+图标都蓝）
+        // 或正常色「设为默认」（文字+图标都是正常色）
+        String tileText = text;
+        int tileFg = fg;
+        int tileIconFg = iconFg;
+        String tileTrail = trail;
+        if ("已开启".equals(trail) || "未开启".equals(trail)) {
+            boolean on = "已开启".equals(trail);
+            tileText = on ? "当前默认" : "设为默认";
+            tileFg = on ? Ui.BLUE : fg;
+            // Ui.BLUE / TEXT_PRIMARY 是主题占位标记（alpha 只有 0x01），Ui.text 内部会 resolve，
+            // 但 ImageView 的 tint 不会——直接喂进去图标会变成全透明「不见了」
+            tileIconFg = on ? Ui.resolve(c, Ui.BLUE) : Ui.resolve(c, fg);
+            tileTrail = null;
+        }
+
+        ImageView ic = new ImageView(c);
+        ic.setImageResource(iconRes);
+        ic.setImageTintList(ColorStateList.valueOf(tileIconFg));
+        tile.addView(ic, new LinearLayout.LayoutParams(Ui.dp(c, 18), Ui.dp(c, 18)));
+        TextView label = Ui.text(c, tileText, 10, tileFg, false);
+        label.setSingleLine(true);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        label.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = Ui.dp(c, 5);
+        tlp.leftMargin = Ui.dp(c, 2);
+        tlp.rightMargin = Ui.dp(c, 2);
+        tile.addView(label, tlp);
+        if (tileTrail != null && !tileTrail.trim().isEmpty()) {
+            // 方块里放不下尾随文字，压成一行 9sp 小字：开启态蓝、关闭态灰
+            String t = tileTrail.trim();
+            int color = t.startsWith("已开启") || t.startsWith("已选") ? Ui.BLUE
+                    : (trailOff ? Ui.TEXT_SECONDARY : iconFg);
+            TextView sub = Ui.text(c, t, 9, color, false);
+            sub.setSingleLine(true);
+            sub.setGravity(Gravity.CENTER);
+            tile.addView(sub);
+        }
+        tile.setOnClickListener(v -> {
+            sheet.dismiss();
+            action.run();
+        });
+        return tile;
     }
 
     private static void divider(Context c, LinearLayout parent, int insetDp, int color) {

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 目录关联：纸张 + 右上折角 + 两条横线（线框风格，与归档 ic_action_* 统一 24dp/1.8 描边） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M6.6,3.2 H13.4 L19.8,9.6 V18.8 A2.1,2.1 0 0 1 17.7,20.9 H6.6 A2.1,2.1 0 0 1 4.5,18.8 V5.3 A2.1,2.1 0 0 1 6.6,3.2 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M13.4,3.3 V8.0 A1.6,1.6 0 0 0 15.0,9.6 H19.7" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:pathData="M8.2,13.3 H15.6 M8.2,16.7 H15.6" />
+</vector>

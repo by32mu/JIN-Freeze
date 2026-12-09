@@ -1,14 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 列表名称左侧的暂停状态标：双竖杠，和雪花同一套配色 -->
+<!-- 列表名称左侧的暂停状态标：两根圆头竖杠，和雪花同一套配色。
+     2026-12-09 按用户给的图形改：不要圆圈，两根杠细长、两端全圆，
+     中间留一道明显缝隙，10dp 下也看得出是「暂停」而不是两个点 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:pathData="M8.5,6 L8.5,18 M15.5,6 L15.5,18"
+        android:pathData="M7.6,4.4 L7.6,19.6 M16.4,4.4 L16.4,19.6"
         android:fillColor="@android:color/transparent"
         android:strokeColor="@color/fab_snowflake"
         android:strokeLineCap="round"
-        android:strokeWidth="3.4" />
+        android:strokeWidth="4.2" />
 </vector>

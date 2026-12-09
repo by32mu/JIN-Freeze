@@ -33,8 +33,9 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 final class RefreezeScheduler {
 
-    private static final String REASON_JUMP = "跳转唤醒自动回冻";
-    private static final String REASON_LINK = "免解链启动自动回冻";
+    static final String REASON_JUMP = "跳转唤醒自动回冻";
+    static final String REASON_LINK = "免解链启动自动回冻";
+    static final String REASON_SHORTCUT = "快捷方式启动自动回冻";
     private static final long FOREGROUND_RETRY_MS = 60 * 1000L;
     /** 「立即」档：前台期间每秒复核一次，目标一退后台就回冻。 */
     private static final long IMMEDIATE_POLL_MS = 1000L;
@@ -61,6 +62,11 @@ final class RefreezeScheduler {
 
     /** 登记一次回冻。delaySec<0 = 不回冻；0 = 立即（前台不处理、退后台才回冻）；否则为秒数。 */
     static void schedule(String pkg, int userId, int delaySec, boolean jump) {
+        schedule(pkg, userId, delaySec, jump, jump ? REASON_JUMP : REASON_LINK);
+    }
+
+    /** 同上，另外指定回冻原因（快捷方式 / 跳转唤醒 / 免解链），日志与统计里可区分。 */
+    static void schedule(String pkg, int userId, int delaySec, boolean jump, String reason) {
         if (pkg == null || pkg.isEmpty()) {
             return;
         }
@@ -81,7 +87,7 @@ final class RefreezeScheduler {
         boolean immediate = delaySec == 0;
         // state = {登记时刻, 是否曾检测到目标处于前台}；同一个数组在多次轮询间共享
         long[] state = new long[]{SystemClock.uptimeMillis(), 0L};
-        Runnable task = task(pkg, userId, jump, immediate, state);
+        Runnable task = task(pkg, userId, reason, immediate, state);
         PENDING.put(key, task);
         HANDLER.postDelayed(task, immediate ? IMMEDIATE_POLL_MS : delaySec * 1000L);
     }
@@ -97,7 +103,7 @@ final class RefreezeScheduler {
         }
     }
 
-    private static Runnable task(String pkg, int userId, boolean jump,
+    private static Runnable task(String pkg, int userId, String reason,
                                   boolean immediate, long[] state) {
         return () -> {
             String key = key(pkg, userId);
@@ -108,35 +114,35 @@ final class RefreezeScheduler {
             int fg = foregroundState(pkg);
             if (fg == 1) {
                 state[1] = 1L;
-                retry(pkg, userId, jump, immediate, state,
+                retry(pkg, userId, reason, immediate, state,
                         immediate ? IMMEDIATE_POLL_MS : FOREGROUND_RETRY_MS);
                 return;
             }
             if (fg == -1) {
                 // 拿不到栈顶真值：宁可先不回冻，也别打断正在使用的应用
-                retry(pkg, userId, jump, immediate, state, UNKNOWN_RETRY_MS);
+                retry(pkg, userId, reason, immediate, state, UNKNOWN_RETRY_MS);
                 return;
             }
             if (immediate && state[1] == 0L) {
                 // 目标还没真正进过前台：跳转还在解析/冷启动，不能当成「已用完」，
                 // 否则会把刚解冻的目标立刻冻回去。只轮询等待，给启动宽限。
                 if (SystemClock.uptimeMillis() - state[0] < LAUNCH_GRACE_MS) {
-                    retry(pkg, userId, jump, true, state, IMMEDIATE_POLL_MS);
+                    retry(pkg, userId, reason, true, state, IMMEDIATE_POLL_MS);
                     return;
                 }
                 // 超时且系统真值确认目标确实不在前台（跳转没成功）：按原逻辑保守回冻
             }
             PENDING.remove(key);
             IMMEDIATE.remove(key);
-            JinFreeze.freeze(pkg, jump ? REASON_JUMP : REASON_LINK, userId);
+            JinFreeze.freeze(pkg, reason, userId);
             clearWake(pkg, userId);
         };
     }
 
-    private static void retry(String pkg, int userId, boolean jump,
+    private static void retry(String pkg, int userId, String reason,
                               boolean immediate, long[] state, long delayMs) {
         String key = key(pkg, userId);
-        Runnable next = task(pkg, userId, jump, immediate, state);
+        Runnable next = task(pkg, userId, reason, immediate, state);
         PENDING.put(key, next);
         HANDLER.postDelayed(next, delayMs);
     }

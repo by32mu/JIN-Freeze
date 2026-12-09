@@ -148,8 +148,38 @@ public final class LaunchTarget {
         return key;
     }
 
-    public static Target launchKeyTarget(Context c, String key) {
-        if (key == null || key.isEmpty()) {
+    /**
+     * 同一个目标复用已有的 key，没有才新建。
+     * 「创建快捷方式」里的「打开」每点一次就走一遍 key，用 {@link #newLaunchKey}
+     * 会往偏好里堆一堆只指向同一个页面的垃圾 key。
+     */
+    public static String stableLaunchKey(Context c, Target t) {
+        if (t == null || !t.valid()) {
+            return "";
+        }
+        try {
+            java.util.Map<String, ?> all = prefs(c).getAll();
+            for (java.util.Map.Entry<String, ?> e : all.entrySet()) {
+                String k = e.getKey();
+                if (k == null || !k.startsWith(LAUNCH_PREFIX) || !(e.getValue() instanceof String)) {
+                    continue;
+                }
+                try {
+                    JSONObject o = new JSONObject((String) e.getValue());
+                    if (t.pkg.equals(o.optString("pkg"))
+                            && t.cls.equals(o.optString("cls"))
+                            && t.type.equals(o.optString("type"))) {
+                        return k.substring(LAUNCH_PREFIX.length());
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return newLaunchKey(c, t);
+    }
+
+    public static Target launchKeyTarget(Context c, String key) {        if (key == null || key.isEmpty()) {
             return null;
         }
         String raw = prefs(c).getString(LAUNCH_PREFIX + key, "");

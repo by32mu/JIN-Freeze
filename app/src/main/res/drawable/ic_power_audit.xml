@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 偷电审计：电池 + 心电折线（沿用搞机助手同款图标，只把配色改成凚的单色口径，
+     实际显示时由 ImageView tint 统一上色） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 正极凸起 -->
+    <path
+        android:fillColor="@color/text_primary"
+        android:pathData="M10.2,2.9H13.8A1.2,1.2 0 0 1 15,4.1V5.2H9V4.1A1.2,1.2 0 0 1 10.2,2.9Z" />
+    <!-- 电池外壳 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M7.2,5.2H16.8A2.2,2.2 0 0 1 19,7.4V18.8A2.2,2.2 0 0 1 16.8,21H7.2A2.2,2.2 0 0 1 5,18.8V7.4A2.2,2.2 0 0 1 7.2,5.2Z"
+        android:strokeColor="@color/text_primary"
+        android:strokeWidth="1.7" />
+    <!-- 心电折线：后台耗电的波动 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M7.4,12.6L9.6,12.6L11,9.4L13,15.2L14.4,12.6L16.6,12.6"
+        android:strokeColor="@color/text_primary"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.6" />
+</vector>

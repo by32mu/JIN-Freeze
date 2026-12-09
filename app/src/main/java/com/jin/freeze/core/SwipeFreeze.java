@@ -59,6 +59,14 @@ public final class SwipeFreeze {
     public static final String KEY_JUMP_THAW = "jump_thaw_enabled";
     /** 无感跳转唤醒的回冻延时秒数：-1 = 不回冻，0 = 立即，1-300 = 秒（默认 120）。 */
     public static final String KEY_JUMP_REFREEZE = "jump_refreeze_seconds";
+    /** 快捷方式免解打开：桌面图标 / 磁贴拉起冻结应用时由 hook 接手解冻，用毕按延时回冻。 */
+    public static final String KEY_SHORTCUT_THAW = "shortcut_thaw_enabled";
+    /**
+     * 快捷方式（桌面图标 / 磁贴）打开冻结应用后的自动回冻：-1 = 不回冻，0 = 立即
+     * （退到后台才冻回去），1-300 = 秒。默认「立即」，用完就把应用收回去。
+     */
+    public static final String KEY_SHORTCUT_REFREEZE = "shortcut_refreeze_seconds";
+    public static final int SHORTCUT_REFREEZE_DEFAULT = 0;
     /** 冻结方式：保留桌面图标（转暂停）。划卡/锁屏也必须跟着用 suspend，否则直接停用会让图标消失。 */
     public static final String KEY_KEEP_ICON = "keep_launcher_icon";
     /** 在桌面显示：关闭后冻结中的列表应用从桌面查询里滤掉（LSPosed hook 桌面）。 */
@@ -382,6 +390,24 @@ public final class SwipeFreeze {
         prefs(context).edit().putInt(KEY_JUMP_REFREEZE, clampRefreeze(seconds)).apply();
     }
 
+    public static boolean shortcutThawEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_SHORTCUT_THAW, false);
+    }
+
+    public static void setShortcutThawEnabled(Context context, boolean on) {
+        prefs(context).edit().putBoolean(KEY_SHORTCUT_THAW, on).apply();
+    }
+
+    /** 快捷方式启动后的回冻延时：-1=不回冻，0=立即，1-300=秒。 */
+    public static int shortcutRefreezeSeconds(Context context) {
+        return clampRefreeze(prefs(context).getInt(
+                KEY_SHORTCUT_REFREEZE, SHORTCUT_REFREEZE_DEFAULT));
+    }
+
+    public static void setShortcutRefreezeSeconds(Context context, int seconds) {
+        prefs(context).edit().putInt(KEY_SHORTCUT_REFREEZE, clampRefreeze(seconds)).apply();
+    }
+
     /** 保留桌面图标（转暂停）：划卡/锁屏冻结也要走 suspend，与列表的冻结方式保持一致。 */
     public static boolean keepLauncherIcon(Context context) {
         return prefs(context).getBoolean(KEY_KEEP_ICON, false);
@@ -623,16 +649,8 @@ public final class SwipeFreeze {
         if (white != null && !white.isEmpty()) {
             pkgs.removeAll(white);
         }
-        // 普通模式保护：系统关键应用不进 hook 名单，划卡/锁屏/后台定时统统不冻它们；
-        // 极客模式不限制，名单原样下发
-        if (!FreezeProtect.geekMode(context)) {
-            java.util.Iterator<String> pit = pkgs.iterator();
-            while (pit.hasNext()) {
-                if (FreezeProtect.isProtectedKey(pit.next())) {
-                    pit.remove();
-                }
-            }
-        }
+        // 不再剔除「普通模式系统保护」应用：普通模式与极客模式的 hook 名单口径一致，
+        // 名单里的系统应用照样参与划卡/锁屏/后台定时冻结（2026-12-09 用户要求取消该机制）
 
         JSONObject root = new JSONObject();
         try {
@@ -656,6 +674,10 @@ public final class SwipeFreeze {
             // 无感跳转唤醒：应用间跳转拉起冻结应用时临时解冻，退后台自动回冻
             root.put("jump_thaw", jumpThawEnabled(context));
             root.put("jump_refreeze", jumpRefreezeSeconds(context));
+            // 快捷方式免解打开：hook 侧认凚自己发起的启动，解冻后按延时回冻
+            root.put("shortcut_thaw", shortcutThawEnabled(context));
+            // 快捷方式（桌面图标/磁贴）打开冻结应用后的回冻延时：-1=不回冻 / 0=立即 / 1-300=秒
+            root.put("shortcut_refreeze", shortcutRefreezeSeconds(context));
             // 保留桌面图标（转暂停）：划卡/锁屏冻结也必须用 suspend，不能 disable
             root.put("suspend", keepLauncherIcon(context));
             // 即停Lite：未冻结应用按该方式做进程级冻结（保留进程），空 = 不启用
@@ -686,6 +708,14 @@ public final class SwipeFreeze {
             }
             root.put("freeze_style", styleObj);
             root.put("packages", new JSONArray(pkgs));
+
+            // 主副应用关联：桌面点主应用时（含「桌面始终显示冻结应用」下的图标启动），
+            // hook 侧顺手把副应用一起解冻 —— 与从凚列表点开的联动保持一致
+            JSONObject pairsObj = new JSONObject();
+            for (Map.Entry<String, List<String>> e : CompanionPairs.active(context).entrySet()) {
+                pairsObj.put(e.getKey(), new JSONArray(e.getValue()));
+            }
+            root.put("pairs", pairsObj);
 
             JSONObject tagsObj = new JSONObject();
             for (Map.Entry<String, Set<String>> e : tags.entrySet()) {
