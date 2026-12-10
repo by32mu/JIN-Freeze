@@ -6483,38 +6483,17 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         java.util.List<AppActionSheet.TextItem> items = new java.util.ArrayList<>();
-        items.add(new AppActionSheet.TextItem(R.drawable.ic_action_edit, "重命名", null,
-                () -> showTabNameDialog(t, this::renderTabBar)));
+        // 顺序（用户要求）：新建标签 → 设为默认 → 重命名 → 排序标签
+        items.add(new AppActionSheet.TextItem(R.drawable.ic_add, "新建标签", null,
+                () -> showTabNameDialog(null, null)));
         // 只认显式设过的默认：没有设置时 defaultTabId() 会回落到第一个标签，
         // 这里不能拿它判断，否则永远显示「已开启」且点一下就变成取消
         final String explicitDefault = prefs().getString(KEY_DEFAULT_TAB, null);
         final boolean isDefault = t.id.equals(explicitDefault);
-        items.add(new AppActionSheet.TextItem(R.drawable.ic_action_move, "排序标签", null,
-                () -> showTabSortDialog(null)));
-        items.add(new AppActionSheet.TextItem(R.drawable.ic_add, "新建标签", null,
-                () -> showTabNameDialog(null, null)));
-        // 隐藏该标签：与设置页「标签设定」里取消勾选完全一致（至少保留一个、当前标签被隐藏后切到第一个可见标签）
-        items.add(new AppActionSheet.TextItem(R.drawable.ic_action_tag_off, "隐藏该标签", null, () -> {
-            if (t.visible && visibleTabCount() == 1) {
-                toast("至少保留一个标签");
-                return;
-            }
-            t.visible = false;
-            Tab curTab = findTab(currentTabId);
-            if (curTab == null || !curTab.visible) {
-                currentTabId = firstVisibleTabId();
-                prefs().edit().putString(KEY_CURRENT_TAB, currentTabId).apply();
-            }
-            saveTabs();
-            setSysHintVisible();
-            renderTabBar();
-            render();
-            toast("已隐藏「" + t.name + "」标签");
-        }));
         // 列表模式沿用上版本（2.10.47）口径：右侧「已开启」蓝 / 「未开启」正常色；
         // 宫格模式另由 AppActionSheet.buildTile 改成只留一行大标题（见那里）
         items.add(new AppActionSheet.TextItem(R.drawable.ic_action_home,
-                "默认标签", isDefault ? "已开启" : "未开启", !isDefault, () -> {
+                "设为默认", isDefault ? "已开启" : "未开启", !isDefault, () -> {
             if (isDefault) {
                 prefs().edit().remove(KEY_DEFAULT_TAB).apply();
                 toast("已取消默认，进入时回到第一个标签");
@@ -6524,12 +6503,38 @@ public class FreezeListActivity extends BaseActivity {
             }
             renderTabBar();
         }));
-        // 与长按图标弹出的选项框同一套宽度、圆角、壁纸与背景透明度
+        items.add(new AppActionSheet.TextItem(R.drawable.ic_action_edit, "重命名", null,
+                () -> showTabNameDialog(t, this::renderTabBar)));
+        items.add(new AppActionSheet.TextItem(R.drawable.ic_action_move, "排序标签", null,
+                () -> showTabSortDialog(null)));
+        // 隐藏该标签（按用户要求加回来）：与「标签设定」里那枚眼睛按钮同一口径，
+        // 至少留一个可见标签，否则标签栏会整条空掉
+        items.add(new AppActionSheet.TextItem(
+                t.visible ? R.drawable.ic_qp_eye_off : R.drawable.ic_tag_eye,
+                t.visible ? "隐藏该标签" : "显示该标签", null, () -> {
+            boolean on = !t.visible;
+            if (!on && visibleTabCount() == 1) {
+                toast("至少保留一个标签");
+                return;
+            }
+            t.visible = on;
+            Tab cur = findTab(currentTabId);
+            if (cur == null || !cur.visible) {
+                // 当前标签不可见了：刚打开的就切过去，否则落到第一个可见标签
+                currentTabId = on ? t.id : firstVisibleTabId();
+                prefs().edit().putString(KEY_CURRENT_TAB, currentTabId).apply();
+            }
+            saveTabs();
+            setSysHintVisible();
+            renderTabBar();
+            render();
+        }));
+        // 与长按图标弹出的选项框同一套宽度、圆角、壁纸与背景透明度；列数同样 5（行距/间距共用一套公式）
         int sheetAlpha = panelMode
                 ? prefs().getInt(lk(KEY_SURFACE), SURFACE_SOLID)
                 : prefs().getInt(KEY_FULL_SURFACE, SURFACE_SOLID);
-        AppActionSheet.showTextMenu(this, "「" + t.name + "」", srcMode(), sheetAlpha, items,
-                true, 5, null, sheetBottomDp());
+        AppActionSheet.showTextMenu(this, "「" + t.name + "」", srcMode(), sheetAlpha,
+                items, true, 5, null, sheetBottomDp());
     }
 
     /**
@@ -12438,7 +12443,7 @@ public class FreezeListActivity extends BaseActivity {
         entries.add(new BatchEntry(R.drawable.ic_action_home, "添加到桌面",
                 this::batchPinHome, true, false));
         entries.add(new BatchEntry(allWhite ? R.drawable.ic_minus : R.drawable.ic_action_whitelist,
-                allWhite ? "移出白名单" : "添加到白名单",
+                allWhite ? "移出白名单" : "添加白名单",
                 () -> batchWhitelist(!allWhite), true, false));
         entries.add(new BatchEntry(R.drawable.ic_list_remove, "从列表移除",
                 () -> batchRemove(false), true, false));
@@ -15161,7 +15166,7 @@ public class FreezeListActivity extends BaseActivity {
      */
     private void showAppManageSheet(final Item it) {
         java.util.List<AppActionSheet.TextItem> list = new java.util.ArrayList<>();
-        list.add(new AppActionSheet.TextItem(R.drawable.ic_shortcut_entry, "创建快捷方式", null,
+        list.add(new AppActionSheet.TextItem(R.drawable.ic_shortcut_entry, "创快捷方式", null,
                 () -> openShortcutCreate(it)));
         list.add(new AppActionSheet.TextItem(R.drawable.ic_signature_query, "签名查询", null,
                 () -> {
@@ -15202,6 +15207,14 @@ public class FreezeListActivity extends BaseActivity {
         }
         list.add(new AppActionSheet.TextItem(R.drawable.ic_action_edit, "重命名", null,
                 () -> showRenameAppDialog(it)));
+        // 添加到桌面：按用户要求收进「应用管理」，一级菜单不再出现
+        list.add(new AppActionSheet.TextItem(R.drawable.ic_action_home, "添加到桌面", null,
+                () -> pinToHome(it)));
+        // 移除并解冻 / 移除并取消暂停：同样从一级菜单收进这里，跟着该应用当前是不是暂停态出文案
+        list.add(new AppActionSheet.TextItem(R.drawable.ic_action_circle_unlock,
+                it.suspended ? "移除并取消暂停" : "移除并解冻", null,
+                () -> removeAndUnfreeze(it)));
+        // 系统管理：按用户要求固定排在最后 = 一行五个里的第二排最后一格
         list.add(new AppActionSheet.TextItem(R.drawable.ic_action_sys_manage, "系统管理", null,
                 () -> openAppSettings(it)));
         int alpha = panelMode
@@ -15210,7 +15223,7 @@ public class FreezeListActivity extends BaseActivity {
         // 二级面板：右上角返回箭头与返回手势都回上一层，也就是重新弹出该应用的长按菜单，
         // 而不是一按返回就把整个浮层关掉、退回列表
         AppActionSheet.showTextMenu(this, "应用管理 · " + it.label, srcMode(), alpha, list,
-                false, 4, () -> showAppSheet(it), sheetBottomDp());
+                false, 5, () -> showAppSheet(it), sheetBottomDp());
     }
 
     /**

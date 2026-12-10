@@ -73,7 +73,7 @@ public final class AppActionSheet {
             return false;
         }
 
-        /** 当前应用是否已在冻结白名单里：决定显示「添加到白名单」还是「移出白名单」。 */
+        /** 当前应用是否已在冻结白名单里：决定显示「添加白名单」还是「移出白名单」。 */
         default boolean whitelisted() {
             return false;
         }
@@ -415,6 +415,7 @@ public final class AppActionSheet {
         }
         header.addView(headIcon, new LinearLayout.LayoutParams(Ui.dp(c, 28), Ui.dp(c, 28)));
         TextView headName = Ui.text(c, label, 14, fg, true);
+        heavyTitle(headName);
         headName.setSingleLine(true);
         headName.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout nameBox = new LinearLayout(c);
@@ -453,8 +454,8 @@ public final class AppActionSheet {
                     ? R.drawable.ic_view_list : R.drawable.ic_qp_grid_compact);
         });
 
-        // 顺序（按用户要求）：运行 → 冻结 → 暂停 → 隐藏 → 添加白名单 → 应用管理 → 添加到桌面
-        //                → 多选 → 更改标签页 → 从列表移除 → 移除列表并解冻
+        // 顺序（按用户要求）：运行 → 冻结 → 暂停 → 隐藏 → 添加白名单
+        //                → 多选 → 更改标签页 → 移动图标 → 从列表移除 → 应用管理（第二排最后一格）
         addItem(c, rowBox, sheet, R.drawable.ic_action_run, "运行", actions::run, fg, iconFg);
         boolean hidden = actions.hidden();
         boolean suspended = actions.suspended();
@@ -493,12 +494,15 @@ public final class AppActionSheet {
             boolean inWhite = actions.whitelisted();
             addItem(c, rowBox, sheet,
                     inWhite ? R.drawable.ic_action_whitelist_off : R.drawable.ic_action_whitelist,
-                    inWhite ? "移出白名单" : "添加到白名单",
+                    inWhite ? "移出白名单" : "添加白名单",
                     actions::toggleWhitelist, fg, iconFg);
         }
         final boolean flat = actions.flatAppManage();
-        colsRef[0] = flat ? 5 : 4;
+        // 一律 5 列：选择应用页与长按列表图标都一行五个，行距/间距同一套公式（renderTiles），视觉完全一致
+        colsRef[0] = 5;
         final int cols = colsRef[0];
+        // 右上角切换按钮与下方最后一列图标同心：按宫格同一套列宽算右内边距（见 alignToggleToLastColumn）
+        alignToggleToLastColumn(c, header, cols, Ui.dp(c, 9), Ui.dp(c, 7));
         if (flat) {
             // 选择应用页：不套「应用管理」那一层，顺序固定为
             // 运行 → 冻结 → 暂停 → 提取安装包 → 创建快捷方式（前两项已在上面加好）
@@ -513,7 +517,7 @@ public final class AppActionSheet {
                 addItem(c, rowBox, sheet, R.drawable.ic_android_robot, "提取安装包",
                         actions::extractApk, fg, iconFg);
             }
-            addItem(c, rowBox, sheet, R.drawable.ic_shortcut_entry, "创建快捷方式",
+            addItem(c, rowBox, sheet, R.drawable.ic_shortcut_entry, "创快捷方式",
                     actions::createShortcut, fg, iconFg);
             // 签名查询 / 目录关联：选择应用页长按图标也要能查
             addItem(c, rowBox, sheet, R.drawable.ic_signature_query, "签名查询",
@@ -530,14 +534,8 @@ public final class AppActionSheet {
                         actions::appSettings, fg, iconFg);
             }
         } else {
-            // 应用管理：提取安装包 / 创建快捷方式 / 签名查询 / 目录关联 / 应用详情 / 重命名 / 系统信息。
-            // 列表模式点一下就地折叠展开，宫格模式点进去开二级面板
-            addManageEntry(c, rowBox, sheet, actions, fg, iconFg);
-            // 添加到桌面：从「应用管理」里提出来，直接放一级（长按图标就能看到）
-            if (actions.pinHomeEnabled()) {
-                addItem(c, rowBox, sheet, R.drawable.ic_action_home, "添加到桌面",
-                        actions::pinHome, fg, iconFg);
-            }
+            // 列表模式点一下就地折叠展开，宫格模式点进去开二级面板。
+            // 「应用管理」本身放到所有一级项之后（用户要求：第二排最后一格），见本段末尾
         }
         // 多选入口：紧跟「应用管理」下方
         if (actions.multiSelectEnabled()) {
@@ -566,9 +564,12 @@ public final class AppActionSheet {
         if (actions.listRemoveEnabled() && actions.inList()) {
             addItem(c, rowBox, sheet, R.drawable.ic_list_remove, "从列表移除",
                     actions::removeFromList, fg, iconFg);
-            addItem(c, rowBox, sheet, R.drawable.ic_action_circle_unlock,
-                    suspended ? "移除列表并取消暂停" : "移除列表并解冻",
-                    actions::removeAndUnfreeze, fg, iconFg);
+            // 「移除并解冻 / 移除并取消暂停」已按用户要求收进「应用管理」二级面板
+            // （入口在 FreezeListActivity.showAppManageSheet 里）
+        }
+        // 应用管理：固定排在所有一级项之后 = 一行五个里的第二排最后一格
+        if (!flat) {
+            addManageEntry(c, rowBox, sheet, actions, fg, iconFg);
         }
         // 上面的 addItem 已经把行和条目都备好了，这里只决定先露哪一种
         applyMenuLayout(c, content, rowBox, tileBox, sheet, gridOn(c), fg, iconFg, cols);
@@ -649,7 +650,7 @@ public final class AppActionSheet {
         showTextMenu(c, title, wallpaperMode, bgAlphaPct, items, true);
     }
 
-    /** 标签页菜单用 5 列（比长按图标的 4 列多一列）。 */
+    /** 指定列数的文字菜单（当前各处都是 4 列，与长按图标弹窗统一）。 */
     public static void showTextMenu(Context c, String title, int wallpaperMode,
                                     int bgAlphaPct, java.util.List<TextItem> items,
                                     int cols) {
@@ -676,7 +677,7 @@ public final class AppActionSheet {
 
     /**
      * @param showLayoutToggle 标题栏是否给宫格/列表切换按钮；「应用管理」二级面板不需要
-     * @param cols 宫格列数；长按图标 4 列、长按标签页 5 列
+     * @param cols 宫格列数；长按图标、长按标签页、选择应用页统一一行 5 个（行距/间距共用同一套公式）
      * @param onBack 非空时标题栏加返回箭头，返回键也回上一级
      * @param bottomDp 卡片下沿离屏幕底边的距离，口径同 {@link #show} 那一版
      */
@@ -693,6 +694,14 @@ public final class AppActionSheet {
                                     int bgAlphaPct, java.util.List<TextItem> items,
                                     boolean showLayoutToggle, int cols,
                                     final Runnable onBack, int bottomDp) {
+        showTextMenuImpl(c, title, wallpaperMode, bgAlphaPct, items, showLayoutToggle, cols,
+                onBack, bottomDp);
+    }
+
+    private static void showTextMenuImpl(Context c, String title, int wallpaperMode,
+                                         int bgAlphaPct, java.util.List<TextItem> items,
+                                         boolean showLayoutToggle, int cols,
+                                         final Runnable onBack, int bottomDp) {
         // 二级菜单（应用管理）：返回键/返回手势先回上一级，而不是直接把整个浮层关掉。
         // 只覆盖 onBackPressed 拦不住（新系统的预测性返回绕过了它），必须从按键分发这一层拦，
         // Dialog.setOnKeyListener 在 dispatchKeyEvent 里优先于窗口与 decor 的处理
@@ -798,6 +807,8 @@ public final class AppActionSheet {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(Ui.dp(c, 15), Ui.dp(c, 12), Ui.dp(c, 15), Ui.dp(c, 8));
         TextView headName = Ui.text(c, title, 14, fg, true);
+        // 标题统一加重（长按图标 / 长按标签 / 应用管理三处同一字重）
+        heavyTitle(headName);
         headName.setSingleLine(true);
         headName.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.addView(headName, new LinearLayout.LayoutParams(
@@ -821,6 +832,8 @@ public final class AppActionSheet {
             });
         }
         if (showLayoutToggle) {
+            // 与下方最后一列方块同心（列数可能是 4 或 5，按同一套列宽算）
+            alignToggleToLastColumn(c, header, cols, Ui.dp(c, 12), Ui.dp(c, 8));
             final ImageButton toggle = gridToggle(c, iconFg);
             LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
                     Ui.dp(c, 28), Ui.dp(c, 28));
@@ -947,7 +960,7 @@ public final class AppActionSheet {
         sub.setOrientation(LinearLayout.VERTICAL);
         sub.setVisibility(View.GONE);
         // 创建快捷方式：给这个应用的任意页面建桌面快捷方式（列表模式下就地展开）
-        sub.addView(subRow(c, sheet, R.drawable.ic_shortcut_entry, "创建快捷方式",
+        sub.addView(subRow(c, sheet, R.drawable.ic_shortcut_entry, "创快捷方式",
                 actions::createShortcut, fg, iconFg));
         // 签名查询 / 目录关联：查看该应用的证书与各个目录
         sub.addView(subRow(c, sheet, R.drawable.ic_signature_query, "签名查询",
@@ -1057,6 +1070,25 @@ public final class AppActionSheet {
         return lp;
     }
 
+    /**
+     * 标题行右内边距：让右上角宫格/列表按钮与下方最后一列方块**同心**。
+     *
+     * <p>宫格方块按 {@code renderTiles} 同一套口径排：卡片宽 cardW、左右各 padH、方块间距 gap，
+     * 最后一列方块中心距卡片左边 = padH + (cols-1)*(tile+gap) + tile/2。
+     * 按钮宽 28dp，要让它的中心落在这条线上，右边距 = cardW - 该中心 - 14dp。
+     */
+    private static void alignToggleToLastColumn(Context c, LinearLayout header, int cols,
+                                                int padTopPx, int padBottomPx) {
+        int screenW = c.getResources().getDisplayMetrics().widthPixels;
+        int cardW = screenW - Ui.dp(c, 52);
+        int padH = Ui.dp(c, 8);
+        int gap = Ui.dp(c, 4);
+        int tile = Math.max(Ui.dp(c, 52), (cardW - padH * 2 - gap * (cols - 1)) / cols);
+        int lastCenter = padH + (cols - 1) * (tile + gap) + tile / 2;
+        int right = Math.max(Ui.dp(c, 8), cardW - lastCenter - Ui.dp(c, 14));
+        header.setPadding(Ui.dp(c, 15), padTopPx, right, padBottomPx);
+    }
+
     /** 右上角的宫格 / 列表按钮：图标画的是「点了会变成什么」。 */
     private static ImageButton gridToggle(Context c, int iconFg) {
         ImageButton btn = new ImageButton(c);
@@ -1068,6 +1100,14 @@ public final class AppActionSheet {
         btn.setPadding(Ui.dp(c, 5), Ui.dp(c, 5), Ui.dp(c, 5), Ui.dp(c, 5));
         btn.setContentDescription("切换宫格或列表");
         return btn;
+    }
+
+    /** 弹窗标题统一加重一档：14sp 的 DEFAULT_BOLD 在中文下仍偏细，给画笔叠一层 fake bold。
+     *  只改字重，字号 / 行高 / 边距 / 位置一律不动。 */
+    private static void heavyTitle(TextView t) {
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.getPaint().setFakeBoldText(true);
+        t.invalidate();
     }
 
     /** 切显隐即可：两种排布都已在卡片里，菜单不会关也不会重建。 */
@@ -1151,8 +1191,8 @@ public final class AppActionSheet {
         ImageView ic = new ImageView(c);
         ic.setImageResource(iconRes);
         ic.setImageTintList(ColorStateList.valueOf(tileIconFg));
-        tile.addView(ic, new LinearLayout.LayoutParams(Ui.dp(c, 18), Ui.dp(c, 18)));
-        TextView label = Ui.text(c, tileText, 10, tileFg, false);
+        tile.addView(ic, new LinearLayout.LayoutParams(Ui.dp(c, 22), Ui.dp(c, 22)));
+        TextView label = Ui.text(c, tileText, 11, tileFg, false);
         label.setSingleLine(true);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);
         label.setGravity(Gravity.CENTER);
