@@ -63,12 +63,24 @@ public final class ShortcutPrompt {
      */
     public void show(String title, String defaultName, String presetIcon,
                      Drawable fallback, final OnPicked done) {
+        show(title, defaultName, presetIcon, fallback, done, null, null);
+    }
+
+    /**
+     * 同名重载：给「添加凚自身快捷方式」那种「弹窗盖住上一页」的场景用。
+     *
+     * @param cancelLabel 左侧按钮文案，传 null / 空串仍是「取消」
+     * @param onDismiss   弹窗收起时回调（宿主拿它把藏起来的面板显示回来）
+     */
+    public void show(String title, String defaultName, String presetIcon,
+                     Drawable fallback, final OnPicked done,
+                     String cancelLabel, Runnable onDismiss) {
         showInternal(title, defaultName, presetIcon, fallback, null, null, 0,
                 (name, icon, slot) -> {
                     if (done != null) {
                         done.onPicked(name, icon);
                     }
-                }, false);
+                }, false, cancelLabel, onDismiss);
     }
 
     /**
@@ -79,18 +91,27 @@ public final class ShortcutPrompt {
     public void showTile(String title, String defaultName, String presetIcon,
                          Drawable fallback, String pkg, String cls, int presetSlot,
                          final OnTilePicked done) {
+        showTile(title, defaultName, presetIcon, fallback, pkg, cls, presetSlot,
+                done, "取消", null);
+    }
+
+    /** 磁贴版重载：左侧按钮文案与弹窗收起回调，口径同 {@link #show(String, String, String, Drawable, OnPicked, String, Runnable)}。 */
+    public void showTile(String title, String defaultName, String presetIcon,
+                         Drawable fallback, String pkg, String cls, int presetSlot,
+                         final OnTilePicked done, String cancelLabel, Runnable onDismiss) {
         showInternal(title, defaultName, presetIcon, fallback, pkg, cls, presetSlot,
                 (name, icon, slot) -> {
                     if (done != null) {
                         done.onTilePicked(name, icon, slot);
                     }
-                }, true);
+                }, true, cancelLabel, onDismiss);
     }
 
     /** 内部统一入口：{@code withSlots} 为真时多画一行磁贴位置。 */
     private void showInternal(String title, final String defaultName, String presetIcon,
                               Drawable fallback, String pkg, String cls, int presetSlot,
-                              final OnTilePicked done, boolean withSlots) {
+                              final OnTilePicked done, boolean withSlots,
+                              String cancelLabel, final Runnable onDismiss) {
         iconPath = presetIcon == null ? "" : presetIcon;
 
         // 半屏面板是透明主题，宿主窗口如果没声明软键盘模式，弹窗里的输入法会被吞掉
@@ -171,7 +192,7 @@ public final class ShortcutPrompt {
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         final TextView[] buttons = new TextView[2];
-        String[] labels = {"取消", "确定"};
+        String[] labels = {cancelLabel == null || cancelLabel.isEmpty() ? "取消" : cancelLabel, "确定"};
         for (int i = 0; i < labels.length; i++) {
             TextView b = Ui.text(host, labels[i], 13, Ui.BLUE, i == 1);
             b.setGravity(Gravity.CENTER);
@@ -198,6 +219,10 @@ public final class ShortcutPrompt {
         }
         // 弹窗一出来就直接支起输入法：名字一般都要改，先让用户能打字
         d.setOnShowListener(x -> showIme(input));
+        if (onDismiss != null) {
+            // 宿主页面在弹窗期间被隐藏时，用这个回调把它显示回来（「返回」也算 dismiss）
+            d.setOnDismissListener(x -> onDismiss.run());
+        }
         d.show();
         showIme(input);
         // 比面板窄一圈的紧凑卡片（约 300dp），按皮肤补 1dp 高光边

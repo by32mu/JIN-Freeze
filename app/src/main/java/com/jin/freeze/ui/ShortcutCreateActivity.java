@@ -576,9 +576,13 @@ public class ShortcutCreateActivity extends JinPanelActivity {
      */
     private void promptCreate(final Page p, final boolean toDesktop) {
         final String defaultName = LaunchTarget.displayName(this, p.pkg, p.cls);
+        // 与「添加凚自身快捷方式」同一口径：命名/换图弹窗盖住上一页，返回时原样显示；
+        // 左侧按钮由「取消」改成「返回」。桌面与磁贴两条都走这里。
+        setPanelHiddenForDialog(true);
+        Runnable restore = () -> setPanelHiddenForDialog(false);
         if (toDesktop) {
             prompt.show("添加到桌面", defaultName, "", p.icon,
-                    (name, iconPath) -> create(p, name, iconPath));
+                    (name, iconPath) -> create(p, name, iconPath), "返回", restore);
             return;
         }
         // 磁贴预览给槽位数字：磁贴没上传图时显示的就是一/二/三…，预览和实际一致
@@ -592,7 +596,8 @@ public class ShortcutCreateActivity extends JinPanelActivity {
                 : p.icon;
         prompt.showTile("添加到磁贴", defaultName, "", tileIcon, p.pkg, p.cls,
                 TileStore.slotOf(this, p.pkg, p.cls),
-                (name, iconPath, slot) -> addTile(p, name, iconPath, slot));
+                (name, iconPath, slot) -> addTile(p, name, iconPath, slot),
+                "返回", restore);
     }
 
     @Override

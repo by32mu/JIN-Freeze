@@ -279,10 +279,18 @@ public class SelfShortcutActivity extends JinPanelActivity {
         return first == null ? base : base + " · " + first;
     }
 
-    /** 打开现成的命名/换图卡片：不选图就用默认图标，名字留空回落到默认名。 */
+    /**
+     * 打开现成的命名/换图卡片：不选图就用默认图标，名字留空回落到默认名。
+     *
+     * <p>这层弹窗把动作选择页整块盖住（用户口径「隐藏上一页的窗口，返回时再显示」）：
+     * 面板用 INVISIBLE 藏起来，只留弹窗；点「返回」或「确定」收起时由 onDismiss 原样恢复。
+     * 左侧按钮文案也按这层流程改成「返回」，与别的「添加到桌面」入口无关。
+     */
     private void promptCreate() {
+        setPanelHiddenForDialog(true);
         prompt.show("添加到桌面", defaultName(), "", defaultIconDrawable(),
-                (name, iconPath) -> create(name, iconPath));
+                (name, iconPath) -> create(name, iconPath),
+                "返回", () -> setPanelHiddenForDialog(false));
     }
 
     /**

@@ -376,6 +376,19 @@ public abstract class JinPanelActivity extends BaseActivity {
         return d;
     }
 
+    /**
+     * 同页弹窗（非详情卡）显示期间把主面板藏起来：只留弹窗，返回时原样显示。
+     *
+     * <p>与 {@link #showDetailOverCard} 同一口径：用 INVISIBLE 保留布局与测量结果，
+     * 弹窗不会对不上位置，返回也不会触发一次重新排版。调用方在弹窗 dismiss 时传 false 还原。
+     */
+    protected void setPanelHiddenForDialog(boolean hidden) {
+        if (panel == null) {
+            return;
+        }
+        panel.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+    }
+
     /** 调整面板占屏高比例（0.3 ~ 0.95）。 */
     protected void setPanelHeightRatio(float ratio) {
         this.heightRatio = Math.max(0.3f, Math.min(0.95f, ratio));
