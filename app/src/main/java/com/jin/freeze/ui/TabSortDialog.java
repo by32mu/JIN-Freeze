@@ -153,12 +153,11 @@ public final class TabSortDialog {
         dialog.setCanceledOnTouchOutside(false);
         dialog.show();
         Ui.roundDialog(dialog, root, 18);
-        // 排序弹窗不要把背后的列表压暗：卡片透明时压暗会糊成一片灰
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().clearFlags(
-                    android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            dialog.getWindow().setDimAmount(0f);
-        }
+        // 2026-12-10 用户口径「所有弹窗都按长按图标弹窗的一样的压暗度」：
+        // 原来这里故意 clearFlags 不压暗，现在统一到长按图标弹窗口径（0.42 / 液态 0.12），
+        // 并补状态栏反色（压暗后浅色图标会发虚）
+        // 压暗改走宿主页面 scrim：窗口 dim 会把状态栏图标刷白（见 Ui.dimDialogSafe）
+        Ui.dimDialogSafe(dialog);
         // 跟随设置页透明度：面板边框与内部按钮一起变
         applyAlpha(root, surfaceAlpha);
         if (dialog.getWindow() != null) {

@@ -1,20 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 快捷方式落地壳：与 Hail 的 ApiActivity 同款透明主题。
-         不能用 Theme.NoDisplay：解冻要在后台线程等 pm 生效，finish() 晚于 onResume，
-         无窗口主题会抛「did not call finish() prior to onResume() completing」直接崩进程。 -->
-    <style name="Theme.Jin.Trampoline" parent="@android:style/Theme.Translucent.NoTitleBar">
-        <item name="android:windowIsTranslucent">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
+    <!-- 快捷方式落地壳：照抄 Hail 的 Theme.Hail.Translucent（他们点桌面图标是静默执行）。
+
+         【父样式必须是有 NoActionBar 的，不能留空】
+         Hail 的 Theme.Hail.Translucent 不写 parent，靠点分推断继承 Theme.Hail，
+         而 Theme.Hail → Theme.Base → Theme.Material3...NoActionBar。所以它的窗口
+         既没有标题栏、也没有任何 splash 属性。
+
+         这里显式写 NoActionBar 作为父样式：
+         - 留空 parent="" 会让 windowNoTitle 回到默认 false，Activity 又建出标题栏，
+           DecorView 带上不透明白底 —— 窗口就不算 translucent 了，MIUI 会当成普通应用
+           给它做「图标放大 + 背景模糊」的打开动画（表现是一张白色圆角大卡片铺满屏幕）。
+         - 但也绝不能继承 Theme.Jin：values-v31 的 Theme.Jin 带 windowSplashScreenBackground
+           =@color/launch_scrim，Android 12+ 会据此画一帧深色启动画面。
+
+         所以：父样式取 NoActionBar，再把 Hail 那六项原样写上，外加三项 splash 清零。
+
+         不能用 Theme.Translucent / Theme.NoDisplay：
+         - Theme.Translucent 一族带 windowIsFloating，桌面会当普通窗口做打开动画；
+         - NoDisplay 在 finish() 晚于 onResume() 时会抛异常崩进程。 -->
+    <style name="Theme.Jin.Trampoline" parent="Theme.MaterialComponents.DayNight.NoActionBar">
         <item name="android:colorBackgroundCacheHint">@null</item>
-        <item name="android:windowContentOverlay">@null</item>
         <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
         <item name="android:windowDisablePreview">true</item>
-        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowNoTitle">true</item>
-        <!-- 落地壳缩成 1×1 浮动窗：不铺屏、不挡滑、系统栏仍由桌面绘制（无黑格） -->
-        <item name="android:windowIsFloating">true</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
     </style>
 </resources>

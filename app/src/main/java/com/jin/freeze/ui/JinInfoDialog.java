@@ -121,6 +121,9 @@ public final class JinInfoDialog {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         }
         holder[0].show();
+        // 压暗 / 状态栏反色与长按图标弹窗同口径（2026-12-10 用户口径「所有弹窗一致」）；
+        // 压暗走宿主页面 scrim，窗口 dim 会把状态栏图标刷白
+        Ui.dimDialogSafe(holder[0]);
         Ui.attachLiquidBg(holder[0]);
         Ui.autoHideSettings(holder[0]);
 

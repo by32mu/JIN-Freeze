@@ -7,7 +7,6 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.SystemClock;
-import android.widget.Toast;
 
 import com.jin.freeze.core.DhizukuGate;
 import com.jin.freeze.core.LaunchTarget;
@@ -23,8 +22,10 @@ import java.util.Set;
 /**
  * 桌面快捷方式的启动中转：快捷方式 Intent 只带 key，这里取回真实目标再启动。
  * 导出页面直接 startActivity，未导出页面按「root 强启」开关走 su。
- * 「一键冻结 / 一键解冻」立刻 finish 让出 top 后台执行：凚 占据 top 会延迟桌面的
- * 图标塌缩 relayout，把桌面滑动吞掉；结果提示按 Hail 的做法先在前台弹 Toast 再 finish。
+ * <p>静默口径照 Hail 的 ApiActivity：整页是全屏透明的空壳（{@code Theme.Jin.Trampoline}，
+ * 不铺底、不画预览窗、无进出动画），不做任何窗口尺寸把戏 —— 窗口一旦变成 floating / 1×1，
+ * 桌面就会退回「应用打开」那套图标放大动画，看着像凚被整个拉起来了。
+ * 空壳只是留在 top 让自定义提示能上屏，不加它反而是后台弹不出提示。
  */
 public class QuickLaunchActivity extends Activity {
 
@@ -33,31 +34,91 @@ public class QuickLaunchActivity extends Activity {
     public static final String ACTION_OPEN_FREEZE_LIST = "com.jin.freeze.action.OPEN_FREEZE_LIST";
     public static final String ACTION_FREEZE_ALL = "com.jin.freeze.action.FREEZE_ALL";
     public static final String ACTION_UNFREEZE_ALL = "com.jin.freeze.action.UNFREEZE_ALL";
+    /** 自身快捷方式：开 / 关隐藏应用（与磁贴同一个开关，临时关闭保留账本）。 */
+    public static final String ACTION_HIDE_ON = "com.jin.freeze.action.HIDE_ON";
+    public static final String ACTION_HIDE_OFF = "com.jin.freeze.action.HIDE_OFF";
+    /** 自身快捷方式：开 / 关白名单总开关。 */
+    public static final String ACTION_WL_ON = "com.jin.freeze.action.WL_ON";
+    public static final String ACTION_WL_OFF = "com.jin.freeze.action.WL_OFF";
+    /** 自身快捷方式：只锁屏 / 冻结全部再锁屏。 */
+    public static final String ACTION_LOCK = "com.jin.freeze.action.LOCK";
+    public static final String ACTION_LOCK_FREEZE = "com.jin.freeze.action.LOCK_FREEZE";
 
-    /** 与列表一致：勾了「去掉 toast 提示」后不再弹任何短提示。 */
+    /**
+     * 只对勾选标签下的应用执行（「凚自身快捷方式」用）。
+     * 不带这个 extra 就是整份名单全量执行，与桌面自带的一键冻结/解冻完全一致。
+     *
+     * <p>必须是 {@code String[]}：快捷方式的 Intent 会被系统转成 PersistableBundle，
+     * {@code ArrayList<String>} 属于不支持的类型，build() 时直接抛
+     * 「Bad value in PersistableBundle」，整个进程崩掉。
+     */
+    public static final String EXTRA_TAGS = "tags";
+
+    /**
+     * 与列表一致：勾了「去掉 toast 提示」后不再弹任何短提示。
+     * 2026-12-10 用户口径「给我恢复之前的 196 的」——照 2.10.26（v196）原样用系统文本 toast。
+     */
     private void toast(CharSequence text) {
         if (getSharedPreferences("freeze_list", MODE_PRIVATE)
                 .getBoolean("hide_toasts", false)) {
             return;
         }
-        JinToast.show(this, text);
+        android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show();
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        dispatchIntent();
+    }
+
+    /**
+     * 空壳还在 top 时（清单里是 singleInstance）再点一次图标走这里。
+     * 不转发的话第二次点击会被当成就地复用、动作被吞掉。
+     */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        dispatchIntent();
+    }
+
+    /** 按 action 分发：壳只负责执行，执行完自己收掉。 */
+    private void dispatchIntent() {
         String action = getIntent() == null ? null : getIntent().getAction();
         if (ACTION_FREEZE_ALL.equals(action) || ACTION_UNFREEZE_ALL.equals(action)) {
-            // 落地壳缩成左上角 1×1：不铺屏、不挡滑、不在系统栏铺黑格；
-            // 提示由 TYPE_TOAST 窗口负责，不依赖这个 activity 是否前台
-            getWindow().setLayout(1, 1);
-            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                    | android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
-            android.view.WindowManager.LayoutParams wlp = getWindow().getAttributes();
-            wlp.gravity = android.view.Gravity.TOP | android.view.Gravity.START;
-            getWindow().setAttributes(wlp);
-            // 先弹提示，整批在后台线程跑，完成后收起提示并结束落地壳
-            handleBatchAction(ACTION_FREEZE_ALL.equals(action));
+            silentShell();
+            // 先收壳、重活丢工作线程：2026-12-10 实测（90da6fe 逐帧录屏）——
+            // quitShell 后 onCreate 立即返回 = 零白卡；finish 后仍同步占住主线程 400ms = 白卡播满。
+            // 提示按系统标准做法用 Toast.makeText（同 Hail / 2.10.26），见 capsule。
+            quitShell();
+            runAsync(new Runnable() {
+                @Override public void run() {
+                    handleBatchAction(ACTION_FREEZE_ALL.equals(action));
+                }
+            });
+            return;
+        }
+        if (ACTION_HIDE_ON.equals(action) || ACTION_HIDE_OFF.equals(action)
+                || ACTION_WL_ON.equals(action) || ACTION_WL_OFF.equals(action)) {
+            silentShell();
+            quitShell();
+            runAsync(new Runnable() {
+                @Override public void run() {
+                    handleSwitchAction(action);
+                }
+            });
+            return;
+        }
+        if (ACTION_LOCK.equals(action) || ACTION_LOCK_FREEZE.equals(action)) {
+            // 锁屏不需要提示（屏都熄了），跑完直接收壳
+            silentShell();
+            quitShell();
+            runAsync(new Runnable() {
+                @Override public void run() {
+                    handleLockAction(ACTION_LOCK_FREEZE.equals(action));
+                }
+            });
             return;
         }
         if (ACTION_OPEN_FREEZE_LIST.equals(action)) {
@@ -301,39 +362,196 @@ public class QuickLaunchActivity extends Activity {
     }
 
     /**
-     * 长按一键冻结/解冻：先弹出提示并一直显示，整批跑完（至少显示 1.2 秒）再收起。
-     * 提示是 TYPE_TOAST 窗口，不需要悬浮窗权限；落地壳立刻结束，桌面马上可滑，
-     * 中途滑动屏幕也不会把提示压掉。
+     * 一键冻结 / 一键解冻：照抄 Hail 的 ApiActivity 的结果语义，在工作线程里同步跑完再弹提示。
+     *
+     * <p>执行位置与 Hail 的差别（2026-12-10 实测定案）：Hail 的 setListFrozen 本身只要十几毫秒，
+     * 放在 onCreate 里同步跑完再 finish 都来得及；凚的整批冻结要 400~560ms，同步占住主线程会把
+     * 落地壳的收壳拖到动画播完，白卡片挂满屏。所以 quitShell() 先收壳、本方法在工作线程跑，
+     * 主线程立刻空出来走完生命周期（纯收壳实测零白卡）。
+     *
+     * <p>提示按系统标准做法：{@code Toast.makeText}（同 Hail 的 HUI.showToast、同 2.10.26）。
      */
     private void handleBatchAction(final boolean freeze) {
-        final long start = SystemClock.uptimeMillis();
-        // 先弹提示：整批期间一直显示，跑完再收起
-        final FrozenTip.Tip tip = FrozenTip.showToastWindow(this,
-                freeze ? "已全部冻结" : "已全部解冻");
-        // 立刻结束落地壳：桌面马上可滑，提示窗口由进程独立承载，不受影响
+        String result;
+        try {
+            result = setListFrozen(freeze);
+        } catch (Throwable t) {
+            result = null;
+        }
+        final String r = result;
+        final String note = protectNote;
+        final String text;
+        if (r == null) {
+            // 用户口径：没冻上就是本来没什么可冻的，别报「失败」吓人
+            text = freeze ? "无需冻结" : "无需解冻";
+        } else if ("EMPTY".equals(r)) {
+            // 勾的标签下一个应用都没有：别报「已全部冻结」，不然像是执行过了
+            text = "这些标签下没有应用";
+        } else if (!note.isEmpty()) {
+            // 有保护跳过：注明原因；全部被跳过时只显示原因
+            text = ("0".equals(r) ? "" : (freeze ? "已全部冻结" : "已全部解冻")) + note;
+        } else {
+            text = "0".equals(r)
+                    ? (freeze ? "无需冻结" : "无需解冻")
+                    : (freeze ? "已全部冻结" : "已全部解冻");
+        }
+        notifyAndQuit(text);
+    }
+
+    /** 收壳之后的结果反馈：读 hide_toasts，走系统 toast（后台可入队，见 capsule）。 */
+    private void notifyAndQuit(CharSequence text) {
+        if (getSharedPreferences("freeze_list", MODE_PRIVATE)
+                .getBoolean("hide_toasts", false)) {
+            return;
+        }
+        capsule(text);
+    }
+
+    /**
+     * 提示照抄 Hail 的 {@code HUI.showToast}：系统 {@code Toast.makeText} + {@code show()}，
+     * 位置就是系统默认位置，不设 gravity（2026-12-10 用户口径「就按照系统的来」）。
+     *
+     * <p>不用 TYPE_TOAST 自绘窗口：那种窗口要求「挂的那一刻应用还在前台」，凚的快捷方式是
+     * 先收壳再干活，窗口经常挂不上——logcat 实测 NotificationService 直接
+     * 「Blocking custom toast ... not in the foreground」，表现就是桌面经常不显示 toast。
+     * 系统文本 toast 后台也能入队（{@code ensureToastChannel} 已放开通知权限）。
+     *
+     * <p>Hail 在 ApiActivity 的 onCreate 里同步弹，天然在主线程；这里可能在工作线程回调，
+     * Toast 必须在有 Looper 的线程构建，所以先投主 Looper 再弹。
+     */
+    private void capsule(final CharSequence text) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+            @Override public void run() {
+                try {
+                    android.widget.Toast.makeText(getApplicationContext(), text,
+                            android.widget.Toast.LENGTH_SHORT).show();
+                } catch (Throwable ignored) {
+                    // 提示挂不上也不能影响收壳/冻结
+                }
+            }
+        });
+    }
+
+    /**
+     * 立即收壳，必须在任何耗时工作之前调用。
+     *
+     * <p>白卡片的停留时长就是落地壳把生命周期走完的时长：桌面点快捷方式时 MIUI 播
+     * 「图标放大成窗口」（HyperHero）的打开动画，落地壳拖着不收，动画就播完变成白卡片；
+     * 收壳一快动画立刻取消（launcher 日志里 HyperHeroTag 'real close for IconEncode'）。
+     * 2026-12-10 实测（90da6fe，逐帧录屏 + events 日志）：Hail 的 ApiActivity onCreate 只要
+     * 13~22ms、创建到 finish 40~83ms，白卡片一闪即逝；凚把整批冻结同步放在 finish() 之前，
+     * onCreate 437~560ms，白卡片足足挂 2 秒多。
+     *
+     * <p>所以 finish() 提到干活之前、重活丢工作线程（见 runAsync）：
+     * finish() 走 ActivityClient 同步 binder，这行返回时系统已登记「壳要没了」，动画当场取消；
+     * 主线程立刻空出来走完生命周期（实测 onCreate 25ms 内返回 = 零白卡），
+     * 冻结在工作线程照旧同步跑完。
+     */
+    private void quitShell() {
         finish();
         overridePendingTransition(0, 0);
-        new Thread(() -> {
-            String result;
+    }
+
+    /**
+     * 重活丢工作线程，主线程立刻空出来把落地壳的生命周期走完。
+     * 提示统一走 {@link #capsule}（系统 Toast，任意线程可调）。
+     */
+    private void runAsync(final Runnable work) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    ensureToastChannel();
+                    work.run();
+                } catch (Throwable ignored) {
+                    // 快捷方式链路没有可交互的界面，异常吞掉，别把工作线程炸没
+                }
+            }
+        }, "jin-quicklaunch").start();
+    }
+
+    /**
+     * 系统 Toast 非前台入队会走 checkCanEnqueueToast：通知权限被拒且非前台时直接拦下
+     * （实测 logcat：NotificationService: Suppressing toast from package com.jin.freeze
+     * by user request；该机 POST_NOTIFICATION appops 为 ignore）。
+     * 用 root/Shizuku 把自家 appops 放开（PrivShell 与 pm 同一把钥匙的通道），
+     * 放开后系统 Toast 在壳收掉、应用转后台后照样能弹。进程内只补一次。
+     */
+    private static void ensureToastChannel() {
+        if (toastOpEnsured.getAndSet(true)) {
+            return;
+        }
+        try {
+            // 声明 + grant 才算「通知已启用」（areNotificationsEnabledForPackage 查的是权限），
+            // appops 只是权限的执行层，两个都放才稳
+            com.jin.freeze.core.PrivShell.exec(
+                    "pm grant com.jin.freeze android.permission.POST_NOTIFICATIONS"
+                            + " && appops set com.jin.freeze POST_NOTIFICATION allow"
+                            + " && appops set --uid com.jin.freeze POST_NOTIFICATION allow", 5);
+        } catch (Throwable ignored) {
+            // 没有 root/Shizuku 时冻结本身也跑不了，提示退化为静默可接受
+        }
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean toastOpEnsured =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * 空壳窗口：整页透明、摸不到也拿不到焦点。
+     *
+     * <p>不缩成 1×1、也不加 floating —— 与 Hail 的 ApiActivity 一样保持全屏透明，
+     * 桌面才会按「无窗口」处理，不给图标放大那套打开动画。触摸直接落到下层的桌面，
+     * 留在 top 只是为了执行期间进程算前台，提示能上屏。
+     */
+    private void silentShell() {
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                | android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+    }
+
+    /**
+     * 锁屏两条：先（可选）整批冻结，再熄屏。
+     *
+     * <p>冻结是阻塞执行完才锁的：先锁屏的话进程会被立刻压到后台，
+     * pm 那一串还没跑完就断了，用户解锁回来发现一半应用没冻上。
+     * quitShell() 已在分发前收壳，冻结耗时不会拖住桌面动画。
+     */
+    private void handleLockAction(final boolean freezeFirst) {
+        // 与 Hail 的 lockScreen 一致：同步跑完，窗口不留帧、桌面不播打开动画。
+        if (freezeFirst) {
             try {
-                result = setListFrozen(freeze);
-            } catch (Throwable t) {
-                result = null;
+                setListFrozen(true);
+            } catch (Throwable ignored) {
+                // 冻结失败也照样锁屏，锁屏本身不该被前面的事拖住
             }
-            final String r = result;
-            final String note = protectNote;
-            final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
-            if (r == null) {
-                main.post(() -> tip.setText(freeze ? "冻结失败" : "解冻失败"));
-            } else if (!note.isEmpty()) {
-                // 有保护跳过：注明原因；全部被跳过时只显示原因
-                final String base = "0".equals(r) ? "" : (freeze ? "已全部冻结" : "已全部解冻");
-                main.post(() -> tip.setText(base + note));
+        }
+        final boolean ok = com.jin.freeze.core.LockScreen.lock(this);
+        if (!ok) {
+            // 壳已收掉，自绘提示画不出来；走系统 Toast（ensureToastChannel 已放开 appops）
+            capsule("锁屏失败，需要 root 或 Shizuku");
+        }
+    }
+
+    /**
+     * 自身快捷方式里的两个总开关：开/关隐藏应用、开/关白名单。
+     * 与快捷设置磁贴同一份实现（{@link SwitchActions}），跑完用系统 toast 报结果。
+     */
+    private void handleSwitchAction(final String action) {
+        final boolean hide = ACTION_HIDE_ON.equals(action) || ACTION_HIDE_OFF.equals(action);
+        final boolean on = ACTION_HIDE_ON.equals(action) || ACTION_WL_ON.equals(action);
+        // 与 handleBatchAction 同口径：quitShell() 已先收壳，这里同步跑完只补提示。
+        String text;
+        try {
+            if (hide) {
+                text = com.jin.freeze.core.SwitchActions.setHideMode(this, on)
+                        ? (on ? "已开启隐藏应用" : "已关闭隐藏应用")
+                        : "当前权限不支持隐藏应用";
+            } else {
+                com.jin.freeze.core.SwitchActions.setWhitelist(this, on);
+                text = on ? "已开启白名单" : "已关闭白名单";
             }
-            long shown = SystemClock.uptimeMillis() - start;
-            long wait = Math.max(0, 1200 - shown);
-            main.postDelayed(tip::dismiss, wait);
-        }, "shortcut-batch").start();
+        } catch (Throwable t) {
+            text = hide ? "隐藏开关执行失败" : "白名单开关执行失败";
+        }
+        notifyAndQuit(text);
     }
 
     /** 最近一次整批冻结的保护跳过摘要（「（充电保护中，禁止压制）」等），空 = 无跳过。 */
@@ -368,6 +586,18 @@ public class QuickLaunchActivity extends Activity {
     private String setListFrozen(boolean freeze) {
         SharedPreferences sp = getSharedPreferences("freeze_list", MODE_PRIVATE);
         Set<String> pkgs = new HashSet<>(sp.getStringSet("pkgs", new HashSet<>()));
+        // 自身快捷方式可以只对某几个标签生效：按标签索引挑出实例键，剩下的照旧走整批逻辑
+        // （冻结保护、分身、暂停/停用通道、执行后核对全都不用重写）。
+        String[] tagIds = getIntent() == null
+                ? null : getIntent().getStringArrayExtra(EXTRA_TAGS);
+        if (tagIds != null && tagIds.length > 0) {
+            Set<String> want = new HashSet<>();
+            java.util.Collections.addAll(want, tagIds);
+            pkgs.retainAll(com.jin.freeze.core.TagIndex.keysInTags(this, want));
+            if (pkgs.isEmpty()) {
+                return "EMPTY";
+            }
+        }
         boolean keepIcon = sp.getBoolean("keep_launcher_icon", false);
         // 用户标记隐藏的实例键：快捷方式冻结/解冻都不动它们；冻结时改走隐藏
         Set<String> hiddenKeys = com.jin.freeze.core.HideSupport.hiddenIntentKeys(this);

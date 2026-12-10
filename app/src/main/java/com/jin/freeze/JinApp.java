@@ -44,6 +44,15 @@ public class JinApp extends Application {
         AuthMode.init(this);
         PrivShell.init(this);
         ShortcutSync.publish(this);
+        // 旧版自身快捷方式记的是「显式指向落地壳」的 Intent，桌面会按应用打开动画播一遍。
+        // 这里在后台把它们就地换成隐式 Intent（位置、图标、名字都不动），用户不用重建图标。
+        IO.execute(() -> {
+            try {
+                com.jin.freeze.core.SelfShortcutStore.migratePinned(this);
+            } catch (Throwable ignored) {
+                // 迁移失败不影响启动，图标还能用，只是仍旧带打开动画
+            }
+        });
         // 「去 debug 痕迹」也包括设备侧：旧调试版曾往偏好写 zz_dbg_*，当前代码已不再写，
         // 升级后一次性清掉这些键（仅清明确登记过的调试键，不动用户数据）
         purgeLegacyDebugPrefs();

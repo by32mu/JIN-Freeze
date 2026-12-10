@@ -1,0 +1,425 @@
+package com.jin.freeze.ui;
+
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.drawable.Drawable;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import com.jin.freeze.R;
+import com.jin.freeze.core.IconPick;
+import com.jin.freeze.core.SelfShortcutStore;
+import com.jin.freeze.core.ShortcutStore;
+import com.jin.freeze.core.ShortcutSync;
+import com.jin.freeze.core.TagIndex;
+
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 设置 → 快捷方式管理 →「添加凚自身快捷方式」。
+ *
+ * <p>八个动作：一键冻结 / 一键解冻（可按标签）、开/关隐藏应用、开/关白名单、
+ * 冻结并锁屏 / 锁屏（后四个都是整机动作，不看标签）。
+ * 建出来的桌面图标点一下就执行，执行时弹带凚图标的自绘提示（{@link FrozenTip}）。
+ *
+ * <p>名字和图标复用现成的 {@link ShortcutPrompt} 卡片（与「添加到桌面」同一个弹窗）；
+ * 不选图就用默认图：冻结 / 解冻沿用长按凚图标里那两条的雪花与解冻图，隐藏用眼睛、
+ * 白名单用盾牌、锁屏用锁头。
+ *
+ * <p>执行不在这里做：图标点开走 {@link QuickLaunchActivity}，冻结/解冻带标签 extra 复用整批通道，
+ * 两个开关复用 {@link com.jin.freeze.core.SwitchActions}（与快捷设置磁贴同一份实现），
+ * 锁屏 / 冻结并锁屏走 {@link com.jin.freeze.core.LockScreen}（与 Hail 一样注入电源键）。
+ */
+public class SelfShortcutActivity extends JinPanelActivity {
+
+    /** 动作 + 按钮文案，按两列四行摆。锁屏两条照 Hail 的 LOCK / LOCK_FREEZE。 */
+    private static final String[][] ACTIONS = {
+            {SelfShortcutStore.ACT_FREEZE, "一键冻结"},
+            {SelfShortcutStore.ACT_UNFREEZE, "一键解冻"},
+            {SelfShortcutStore.ACT_HIDE_ON, "开启隐藏应用"},
+            {SelfShortcutStore.ACT_HIDE_OFF, "关闭隐藏应用"},
+            {SelfShortcutStore.ACT_WL_ON, "开启白名单"},
+            {SelfShortcutStore.ACT_WL_OFF, "关闭白名单"},
+            {SelfShortcutStore.ACT_LOCK_FREEZE, "冻结并锁屏"},
+            {SelfShortcutStore.ACT_LOCK, "锁屏"},
+    };
+
+    /** 当前选中的动作。 */
+    private String action = SelfShortcutStore.ACT_FREEZE;
+    /** 勾选的标签 id；空集 = 全部应用。 */
+    private final Set<String> checked = new HashSet<>();
+
+    /** 动作按钮：action → 按钮。 */
+    private final Map<String, TextView> cells = new LinkedHashMap<>();
+    /** 标签区（标题 / 复选列表 / 说明）：两个总开关不看标签，整块收起。 */
+    private TextView tagTitle;
+    /** 标签整条（横向滚动，标签多了左右划）。 */
+    private android.widget.HorizontalScrollView tagScroll;
+    /** 标签胶囊：tagId → 胶囊，点一下切选中态。 */
+    private final Map<String, TextView> tagPills = new LinkedHashMap<>();
+    private TextView tagNote;
+    private LinearLayout listBox;
+
+    /** 命名 + 换图标：与设置页「创建快捷方式列表 / 添加到桌面」共用同一个弹窗。 */
+    private final ShortcutPrompt prompt = new ShortcutPrompt(this);
+
+    @Override
+    protected void buildPanel(LinearLayout body) {
+        useCenteredCard();
+        setCardWidthPx(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42));
+        setPanelTitle("添加凚自身快捷方式");
+
+        TextView note = Ui.text(this,
+                "选一个动作，建一个桌面图标。冻结 / 解冻可按标签挑应用；隐藏、白名单、锁屏是整机动作。",
+                12, Ui.TEXT_SECONDARY, false);
+        note.setLineSpacing(Ui.dp(this, 2), 1f);
+        note.setPadding(Ui.dp(this, 4), 0, 0, 0);
+        body.addView(note, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 1. 动作：两列三行
+        body.addView(section("动作"));
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < ACTIONS.length; i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.addView(cell(ACTIONS[i][0], ACTIONS[i][1]), cellLp(4, 3));
+            row.addView(cell(ACTIONS[i + 1][0], ACTIONS[i + 1][1]), cellLp(3, 4));
+            grid.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        body.addView(grid, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        paintCells();
+
+        // 2. 标签（只对冻结 / 解冻有效）
+        tagTitle = section("标签");
+        body.addView(tagTitle);
+        // 标签横着排：一行胶囊，多了左右划（与设置页 / 选择应用同一套胶囊底）
+        LinearLayout tagRow = new LinearLayout(this);
+        tagRow.setOrientation(LinearLayout.HORIZONTAL);
+        tagRow.setGravity(Gravity.CENTER_VERTICAL);
+        List<TagIndex.Tag> tabs = TagIndex.tabs(this);
+        boolean first = true;
+        for (TagIndex.Tag tag : tabs) {
+            TextView pill = tagPill(tag);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (!first) {
+                plp.leftMargin = Ui.dp(this, 6);
+            }
+            first = false;
+            tagRow.addView(pill, plp);
+        }
+        // 收尾留一格，最右那颗胶囊不会贴边被切
+        tagRow.setPadding(0, 0, Ui.dp(this, 4), 0);
+
+        tagScroll = new android.widget.HorizontalScrollView(this);
+        tagScroll.setHorizontalScrollBarEnabled(false);
+        // 不裁切：胶囊的圆头在滚动边缘不会被削平
+        tagScroll.setClipToPadding(false);
+        tagScroll.addView(tagRow, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Ui.dp(this, 2);
+        body.addView(tagScroll, slp);
+
+        tagNote = Ui.text(this, "一个都不勾 = 名单里全部应用", 10, Ui.TEXT_SECONDARY, false);
+        tagNote.setPadding(Ui.dp(this, 4), 0, 0, 0);
+        body.addView(tagNote, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 3. 创建：点开现成的命名/换图卡片
+        TextView create = Ui.text(this, "创建到桌面", 14, 0xFFFFFFFF, true);
+        create.setGravity(Gravity.CENTER);
+        create.setMinHeight(Ui.dp(this, 44));
+        create.setBackgroundResource(R.drawable.bg_btn_blue);
+        create.setOnClickListener(v -> promptCreate());
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = Ui.dp(this, 18);
+        body.addView(create, clp);
+
+        // 4. 已创建
+        body.addView(section("已创建"));
+        listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        body.addView(listBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        renderList();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        // 选图片的结果交给弹窗自己消费（它会换掉预览图）
+        prompt.onActivityResult(requestCode, resultCode, data);
+    }
+
+    /** 一颗标签胶囊：多选，选中的换浅蓝底深蓝字；一个都不选 = 全部应用。 */
+    private TextView tagPill(final TagIndex.Tag tag) {
+        final TextView pill = new TextView(this);
+        pill.setText(tag.name);
+        pill.setTextSize(12);
+        pill.setTypeface(null, android.graphics.Typeface.BOLD);
+        pill.setGravity(Gravity.CENTER);
+        pill.setMinHeight(Ui.dp(this, 32));
+        pill.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 6));
+        pill.setBackground(PillStyle.bgStrong(this, false));
+        pill.setTextColor(PillStyle.textColor(this, false));
+        pill.setOnClickListener(v -> {
+            boolean on = !checked.contains(tag.id);
+            if (on) {
+                checked.add(tag.id);
+            } else {
+                checked.remove(tag.id);
+            }
+            v.setBackground(PillStyle.bgStrong(this, on));
+            ((TextView) v).setTextColor(PillStyle.textColor(this, on));
+        });
+        tagPills.put(tag.id, pill);
+        return pill;
+    }
+
+    private TextView section(String text) {
+        TextView t = Ui.text(this, text, 12, Ui.TEXT_SECONDARY, false);
+        t.setPadding(Ui.dp(this, 4), Ui.dp(this, 14), 0, Ui.dp(this, 4));
+        return t;
+    }
+
+    private LinearLayout.LayoutParams cellLp(int left, int right) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = Ui.dp(this, left);
+        lp.rightMargin = Ui.dp(this, right);
+        lp.bottomMargin = Ui.dp(this, 6);
+        return lp;
+    }
+
+    /**
+     * 一个动作按钮：胶囊底与文字色直接取「选择应用」页那排标签胶囊的同一套口径
+     * （{@link PillStyle}），未选中也是蓝字加粗，点下去换选中态那股浅蓝。
+     */
+    private TextView cell(final String act, String text) {
+        TextView t = Ui.text(this, text, 13, Ui.BLUE, true);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(Ui.dp(this, 40));
+        t.setBackground(PillStyle.bgStrong(this, false));
+        t.setOnClickListener(v -> {
+            if (!act.equals(action)) {
+                action = act;
+                paintCells();
+            }
+        });
+        cells.put(act, t);
+        return t;
+    }
+
+    private void paintCells() {
+        for (Map.Entry<String, TextView> e : cells.entrySet()) {
+            boolean on = e.getKey().equals(action);
+            TextView t = e.getValue();
+            t.setBackground(PillStyle.bgStrong(this, on));
+            t.setTextColor(PillStyle.textColor(this, on));
+        }
+        // 隐藏 / 白名单 / 锁屏都是整机动作，标签区整块收起，免得让人以为能按标签挑
+        boolean usesTags = SelfShortcutStore.usesTags(action);
+        int vis = usesTags ? View.VISIBLE : View.GONE;
+        if (tagTitle != null) {
+            tagTitle.setVisibility(vis);
+        }
+        if (tagScroll != null) {
+            tagScroll.setVisibility(vis);
+        }
+        if (tagNote != null) {
+            tagNote.setVisibility(vis);
+        }
+    }
+
+    /** 默认图标：冻结/解冻沿用长按凚图标里那两条的雪花与解冻图，其余按动作各给一张。 */
+    private int defaultIconRes() {
+        return iconResOf(action);
+    }
+
+    private Drawable defaultIconDrawable() {
+        return androidx.core.content.ContextCompat.getDrawable(this, defaultIconRes());
+    }
+
+    private boolean usesTags() {
+        return SelfShortcutStore.usesTags(action);
+    }
+
+    /** 默认名：动作名；冻结 / 解冻再加第一个标签（多于一个写「等」）。 */
+    private String defaultName() {
+        String base = SelfShortcutStore.actionLabel(action);
+        if (!usesTags() || checked.isEmpty()) {
+            return base;
+        }
+        String first = null;
+        for (TagIndex.Tag t : TagIndex.tabs(this)) {
+            if (!checked.contains(t.id)) {
+                continue;
+            }
+            if (first == null) {
+                first = t.name;
+            } else {
+                return base + " · " + first + "等";
+            }
+        }
+        return first == null ? base : base + " · " + first;
+    }
+
+    /** 打开现成的命名/换图卡片：不选图就用默认图标，名字留空回落到默认名。 */
+    private void promptCreate() {
+        prompt.show("添加到桌面", defaultName(), "", defaultIconDrawable(),
+                (name, iconPath) -> create(name, iconPath));
+    }
+
+    /**
+     * 建桌面图标。
+     *
+     * <p>ID 由「动作 + 标签组合」稳定生成：同一个组合再建一次是原地更新名字/图标，
+     * 不会在桌面上多出第二个一模一样的图标；换了标签就是另一个 ID、另一个图标。
+     */
+    private void create(String name, String iconPath) {
+        final String act = action;
+        final boolean tags = SelfShortcutStore.usesTags(act);
+        final Set<String> picked = tags ? new HashSet<>(checked) : new HashSet<String>();
+        final String id = SelfShortcutStore.newId(act, picked);
+        final String finalName = name == null || name.trim().isEmpty() ? defaultName() : name.trim();
+        final String finalIcon = iconPath == null ? "" : iconPath;
+
+        // 只带 action 的隐式 Intent（Hail 同款，口径见 SelfShortcutStore.buildIntent）。
+        // 不 setComponent、不 setPackage、不加 FLAG_ACTIVITY_NEW_TASK —— 这三样任一存在，
+        // 桌面就会按「打开凚的一个页面」处理，点下去先播应用打开动画 / 启动画面。
+        Intent in = SelfShortcutStore.buildIntent(act, picked);
+
+        // 与动态快捷方式同源渲染（144px 位图），桌面上的图标看起来一致
+        Bitmap def = ShortcutSync.renderIcon(this, defaultIconRes());
+        SelfShortcutStore.add(this, new SelfShortcutStore.Rec(
+                id, act, picked, finalName, finalIcon, System.currentTimeMillis()));
+
+        if (ShortcutPin.hasPinned(this, id)) {
+            // 同组合的图标已经在桌面：直接刷新名字和图标，桌面位置不动
+            Bitmap custom = IconPick.load(finalIcon);
+            Bitmap bmp = custom != null ? custom : def;
+            // 连 Intent 一起刷：老图标记的是「显式指向中转页」，这里换成隐式才会静默启动
+            boolean ok = ShortcutPin.updatePinnedBitmap(this, id, finalName, bmp, in);
+            JinToast.show(this, ok ? "已更新桌面图标" : "桌面图标已存在");
+        } else {
+            ShortcutPin.pinSelf(this, id, finalName, def, finalIcon, in);
+            JinToast.show(this, "已创建「" + finalName + "」");
+        }
+        if (listBox != null) {
+            listBox.postDelayed(this::renderList, 900);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 从桌面回来（可能刚删了图标）：状态重对一遍
+        renderList();
+    }
+
+    private void renderList() {
+        if (listBox == null) {
+            return;
+        }
+        listBox.removeAllViews();
+        List<SelfShortcutStore.Rec> all = SelfShortcutStore.list(this);
+        if (all.isEmpty()) {
+            TextView empty = Ui.text(this, "还没有创建过。上面选好动作，点「创建到桌面」就行。",
+                    12, Ui.TEXT_SECONDARY, false);
+            empty.setLineSpacing(Ui.dp(this, 2), 1f);
+            empty.setPadding(Ui.dp(this, 4), Ui.dp(this, 2), 0, Ui.dp(this, 6));
+            listBox.addView(empty);
+            return;
+        }
+        Set<String> pinned = ShortcutStore.pinnedIds(this);
+        for (SelfShortcutStore.Rec r : all) {
+            listBox.addView(recRow(r, pinned.contains(r.id)));
+        }
+    }
+
+    /** 已创建的一行：图标 + 名称 + 动作（+ 标签）+ 桌面状态 + 删除。 */
+    private View recRow(final SelfShortcutStore.Rec r, boolean onDesktop) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 4), Ui.dp(this, 9), 0, Ui.dp(this, 9));
+        row.setBackgroundResource(R.drawable.bg_menu_item);
+
+        ImageView icon = new ImageView(this);
+        icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        Bitmap custom = IconPick.load(r.iconPath);
+        if (custom != null) {
+            icon.setImageBitmap(custom);
+        } else {
+            icon.setImageResource(iconResOf(r.action));
+        }
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 32), Ui.dp(this, 32));
+        ilp.rightMargin = Ui.dp(this, 12);
+        row.addView(icon, ilp);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView name = Ui.text(this, r.name, 14, Ui.TEXT_PRIMARY, false);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(name);
+        String subText = SelfShortcutStore.actionLabel(r.action);
+        if (r.usesTags()) {
+            subText = subText + " · " + SelfShortcutStore.tagsText(this, r.tags);
+        }
+        TextView sub = Ui.text(this, subText, 11, Ui.TEXT_SECONDARY, false);
+        sub.setSingleLine(true);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sub.setPadding(0, Ui.dp(this, 3), 0, 0);
+        texts.addView(sub);
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView state = Ui.text(this, onDesktop ? "已在桌面" : "已停用", 12,
+                onDesktop ? Ui.BLUE : Ui.TEXT_SECONDARY, onDesktop);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.leftMargin = Ui.dp(this, 8);
+        row.addView(state, slp);
+
+        TextView del = Ui.text(this, "删除", 12, 0xFFD64545, false);
+        del.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+        android.util.TypedValue tv = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true);
+        del.setBackgroundResource(tv.resourceId);
+        del.setOnClickListener(v -> remove(r));
+        row.addView(del, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return row;
+    }
+
+    private int iconResOf(String act) {
+        // 与台账同一份映射（迁移旧图标时也用这张表挑图）
+        return SelfShortcutStore.iconResOf(act);
+    }
+
+    /** 删除：桌面图标停用（变灰、长按可删）+ 台账移除 + 专用图片一起清掉。 */
+    private void remove(SelfShortcutStore.Rec r) {
+        ShortcutPin.removePinned(this, r.id);
+        SelfShortcutStore.remove(this, r.id);
+        IconPick.delete(r.iconPath);
+        JinToast.show(this, "已删除；桌面图标如有会变灰，长按可删");
+        renderList();
+    }
+}

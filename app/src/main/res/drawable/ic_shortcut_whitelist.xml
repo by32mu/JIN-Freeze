@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 快捷方式「白名单」：底色与一键冻结/解冻同一套深蓝渐变，图形是盾牌加对勾 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M24,4h60a20,20 0 0,1 20,20v60a20,20 0 0,1 -20,20h-60a20,20 0 0,1 -20,-20v-60a20,20 0 0,1 20,-20z">
+        <aapt:attr xmlns:aapt="http://schemas.android.com/aapt"
+            name="android:fillColor">
+            <gradient
+                android:angle="315"
+                android:endColor="#0E2248"
+                android:startColor="#2E63C8"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <group
+        android:pivotX="0"
+        android:pivotY="0"
+        android:scaleX="3.17"
+        android:scaleY="3.17"
+        android:translateX="16"
+        android:translateY="16">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#EAF6FF"
+            android:strokeWidth="1.8"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M12,2.6L20,5.8V11.4C20,15.9 16.7,20.1 12,21.4C7.3,20.1 4,15.9 4,11.4V5.8Z" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#EAF6FF"
+            android:strokeWidth="1.8"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M8.4,11.9L11,14.5L15.8,9.4" />
+    </group>
+</vector>

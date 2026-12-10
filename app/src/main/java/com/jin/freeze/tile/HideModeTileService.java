@@ -1,18 +1,17 @@
 package com.jin.freeze.tile;
 
-import android.content.Intent;
-
 import com.jin.freeze.JinApp;
 import com.jin.freeze.core.HideSupport;
-import com.jin.freeze.core.PrivShell;
-import com.jin.freeze.core.SwipeFreeze;
-import com.jin.freeze.ui.FreezeListActivity;
+import com.jin.freeze.core.SwitchActions;
 import com.jin.freeze.ui.JinToast;
 
 /**
  * 隐藏应用模式开关（临时）：
  * 关闭时只临时取消隐藏并保留「要隐藏」的账本，列表里的 × 变灰；
  * 再次点击恢复隐藏。与设置页的「取消隐藏应用模式」不同，后者会彻底放弃隐藏。
+ *
+ * <p>真正的开关动作在 {@link SwitchActions#setHideMode}：与「凚自身快捷方式」里的
+ * 开/关隐藏共用同一份实现，两个入口不会跑出两种结果。
  */
 public class HideModeTileService extends JinTileService {
 
@@ -29,32 +28,10 @@ public class HideModeTileService extends JinTileService {
             refresh();
             return;
         }
+        // 先把磁贴图标切过去，逐应用隐藏/取消隐藏丢后台（要跑 pm，不能占主线程）
         HideSupport.setModeOn(this, next);
         refresh();
-        // 列表正开着时先把 × 标识切成灰 / 红，不用等回到前台
-        notifyList();
-        JinApp.IO.execute(() -> {
-            for (String key : new java.util.LinkedHashSet<>(HideSupport.hiddenIntentKeys(this))) {
-                String pkg = HideSupport.pkgOf(key);
-                int uid = HideSupport.userIdOf(key);
-                if (next) {
-                    // 恢复：按账本重新隐藏
-                    HideSupport.hide(this, pkg, uid);
-                } else {
-                    // 临时关闭：取消系统隐藏位但保留账本，应用可以正常使用
-                    HideSupport.unhideForLaunch(this, pkg, uid);
-                    PrivShell.exec("pm enable --user " + uid + " " + pkg, 20);
-                }
-            }
-            SwipeFreeze.syncAsync(this);
-            // 隐藏 / 取消隐藏落库后再刷一次，列表的冻结态跟着真值走
-            notifyList();
-        });
-    }
-
-    private void notifyList() {
-        sendBroadcast(new Intent(FreezeListActivity.ACTION_TILE_REFRESH)
-                .setPackage(getPackageName()));
+        JinApp.IO.execute(() -> SwitchActions.setHideMode(this, next));
     }
 
     private void refresh() {

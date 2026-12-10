@@ -15,4 +15,5 @@
         <item name="android:alertDialogTheme">@style/Theme.Jin.Alert</item>
         <item name="materialAlertDialogTheme">@style/Theme.Jin.Alert</item>
     </style>
+
 </resources>

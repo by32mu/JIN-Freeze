@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 「系统管理」（原系统信息）：圆圈 + 问号。用户 2026-12-10 指定的标识样式（问号圆圈），
+     描边口径与 ic_action_app_info 一致（24dp 视口、圆头描边、品牌蓝 #4E7CF6）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 外圈 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#4E7CF6"
+        android:strokeWidth="2"
+        android:pathData="M12,3.2 a8.8,8.8 0 1,0 0,17.6 a8.8,8.8 0 1,0 0,-17.6" />
+
+    <!-- 问号钩 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#4E7CF6"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M9.1,9.2 a2.9,2.9 0 1,1 4.5,2.5 c-1.05,0.75 -1.6,1.45 -1.6,2.7" />
+
+    <!-- 问号点 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#4E7CF6"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M12,17.3 h0.01" />
+</vector>

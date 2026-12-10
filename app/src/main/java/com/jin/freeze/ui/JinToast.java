@@ -69,7 +69,8 @@ public final class JinToast {
         Toast t = new Toast(app);
         t.setView(buildCard(app, text));
         t.setDuration(duration);
-        t.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, dp(app, 112));
+        // 与 FrozenTip 同高（2026-12-10 用户口径：凚内提示统一到红框那个高度，距底 102dp）。
+        t.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, dp(app, 102));
         return t;
     }
 

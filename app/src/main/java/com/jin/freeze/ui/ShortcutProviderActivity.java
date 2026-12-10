@@ -135,21 +135,18 @@ public class ShortcutProviderActivity extends Activity {
         Intent target;
         String name;
         int icon;
+        // 与 ShortcutSync 一致：落桌面的 intent 只带 action，不带 component / FLAG，
+        // 桌面才不会按「打开凚的页面」播启动动画（Hail 的 Intent(id) 同款）。
         if (which == IDX_FREEZE) {
-            target = new Intent(this, QuickLaunchActivity.class)
-                    .setAction(QuickLaunchActivity.ACTION_FREEZE_ALL)
-                    .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            target = new Intent(QuickLaunchActivity.ACTION_FREEZE_ALL);
             name = getString(R.string.sc_freeze_all);
             icon = R.drawable.ic_shortcut_freeze;
         } else if (which == IDX_UNFREEZE) {
-            target = new Intent(this, QuickLaunchActivity.class)
-                    .setAction(QuickLaunchActivity.ACTION_UNFREEZE_ALL)
-                    .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            target = new Intent(QuickLaunchActivity.ACTION_UNFREEZE_ALL);
             name = getString(R.string.sc_unfreeze_all);
             icon = R.drawable.ic_shortcut_unfreeze;
         } else {
-            target = new Intent(this, QuickLaunchActivity.class)
-                    .setAction(QuickLaunchActivity.ACTION_OPEN_FREEZE_LIST);
+            target = new Intent(QuickLaunchActivity.ACTION_OPEN_FREEZE_LIST);
             name = getString(R.string.sc_open_list);
             icon = R.drawable.ic_shortcut_list;
         }

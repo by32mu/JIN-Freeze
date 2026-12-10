@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 设置 → 特殊功能 →「快捷方式列表」：创建过的快捷方式都在这。
+ * 设置 → 特殊功能 →「快捷方式管理」→「创建快捷方式列表」：创建过的页面快捷方式都在这。
  *
  * <p>创建入口在长按图标 → 应用管理 → 创建快捷方式；这里只管查看、启动、加桌面/磁贴、
  * 暂时停用与删除记录。系统只保留「此刻被桌面固定着」的记录，所以另外存了一份台账
@@ -40,7 +40,7 @@ public class ShortcutListActivity extends JinPanelActivity {
         useCenteredCard();
         // 卡片宽度与首页搜索框齐平（屏宽 - 42dp），与正在运行/应用详情等页面统一
         setCardWidthPx(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42));
-        setPanelTitle("快捷方式列表");
+        setPanelTitle("创建快捷方式列表");
 
         summaryView = Ui.text(this, "正在读取…", 12, Ui.TEXT_SECONDARY, false);
         summaryView.setLineSpacing(Ui.dp(this, 2), 1f);

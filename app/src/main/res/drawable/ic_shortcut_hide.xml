@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 快捷方式「隐藏应用」：底色与一键冻结/解冻同一套深蓝渐变，图形是眼睛 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M24,4h60a20,20 0 0,1 20,20v60a20,20 0 0,1 -20,20h-60a20,20 0 0,1 -20,-20v-60a20,20 0 0,1 20,-20z">
+        <aapt:attr xmlns:aapt="http://schemas.android.com/aapt"
+            name="android:fillColor">
+            <gradient
+                android:angle="315"
+                android:endColor="#0E2248"
+                android:startColor="#2E63C8"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <group
+        android:pivotX="0"
+        android:pivotY="0"
+        android:scaleX="3.17"
+        android:scaleY="3.17"
+        android:translateX="16"
+        android:translateY="16">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#EAF6FF"
+            android:strokeWidth="1.8"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M2.2,12C2.2,12 5.7,6 12,6C18.3,6 21.8,12 21.8,12C21.8,12 18.3,18 12,18C5.7,18 2.2,12 2.2,12Z" />
+        <path
+            android:fillColor="#EAF6FF"
+            android:pathData="M12,9.2a2.8,2.8 0 1,0 0.02,0z" />
+    </group>
+</vector>

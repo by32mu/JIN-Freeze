@@ -39,25 +39,22 @@ public final class ShortcutSync {
         }
         try {
             List<ShortcutInfo> list = new ArrayList<>();
+            // 一比一照抄 Hail 的 HShortcuts.addDynamicShortcutAction：Intent 只带 action，
+            // 不 setClass / setComponent / setPackage，也不加任何 FLAG。
+            // 一旦带 component，桌面会把它当「打开凚的页面」，播图标放大成卡片的启动动画；
+            // 只有 action 才走系统隐式分发，落到透明落地壳静默执行（Hail 就是这么做的）。
             list.add(build(ctx, DYN_PREFIX + ID_OPEN_LIST,
                     R.string.sc_open_list, R.string.sc_open_list_long,
                     R.drawable.ic_shortcut_list,
-                    new Intent(ctx, QuickLaunchActivity.class)
-                            .setAction(QuickLaunchActivity.ACTION_OPEN_FREEZE_LIST)));
+                    new Intent(QuickLaunchActivity.ACTION_OPEN_FREEZE_LIST)));
             list.add(build(ctx, DYN_PREFIX + ID_FREEZE_ALL,
                     R.string.sc_freeze_all, R.string.sc_freeze_all_long,
                     R.drawable.ic_shortcut_freeze,
-                    // NO_ANIMATION：批量执行本来就看不见界面，
-                    // 打开过渡动画期间系统会吞掉桌面滑动，直接取消掉
-                    new Intent(ctx, QuickLaunchActivity.class)
-                            .setAction(QuickLaunchActivity.ACTION_FREEZE_ALL)
-                            .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)));
+                    new Intent(QuickLaunchActivity.ACTION_FREEZE_ALL)));
             list.add(build(ctx, DYN_PREFIX + ID_UNFREEZE_ALL,
                     R.string.sc_unfreeze_all, R.string.sc_unfreeze_all_long,
                     R.drawable.ic_shortcut_unfreeze,
-                    new Intent(ctx, QuickLaunchActivity.class)
-                            .setAction(QuickLaunchActivity.ACTION_UNFREEZE_ALL)
-                            .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)));
+                    new Intent(QuickLaunchActivity.ACTION_UNFREEZE_ALL)));
             sm.setDynamicShortcuts(list);
         } catch (Exception e) {
             android.util.Log.e("ShortcutSync", "publish dynamic shortcuts failed", e);
@@ -75,9 +72,27 @@ public final class ShortcutSync {
                 .build();
     }
 
-    /** 把矢量图标按 144px 渲染成位图（ARGB_8888、透明底）。 */
+    /**
+     * 把矢量图标渲染成位图（ARGB_8888、透明底）。
+     *
+     * <p>尺寸取桌面自己期望的大图标边长（{@code getLauncherLargeIconSize}），不要写死小数值：
+     * 桌面图标槽位是固定的，位图比槽位小的话启动器只会居中留白、不会放大，
+     * 落在桌面上就比旁边的应用图标「小一截」。
+     */
     public static android.graphics.Bitmap renderIcon(Context ctx, int resId) {
-        int size = 144;
+        int size = 192;
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager)
+                    ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                int s = am.getLauncherLargeIconSize();
+                if (s > 0) {
+                    size = s;
+                }
+            }
+        } catch (Throwable ignored) {
+            // 取不到就用 192 兜底
+        }
         android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
                 size, size, android.graphics.Bitmap.Config.ARGB_8888);
         android.graphics.Canvas canvas = new android.graphics.Canvas(bmp);

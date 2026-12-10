@@ -100,9 +100,15 @@ public abstract class JinPanelActivity extends BaseActivity {
         panelTitle = findViewById(R.id.panel_title);
         View scrim = findViewById(R.id.panel_scrim);
         ImageButton close = findViewById(R.id.panel_close);
-        // 只把「透黑阴影」遮罩清成透明：下层的全屏列表照常透出来，不压暗也不铺纯色盖住，
-        // 卡片外的背景自然就是当前皮肤的背景色。卡片底板在 useCenteredCard() 里换成同款皮肤色
-        scrim.setBackgroundColor(Color.TRANSPARENT);
+        // 遮罩与长按图标弹窗同档压暗（2026-12-10 用户口径「所有弹窗一致」）：
+        // 卡片外的背景按同一浓度压黑，观感和长按选框压暗后的页面一致（235→206）
+        scrim.setBackgroundColor(Ui.SHEET_SCRIM);
+        // 布局的留白把 content 压在状态栏下方，遮罩铺不到那一条：
+        // 窗口状态栏色调成同一个遮罩色，透出身后页面后叠出来的浓度与卡片外一致，接缝不可见
+        getWindow().setStatusBarColor(Ui.SHEET_SCRIM);
+        // 登记成「自带压暗的页面」：弹窗在这类页面上再压一层时，状态栏底色要同步加深一档，
+        // 否则状态栏那条会比页面浅（2026-12-10 用户反馈「状态栏和下面颜色不一致」）
+        Ui.markPanelPage(this);
         scrim.setOnClickListener(v -> finish());
         close.setOnClickListener(v -> finish());
 

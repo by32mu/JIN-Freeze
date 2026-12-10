@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设置页「快捷方式管理」分组头：相扣链环（链条/链接）。
+     描边风格与 ic_sc_open_list 一致（24dp 视口、圆头描边、品牌蓝 #4E7CF6）；
+     行内实际由 okMenuRow 统一 tint 成标识色，底色只是源文件可读性。
+     2026-12-10 用户两次反馈「太大了」：原路径几乎顶满 24 视口对角（3.5~20.5），
+     比 ic_action_tag（4.2~19.8）显大。先缩到 0.8 仍偏大，现按中心缩到 0.72，
+     并把 strokeWidth 提到 2.4（缩放后视觉线宽约 1.7，不会被缩成细丝）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <group
+        android:pivotX="12"
+        android:pivotY="12"
+        android:scaleX="0.72"
+        android:scaleY="0.72">
+
+        <!-- 左环：右下开口，扣进右环 -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#4E7CF6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.4"
+            android:pathData="M10,13 a5,5 0 0 0 7.54,0.54 l3,-3 a5,5 0 0 0 -7.07,-7.07 l-1.72,1.71" />
+
+        <!-- 右环：左上开口，扣进左环 -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#4E7CF6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.4"
+            android:pathData="M14,11 a5,5 0 0 0 -7.54,-0.54 l-3,3 a5,5 0 0 0 7.07,7.07 l1.71,-1.71" />
+    </group>
+</vector>

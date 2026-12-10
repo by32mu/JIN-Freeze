@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 快捷方式「锁屏 / 冻结并锁屏」：底色与一键冻结同一套深蓝渐变，图形是锁头 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M24,4h60a20,20 0 0,1 20,20v60a20,20 0 0,1 -20,20h-60a20,20 0 0,1 -20,-20v-60a20,20 0 0,1 20,-20z">
+        <aapt:attr xmlns:aapt="http://schemas.android.com/aapt"
+            name="android:fillColor">
+            <gradient
+                android:angle="315"
+                android:endColor="#0E2248"
+                android:startColor="#2E63C8"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <group
+        android:pivotX="0"
+        android:pivotY="0"
+        android:scaleX="3.17"
+        android:scaleY="3.17"
+        android:translateX="16"
+        android:translateY="16">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#EAF6FF"
+            android:strokeWidth="1.8"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M7.8,10.6V8.4a4.2,4.2 0 0,1 8.4,0v2.2" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#EAF6FF"
+            android:strokeWidth="1.8"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M7.6,10.6h8.8a2.2,2.2 0 0,1 2.2,2.2v5.4a2.2,2.2 0 0,1 -2.2,2.2h-8.8a2.2,2.2 0 0,1 -2.2,-2.2v-5.4a2.2,2.2 0 0,1 2.2,-2.2z" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#EAF6FF"
+            android:strokeWidth="1.8"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M12,14.2v2.4" />
+    </group>
+</vector>

@@ -130,6 +130,81 @@ public final class ShortcutPin {
     }
 
     /**
+     * 「凚自身」快捷方式（一键冻结 / 一键解冻，可带标签）：Intent 由调用方拼好，
+     * 这里只负责落桌面。图标优先用户上传的；没传就用调用方给的默认位图
+     * （与长按凚图标里那两条一键冻结/解冻同一个图，146px 渲染，桌面不会糊）。
+     */
+    public static void pinSelf(android.app.Activity a, String shortcutId, CharSequence name,
+                               Bitmap defaultIcon, String iconPath, Intent intent) {
+        if (a == null || shortcutId == null || shortcutId.isEmpty() || intent == null) {
+            return;
+        }
+        Bitmap custom = com.jin.freeze.core.IconPick.load(iconPath);
+        Bitmap bmp = custom != null ? custom : defaultIcon;
+        if (bmp == null) {
+            bmp = appIcon(a, a.getPackageName(), null);
+        }
+        CharSequence label = name == null || name.length() == 0 ? a.getPackageName() : name;
+        pinRaw(a, shortcutId, label, bmp, intent, null);
+    }
+
+    /**
+     * 原地刷新一个已固定快捷方式的名字 / 图标（自身快捷方式重复创建同名同标签时用）。
+     * 与 {@link #updatePinned} 的差别是图标由调用方给定位图：那套按包名取应用图标，
+     * 对「一键冻结」这种没有目标应用的快捷方式会错拿成凚自己的图标。
+     */
+    public static boolean updatePinnedBitmap(Context c, String shortcutId,
+                                             CharSequence name, Bitmap bmp) {
+        return updatePinnedBitmap(c, shortcutId, name, bmp, null);
+    }
+
+    /**
+     * 只刷新名字 / 图标时沿用桌面记录的 Intent。
+     *
+     * <p>{@code newIntent} 非空时一并换掉：老版本建的是「显式指向中转页」的 Intent，
+     * 换成只带 action 的隐式 Intent 才能做到 Hail 那种静默启动，
+     * 单靠 update 图标是刷不新的（Intent 原样留着）。
+     */
+    public static boolean updatePinnedBitmap(Context c, String shortcutId,
+                                             CharSequence name, Bitmap bmp, Intent newIntent) {
+        if (c == null || shortcutId == null || shortcutId.isEmpty()
+                || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return false;
+        }
+        android.content.pm.ShortcutManager sm =
+                c.getSystemService(android.content.pm.ShortcutManager.class);
+        if (sm == null) {
+            return false;
+        }
+        try {
+            android.content.pm.ShortcutInfo old = null;
+            for (android.content.pm.ShortcutInfo si : sm.getPinnedShortcuts()) {
+                if (si != null && shortcutId.equals(si.getId())) {
+                    old = si;
+                    break;
+                }
+            }
+            if (old == null || old.getIntent() == null) {
+                return false;
+            }
+            android.content.pm.ShortcutInfo.Builder b =
+                    new android.content.pm.ShortcutInfo.Builder(c, shortcutId)
+                            .setShortLabel(name == null ? "" : name)
+                            .setIntent(newIntent != null ? newIntent : old.getIntent())
+                            // 老图标里记着 activity=QuickLaunchActivity，桌面据此按「打开凚的
+                            // 一个页面」播图标放大动画。显式清空，让桌面只认 Intent。
+                            .setActivity((android.content.ComponentName) null);
+            if (bmp != null) {
+                b.setIcon(android.graphics.drawable.Icon.createWithBitmap(bmp));
+            }
+            sm.updateShortcuts(java.util.Collections.singletonList(b.build()));
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
      * 收走一个固定快捷方式：disableShortcuts 之后启动器会把图标移除。
      * 只删本地记录不动桌面图标的话，用户会看到「列表里没了、桌面上还在」。
      *
@@ -363,7 +438,13 @@ public final class ShortcutPin {
             IconCompat iconCompat = bmp != null
                     ? IconCompat.createWithBitmap(bmp)
                     : IconCompat.createWithResource(ctx, R.drawable.ic_launcher);
-            ShortcutInfoCompat info = new ShortcutInfoCompat.Builder(ctx, shortcutId)
+            // 只给 setIcon / setShortLabel / setIntent 三项，与 Hail 的 HShortcuts.addPinShortcut
+            // 完全一致。绝不能 setActivity：一旦告诉桌面「这个快捷方式属于某个 Activity」，
+            // HyperOS 就会按应用打开那套给它做图标放大 + 启动画面；留空才走静默启动。
+            // Builder 和 requestPinShortcut 都用 Application context——Hail 传的是 app，
+            // 传 Activity 会让桌面把图标关联到那个页面，点击时仍播启动动画。
+            android.content.Context app = ctx.getApplicationContext();
+            ShortcutInfoCompat info = new ShortcutInfoCompat.Builder(app, shortcutId)
                     .setIcon(iconCompat)
                     .setShortLabel(label)
                     .setIntent(intent)
@@ -376,7 +457,7 @@ public final class ShortcutPin {
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                 sender = pi.getIntentSender();
             }
-            ShortcutManagerCompat.requestPinShortcut(ctx, info, sender);
+            ShortcutManagerCompat.requestPinShortcut(app, info, sender);
         } else {
             Intent legacy = new Intent("com.android.launcher.action.INSTALL_SHORTCUT");
             legacy.putExtra(Intent.EXTRA_SHORTCUT_INTENT, intent);

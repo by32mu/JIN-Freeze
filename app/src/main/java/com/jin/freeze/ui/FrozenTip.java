@@ -49,7 +49,10 @@ public final class FrozenTip {
         Toast t = new Toast(app);
         t.setView(buildView(app, text));
         t.setDuration(Toast.LENGTH_SHORT);
-        t.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, dp(app, 128));
+        // 2026-12-10 用户口径「凚里面的 toast 往下移，移到红框那个位置」：
+        // 原来 128dp 实测落在距底约 142dp（系统按手势条探针额外垫了约 14dp），
+        // 红框目标约 116dp，故下调 26dp 到 102dp。与 JinToast 同高。
+        t.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, dp(app, 102));
         t.show();
     }
 

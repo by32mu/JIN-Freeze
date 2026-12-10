@@ -613,9 +613,9 @@ public class AppFreezeActivity extends BaseActivity {
         return userId == 0 ? pkg : instanceKey(pkg, userId);
     }
 
-    /** 多用户实例的名称后缀：999 是双开，其余（如 10）是分身。 */
+    /** 多用户实例的名称后缀：999 是双开，其余（如 10）是分身。括号用半角（2026-12-10 用户口径）。 */
     private static String cloneTag(int userId) {
-        return userId == 999 ? "（双开）" : "（分身）";
+        return userId == 999 ? "(双开)" : "(分身)";
     }
 
     /** 判断名单/顺序里的一条记录是否就是当前这个应用实例。 */
@@ -1076,13 +1076,13 @@ public class AppFreezeActivity extends BaseActivity {
         return glassCardBg(selected, Ui.dp(this, 16));
     }
 
-    /** 顶部筛选胶囊：同一套玻璃底，只是圆角更大、选中态偏蓝。 */
+    /**
+     * 顶部筛选胶囊：同一套玻璃底，只是圆角更大、选中态偏蓝。
+     * 实现挪到 {@link PillStyle}（自身快捷方式的动作胶囊也取这一份，两边不会再走散）。
+     */
     private Drawable filterPillBg(boolean selected) {
-        if (plainPickerCard()) {
-            return getDrawable(selected ? R.drawable.bg_btn_blue_soft : R.drawable.bg_btn_white);
-        }
-        // 深灰与默认深色同款（用户指定）：玻璃家族「页面同色 + 细描边」，不做 Luma 标签特例
-        return glassCardBg(selected, Ui.dp(this, 22));
+        // 选中态加深一档：淡蓝压在渐变页上和白胶囊分不出来（与自身快捷方式页同一档）
+        return PillStyle.bgStrong(this, selected);
     }
 
     /** 只有「黑白」「经典」保留纯白卡片；其余皮肤的选择应用页都走玻璃/同色卡片。 */
@@ -1090,42 +1090,9 @@ public class AppFreezeActivity extends BaseActivity {
         return Skin.get(this) == Skin.DEFAULT || Skin.classic(this);
     }
 
+    /** 玻璃家族底色：与胶囊同一份实现（{@link PillStyle#glassBg}），半径按用途给。 */
     private Drawable glassCardBg(boolean selected, float radiusPx) {
-        if (Skin.liquidGlass(this)) {
-            return Ui.liquidGlassCardBg(this, Skin.night(this), radiusPx, selected);
-        }
-        int family = Skin.glassFamily(this);
-        if (family >= 0) {
-            // 玻璃家族（默认 / 光影 / 冰霜 / 深海）：与设置页同款「页面同色渐变 + 细描边」，
-            // 不再铺纯白或半透明白块，否则渐变页上会出现一排白框。
-            boolean night = Skin.night(this);
-            GradientDrawable g = new GradientDrawable();
-            g.setCornerRadius(radiusPx);
-            int top = GlassPalettes.bgTop(family, night);
-            int bottom = GlassPalettes.bgBottom(family, night);
-            if (top == bottom) {
-                g.setColor(top);
-            } else {
-                g.setColors(new int[]{top, bottom});
-                g.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
-            }
-            if (selected) {
-                g.setColor(night ? 0x405B7FD0 : 0x60C7DEFF);
-            }
-            g.setStroke(Math.max(1, Ui.dp(this, 1)), GlassPalettes.paneStroke(family, night));
-            return g;
-        }
-        // 流光：半透明磨砂玻璃（能透出背景色光）+ 一圈淡描边，深浅色各一套
-        boolean night = Skin.night(this);
-        int fill = selected
-                ? (night ? 0x4A5B7FD0 : 0x8CC7DEFF)
-                : (night ? 0x1CFFFFFF : 0x5CFFFFFF);
-        int stroke = night ? 0x24FFFFFF : 0x8CFFFFFF;
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(fill);
-        g.setCornerRadius(radiusPx);
-        g.setStroke(Math.max(1, Ui.dp(this, 1)), stroke);
-        return g;
+        return PillStyle.glassBg(this, selected, Math.round(radiusPx));
     }
 
     private void switchFilter(boolean system) {
@@ -1179,7 +1146,7 @@ public class AppFreezeActivity extends BaseActivity {
 
     /** 标签文字色：全部皮肤统一蓝/白口径（深灰与默认深色同款，用户指定）。 */
     private int pillTextColor(boolean selected) {
-        return getColor(selected ? R.color.tab_selected_text : R.color.blue);
+        return PillStyle.textColor(this, selected);
     }
 
     /** 冻结列表里的键：主用户是纯包名，分身是 pkg@uid（与冻结列表落盘格式一致）。 */
@@ -1568,9 +1535,12 @@ public class AppFreezeActivity extends BaseActivity {
     /** 底部操作单：选项与顺序由 AppActionSheet 统一，行为映射到本页已有逻辑。 */
     private void showAppSheet(App a) {
         // 限制说明与半屏列表同源：系统停用 / 只能暂停，都在标题下说清楚
+        // 选择应用页没有底部那条 54dp 底栏，操作单要贴着屏幕底边（2026-12-10 用户口径
+        // 「选择应用界面的长按图标要靠近底部，和以前一样」）；只有本页用这个口径，
+        // 冻结列表页仍按它自己的底栏基准走 PAD_BOTTOM_FULL_DP
         AppActionSheet.show(this, a.label, a.icon, a.frozen,
                 a.userId == 0 ? AppActionSheet.limitNote(this, a.pkg, a.frozen, a.suspended) : null,
-                AppActionSheet.PAD_BOTTOM_FULL_DP, new AppActionSheet.Actions() {
+                AppActionSheet.PAD_BOTTOM_PANEL_DP, new AppActionSheet.Actions() {
             @Override
             public void run() {
                 if (a.frozen) {

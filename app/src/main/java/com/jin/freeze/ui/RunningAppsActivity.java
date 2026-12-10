@@ -705,8 +705,10 @@ public class RunningAppsActivity extends JinPanelActivity {
         java.util.List<JinInfoDialog.Action> actions = new java.util.ArrayList<>();
         actions.add(new JinInfoDialog.Action("返回", null));
         if (joinable) {
-            actions.add(new JinInfoDialog.Action("关闭", () -> forceStop(e.pkg)));
-            actions.add(new JinInfoDialog.Action(inList ? "移出列表" : "加入列表", () -> {
+            // 文案按用户口径（2026-12-10）：「关闭」其实是强制停止这个应用，写成「强制停止」；
+            // 「加入列表」写明是加到哪张表
+            actions.add(new JinInfoDialog.Action("强制停止", () -> forceStop(e.pkg)));
+            actions.add(new JinInfoDialog.Action(inList ? "移出列表" : "添加到冻结列表", () -> {
                 if (inList) {
                     FreezeListStore.remove(this, e.pkg);
                     JinToast.show(this, "已移出冻结列表");

@@ -79,11 +79,12 @@ public class PowerAuditActivity extends JinPanelActivity {
 
     private static final int SORT_WAKE = 1;
     private static final int SORT_LOCK = 2;
+    private static final int SORT_CPU = 3;
 
     /** 范围筛选选项：胶囊点开才出现；「用户」即第三方应用，与标签页的叫法一致。 */
     private static final String[] SCOPE_LABELS = {"全部", "系统", "用户"};
-    /** 排序口径选项：被叫醒次数 / 持锁时长（不提供 CPU 排序）。 */
-    private static final String[] SORT_LABELS = {"唤醒", "持锁"};
+    /** 排序口径选项：被叫醒次数 / 持锁时长 / 累计 CPU 时间（都统计自本次开机）。 */
+    private static final String[] SORT_LABELS = {"唤醒", "持锁", "累计CPU"};
 
     private static final class AlarmRow {
         String tag = "";
@@ -210,10 +211,9 @@ public class PowerAuditActivity extends JinPanelActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.leftMargin = Ui.dp(this, 8);
         sortChip.setOnClickListener(v -> Ui.showChipMenu(sortChip, SORT_LABELS,
-                sortMode == SORT_LOCK ? 1 : 0, i -> {
-                    // 耗电审计只按「被叫醒次数 / 持锁时长」两种耗电口径排，
-                    // CPU 时间只是行尾参考值，不参与排序
-                    sortMode = i == 1 ? SORT_LOCK : SORT_WAKE;
+                sortIndexOf(sortMode), i -> {
+                    // 三种口径都是本次开机累计：被叫醒次数 / 持锁时长 / 累计 CPU 时间
+                    sortMode = i == 2 ? SORT_CPU : (i == 1 ? SORT_LOCK : SORT_WAKE);
                     sortChip.setText(SORT_LABELS[i] + " ▾");
                     render();
                 }));
@@ -265,12 +265,20 @@ public class PowerAuditActivity extends JinPanelActivity {
         return t;
     }
 
+    /** 排序模式 → 胶囊菜单里的下标（三种口径一一对应）。 */
+    private static int sortIndexOf(int mode) {
+        if (mode == SORT_LOCK) {
+            return 1;
+        }
+        return mode == SORT_CPU ? 2 : 0;
+    }
+
     private void updateChips() {
         if (filterChip != null) {
             filterChip.setText(SCOPE_LABELS[scope] + " ▾");
         }
         if (sortChip != null) {
-            sortChip.setText(SORT_LABELS[sortMode == SORT_LOCK ? 1 : 0] + " ▾");
+            sortChip.setText(SORT_LABELS[sortIndexOf(sortMode)] + " ▾");
         }
     }
 
@@ -722,7 +730,16 @@ public class PowerAuditActivity extends JinPanelActivity {
             shown.add(b);
         }
         Collections.sort(shown, (a, b) -> {
-            // 只两种耗电口径：唤醒次数 / 持锁时长；同值时按 CPU 时间兜底
+            // 三种耗电口径：唤醒次数 / 持锁时长 / 累计 CPU 时间；同值时互相兜底
+            if (sortMode == SORT_CPU) {
+                if (a.cpuUs != b.cpuUs) {
+                    return Long.compare(b.cpuUs, a.cpuUs);
+                }
+                if (a.lockMs != b.lockMs) {
+                    return Long.compare(b.lockMs, a.lockMs);
+                }
+                return b.wakeups - a.wakeups;
+            }
             if (sortMode == SORT_LOCK) {
                 if (a.lockMs != b.lockMs) {
                     return Long.compare(b.lockMs, a.lockMs);
@@ -927,8 +944,9 @@ public class PowerAuditActivity extends JinPanelActivity {
         actions.add(new JinInfoDialog.Action("返回", null));
         if (joinable) {
             // 「关闭」是真正强制停止这个应用，不只是关弹窗；返回才是单纯收起
-            actions.add(new JinInfoDialog.Action("关闭", () -> forceStop(b.pkg)));
-            actions.add(new JinInfoDialog.Action(inList ? "移出列表" : "加入列表",
+            // 文案按用户口径（2026-12-10）：直接写「强制停止」，「加入列表」写明加到冻结列表
+            actions.add(new JinInfoDialog.Action("强制停止", () -> forceStop(b.pkg)));
+            actions.add(new JinInfoDialog.Action(inList ? "移出列表" : "添加到冻结列表",
                     () -> {
                         if (inList) {
                             FreezeListStore.remove(this, b.pkg);

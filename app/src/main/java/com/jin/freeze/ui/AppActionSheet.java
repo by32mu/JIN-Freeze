@@ -3,6 +3,7 @@ package com.jin.freeze.ui;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -356,11 +357,39 @@ public final class AppActionSheet {
             cardBg = androidx.core.content.ContextCompat.getDrawable(c, R.drawable.bg_dialog).mutate();
         }
         cardBg.setAlpha(bgAlpha);
+        // 边缘光：和设置页那圈 1dp 细边保持一致（半屏时两者同屏出现，缺了很明显）
+        cardBg = Ui.withPanelEdge(c, cardBg, Ui.promptRadius(c));
         content.setBackground(cardBg);
         // 液态皮肤：选项卡片垫上流动色光再盖玻璃（只盖玻璃 = 透明但没渲染）
         if (Skin.flowing(c)) {
-            content.setBackground(Ui.liquidLayerBg(c, Skin.night(c),
-                    Ui.liquidGlassPct(c, Skin.night(c)), Ui.promptRadius(c)));
+            int family = Skin.glassFamily(c);
+            if (family >= 0) {
+                // 玻璃家族（默认/光影/冰霜/深海）：与设置页、快面板同一套画法——
+                // 页面同色渐变 + 1dp 边缘光描边。不能走自绘玻璃层：这台机器弹窗里
+                // 自绘填充不上屏，卡片会变成一块平白底、没有轮廓（2026-12-10 用户反馈
+                // 「半屏弹窗要有设置页的边缘光」）。
+                boolean night = Skin.night(c);
+                GradientDrawable g = new GradientDrawable();
+                g.setShape(GradientDrawable.RECTANGLE);
+                g.setCornerRadius(Ui.promptRadius(c));
+                int top = GlassPalettes.bgTop(family, night);
+                int bottom = GlassPalettes.bgBottom(family, night);
+                if (top == bottom) {
+                    g.setColor(top);
+                } else {
+                    g.setColors(new int[]{top, bottom});
+                    g.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
+                }
+                g.setStroke(Math.max(1, Math.round(
+                                c.getResources().getDisplayMetrics().density)),
+                        GlassPalettes.paneStroke(family, night));
+                g.setAlpha(bgAlpha);
+                content.setBackground(g);
+            } else {
+                content.setBackground(Ui.withPanelEdge(c, Ui.liquidLayerBg(c, Skin.night(c),
+                        Ui.liquidGlassPct(c, Skin.night(c)), Ui.promptRadius(c)),
+                        Ui.promptRadius(c)));
+            }
         }
         final int radius = Ui.promptRadius(c);
         content.setOutlineProvider(new android.view.ViewOutlineProvider() {
@@ -493,10 +522,11 @@ public final class AppActionSheet {
                     actions::dirLink, fg, iconFg);
             addItem(c, rowBox, sheet, R.drawable.ic_app_detail, "应用详情",
                     actions::appDetail, fg, iconFg);
-            // 系统信息：跳系统「应用信息」页，与 列表长按 → 应用管理 → 系统信息 同一动作、同一图标，
+            // 系统管理（原系统信息，2026-12-10 用户定名 + 换问号圆圈标识）：跳系统「应用信息」页，
+            // 与 列表长按 → 应用管理 → 系统管理 同一动作、同一图标，
             // 只是位置和分类不同（这里平铺在主菜单，列表那边收在「应用管理」里）
             if (actions.flatAppInfoEnabled()) {
-                addItem(c, rowBox, sheet, R.drawable.ic_action_app_info, "系统信息",
+                addItem(c, rowBox, sheet, R.drawable.ic_action_sys_manage, "系统管理",
                         actions::appSettings, fg, iconFg);
             }
         } else {
@@ -531,14 +561,8 @@ public final class AppActionSheet {
                     exempt ? "执行即停机制" : "不执行即停机制",
                     actions::toggleTombExempt, fg, iconFg);
         }
-        // 批量移除应用（原快捷移除）：半屏专属，放在「从列表移除」上面，
-        // 打开后图标常驻红标、底部冻结按钮变成「完成」勾选
-        if (actions.quickRemoveEnabled()) {
-            boolean on = actions.quickRemoveOn();
-            addItem(c, rowBox, sheet, R.drawable.ic_action_batch_remove,
-                    on ? "退出批量移除" : "批量移除应用",
-                    actions::toggleQuickRemove, fg, iconFg);
-        }
+        // 「批量移除应用」已按需求从半屏长按弹窗去掉（2026-12-10），
+        // 原入口：quickRemoveEnabled() 时插入 ic_action_batch_remove 一项。
         if (actions.listRemoveEnabled() && actions.inList()) {
             addItem(c, rowBox, sheet, R.drawable.ic_list_remove, "从列表移除",
                     actions::removeFromList, fg, iconFg);
@@ -723,11 +747,39 @@ public final class AppActionSheet {
             cardBg = androidx.core.content.ContextCompat.getDrawable(c, R.drawable.bg_dialog).mutate();
         }
         cardBg.setAlpha(bgAlpha);
+        // 边缘光：和设置页那圈 1dp 细边保持一致（半屏时两者同屏出现，缺了很明显）
+        cardBg = Ui.withPanelEdge(c, cardBg, Ui.promptRadius(c));
         content.setBackground(cardBg);
         // 液态皮肤：选项卡片垫上流动色光再盖玻璃（只盖玻璃 = 透明但没渲染）
         if (Skin.flowing(c)) {
-            content.setBackground(Ui.liquidLayerBg(c, Skin.night(c),
-                    Ui.liquidGlassPct(c, Skin.night(c)), Ui.promptRadius(c)));
+            int family = Skin.glassFamily(c);
+            if (family >= 0) {
+                // 玻璃家族（默认/光影/冰霜/深海）：与设置页、快面板同一套画法——
+                // 页面同色渐变 + 1dp 边缘光描边。不能走自绘玻璃层：这台机器弹窗里
+                // 自绘填充不上屏，卡片会变成一块平白底、没有轮廓（2026-12-10 用户反馈
+                // 「半屏弹窗要有设置页的边缘光」）。
+                boolean night = Skin.night(c);
+                GradientDrawable g = new GradientDrawable();
+                g.setShape(GradientDrawable.RECTANGLE);
+                g.setCornerRadius(Ui.promptRadius(c));
+                int top = GlassPalettes.bgTop(family, night);
+                int bottom = GlassPalettes.bgBottom(family, night);
+                if (top == bottom) {
+                    g.setColor(top);
+                } else {
+                    g.setColors(new int[]{top, bottom});
+                    g.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
+                }
+                g.setStroke(Math.max(1, Math.round(
+                                c.getResources().getDisplayMetrics().density)),
+                        GlassPalettes.paneStroke(family, night));
+                g.setAlpha(bgAlpha);
+                content.setBackground(g);
+            } else {
+                content.setBackground(Ui.withPanelEdge(c, Ui.liquidLayerBg(c, Skin.night(c),
+                        Ui.liquidGlassPct(c, Skin.night(c)), Ui.promptRadius(c)),
+                        Ui.promptRadius(c)));
+            }
         }
         final int radius = Ui.promptRadius(c);
         content.setOutlineProvider(new android.view.ViewOutlineProvider() {
@@ -868,8 +920,10 @@ public final class AppActionSheet {
             sheet.getWindow().setBackgroundDrawable(clear);
             View decor0 = sheet.getWindow().getDecorView();
             if (decor0 != null) decor0.setBackground(clear);
-            // 液态下遮罩要轻，否则卡片下的底色全被压黑
-            sheet.getWindow().setDimAmount(liquid ? 0.12f : 0.42f);
+            // 压暗统一走页面 scrim：窗口 dim 会把状态栏那条一起压下去，HyperOS 随即把图标
+            // 刷成白色；半屏形态下这条尤其明显（状态栏透壁纸，dim 后变成一条黑带，与下方
+            // 压暗后的壁纸对不上，2026-12-10 用户反馈「状态栏是黑色的，和下面颜色不一致」）。
+            Ui.dimDialogSafe(sheet);
         }
         View designSheet = sheet.findViewById(
                 com.google.android.material.R.id.design_bottom_sheet);
@@ -914,7 +968,7 @@ public final class AppActionSheet {
             sub.addView(subRow(c, sheet, R.drawable.ic_action_edit, "重命名",
                     actions::renameApp, fg, iconFg));
         }
-        sub.addView(subRow(c, sheet, R.drawable.ic_action_app_info, "系统信息",
+        sub.addView(subRow(c, sheet, R.drawable.ic_action_sys_manage, "系统管理",
                 actions::appSettings, fg, iconFg));
 
         final boolean grid = gridOn(c);

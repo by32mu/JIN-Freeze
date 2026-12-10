@@ -25,11 +25,496 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.jin.freeze.R;
 
 /** 复刻宿主卡片式列表的最小 UI 工厂。 */
 public final class Ui {
+
+    /**
+     * 弹窗遮罩统一口径（2026-12-10 用户口径「所有弹窗都按长按图标弹窗的一样的压暗度」）：
+     * 与 {@link AppActionSheet} 一致——液态 0.12f，其余皮肤 0.42f。
+     * 宿主主题 {@code backgroundDimEnabled=false}，窗口默认不挂遮罩，所以必须显式补
+     * {@code FLAG_DIM_BEHIND}，只 setDimAmount 不会生效。
+     */
+    /**
+     * 页面内遮罩色（与窗口 dim 同档，实测本机 0.42 落成约 12%：页面 235→206）。
+     * 卡片页 / 半屏这类没有窗口 dim 的浮层用它压暗身后页面，观感与长按图标弹窗一致。
+     */
+    public static final int SHEET_SCRIM = 0x1F000000;
+
+    public static void dimLikeSheet(Window w) {
+        if (w == null) {
+            return;
+        }
+        // 半屏浮层页的弹窗一律不压暗（2026-12-10 用户口径「半屏弹窗不压暗，仅改半屏」）：
+        // 半屏本来就把桌面/壁纸露在外面，再压一层只会让画面脏；窗口 dim 还会把状态栏图标刷白。
+        if (isPanelPage(w.getContext())) {
+            return;
+        }
+        w.setDimAmount(Skin.flowing(w.getContext()) ? 0.12f : 0.42f);
+        w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+    }
+
+    /**
+     * 弹窗的状态栏/导航栏图标明暗：与长按图标弹窗（BottomSheetDialog）保持一致。
+     * 浅色皮肤下发浅色图标会在压暗后的背景上「发虚发白」，所以按深浅色模式显式压成深色。
+     */
+    public static void barIconsLikeSheet(Window w) {
+        if (w == null) {
+            return;
+        }
+        applyBarIcons(w);
+        // Dialog 一般不持焦点（实测 mCurrentFocus 仍是宿主 Activity），状态栏图标由 Activity
+        // 那一扇窗口的 appearance 决定，只改 Dialog 不生效——设置页/快面板压暗后图标发白就是
+        // 这个原因（2026-12-10 用户反馈「设置页、快面板没处理状态栏反色」）。这里连宿主的
+        // Activity 窗口一起压，弹窗关掉后 Activity 那边本来也是同一套深浅色口径，不用恢复。
+        Activity a = unwrapActivity(w.getContext());
+        if (a != null && a.getWindow() != w) {
+            applyBarIcons(a.getWindow());
+        }
+    }
+
+    private static void applyBarIcons(Window w) {
+        if (w == null) {
+            return;
+        }
+        View decor = w.getDecorView();
+        if (decor == null) {
+            return;
+        }
+        // 半屏浮层页（JinPanelActivity 家族、半屏形态的列表页）状态栏透明压在桌面/壁纸上，
+        // 图标深浅由页面按壁纸亮度自己算（FreezeListActivity.applyPanelStatusIcons：深色壁纸→白图标）。
+        // 这里若再按「浅色主题→深色图标」刷一遍，深壁纸上就成黑图标、看不见——半屏下长按图标
+        // 弹窗状态栏直接变黑就是这个原因；设置页那条还会被页面随后改回白色，于是「先黑再白」闪一下
+        // （2026-12-10 用户反馈）。这类页面一律不动图标外观，也不动它的状态栏底色。
+        if (isPanelPage(w.getContext())) {
+            return;
+        }
+        boolean night = (w.getContext().getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        WindowInsetsControllerCompat ic = WindowCompat.getInsetsController(w, decor);
+        ic.setAppearanceLightStatusBars(!night);
+        ic.setAppearanceLightNavigationBars(!night);
+        // 少数 ROM（本机 HyperOS 实测）对 Dialog 窗口只认旧的 systemUiVisibility flag，
+        // InsetsController 那条路设了不生效；旧 flag 还要求窗口自己绘制系统栏背景，
+        // 所以连同 FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS 一起补，状态栏色保持透明。
+        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        try {
+            if (w.getStatusBarColor() != Color.TRANSPARENT) {
+                w.setStatusBarColor(Color.TRANSPARENT);
+            }
+        } catch (Throwable ignored) {
+        }
+        int vis = decor.getSystemUiVisibility();
+        int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        decor.setSystemUiVisibility(night ? (vis & ~lightFlags) : (vis | lightFlags));
+    }
+
+    // ---------------- 页面内压暗层（替代窗口 dim，状态栏图标才不会被刷白） ----------------
+
+    /**
+     * 容器（Activity decor / 浮层卡片外的壳 / 二级弹窗的内容区）→ 该容器上的压暗层。
+     *
+     * <p>为什么不再用窗口 dim：{@code FLAG_DIM_BEHIND} 会把状态栏那条一起压下去，HyperOS
+     * 随即把状态栏图标强制刷成白色，无论 appearance/systemUiVisibility 怎么声明 LIGHT 都
+     * 不生效（2026-12-10 实测根因）。改成在页面里盖一层 {@link #SHEET_SCRIM}：状态栏不受
+     * 影响，图标沿用宿主 Activity 的深色，观感与长按图标弹窗（BottomSheet）一致。
+     *
+     * <p>按容器做引用计数：多层弹窗叠在一起时只挂一层 scrim，不会越叠越黑；每扇弹窗以自身
+     * 为 token 登记，窗口销毁时自动摘掉。
+     */
+    private static final java.util.WeakHashMap<ViewGroup, ScrimLayer> SCRIM_LAYERS =
+            new java.util.WeakHashMap<>();
+    /** token（弹窗 / Activity）→ 它压暗过的容器，用于一次性撤干净。 */
+    private static final java.util.WeakHashMap<Object, java.util.ArrayList<ViewGroup>> SCRIM_TOKENS =
+            new java.util.WeakHashMap<>();
+    /** 已改由页面 scrim 压暗的弹窗：几何方法会反复调用，这里保证只接一次。 */
+    private static final java.util.WeakHashMap<Dialog, Boolean> DIM_SAFE =
+            new java.util.WeakHashMap<>();
+    /** 需要连带压暗的浮层（设置页 / 快面板）：它们是独立窗口，Activity 的 scrim 盖不到。 */
+    private static final java.util.WeakHashMap<Dialog, View> SHEET_CARDS =
+            new java.util.WeakHashMap<>();
+    private static final Object SCRIM_LOCK = new Object();
+
+    /**
+     * 自带压暗的半屏浮层页（{@link JinPanelActivity} 那一类）：它的遮罩铺不到状态栏那条，
+     * 是用 {@code setStatusBarColor(SHEET_SCRIM)} 补齐接缝的。这类页面的状态栏底色不能被
+     * 「图标反色」那套改成透明，否则状态栏会比页面浅一档、露出横带（2026-12-10 用户反馈
+     * 「返回上一页，状态栏和下面颜色不一致」）。
+     */
+    private static final java.util.WeakHashMap<Activity, Boolean> PANEL_PAGES =
+            new java.util.WeakHashMap<>();
+
+    /** 标记这一页自带压暗层（状态栏底色也是遮罩色），图标反色时不要动它的状态栏底色。 */
+    public static void markPanelPage(Activity a) {
+        if (a == null) {
+            return;
+        }
+        synchronized (SCRIM_LOCK) {
+            PANEL_PAGES.put(a, Boolean.TRUE);
+        }
+    }
+
+    /** 撤销标记：同一个 FreezeListActivity 在「全屏列表」形态下不是浮层页。 */
+    public static void unmarkPanelPage(Activity a) {
+        if (a == null) {
+            return;
+        }
+        synchronized (SCRIM_LOCK) {
+            PANEL_PAGES.remove(a);
+        }
+    }
+
+    private static boolean isPanelPage(Context c) {
+        Activity a = unwrapActivity(c);
+        if (a == null) {
+            return false;
+        }
+        synchronized (SCRIM_LOCK) {
+            return PANEL_PAGES.containsKey(a);
+        }
+    }
+
+    private static final class ScrimLayer {
+        final ViewGroup container;
+        final View scrim;
+        final java.util.ArrayList<Object> tokens = new java.util.ArrayList<>(2);
+
+        ScrimLayer(ViewGroup container, View scrim) {
+            this.container = container;
+            this.scrim = scrim;
+        }
+    }
+
+    /** 登记一个要连带压暗的浮层（设置页 / 快面板），cardRoot 用它的父容器承载 scrim。 */
+    public static void registerSheetCard(Dialog host, View cardRoot) {
+        if (host == null || cardRoot == null) {
+            return;
+        }
+        synchronized (SCRIM_LOCK) {
+            SHEET_CARDS.put(host, cardRoot);
+        }
+    }
+
+    public static void unregisterSheetCard(Dialog host) {
+        if (host == null) {
+            return;
+        }
+        synchronized (SCRIM_LOCK) {
+            SHEET_CARDS.remove(host);
+        }
+    }
+
+    /** 宿主 Activity 上的页面压暗层（设置页 / 快面板自己就是浮层，由它来压身后的页面）。 */
+    public static void pushPageScrim(Activity a) {
+        if (a == null) {
+            return;
+        }
+        Window w = a.getWindow();
+        View decor = w == null ? null : w.getDecorView();
+        if (decor instanceof ViewGroup) {
+            pushScrimLayer((ViewGroup) decor, a, a);
+        }
+    }
+
+    public static void popPageScrim(Activity a) {
+        releaseScrim(a);
+    }
+
+    /**
+     * 半屏浮层页自己算状态栏图标深浅（按壁纸亮度），这里登记它的“重算一次”入口。
+     * 弹窗窗口挂上来时系统会按弹窗主题（浅色 → 深色图标）先把图标刷一遍，必须由页面
+     * 把这口气改回来，否则深色壁纸上就是黑图标、看不见（长按图标操作单就是这样）。
+     */
+    public interface PanelBarRestorer {
+        /** @param target 需要重设外观的窗口：弹窗自己的窗口、以及宿主 Activity 的窗口 */
+        void restore(Window target);
+    }
+
+    private static final java.util.WeakHashMap<Activity, PanelBarRestorer> PANEL_BAR_RESTORERS =
+            new java.util.WeakHashMap<>();
+
+    public static void registerPanelBarRestorer(Activity a, PanelBarRestorer r) {
+        if (a == null || r == null) {
+            return;
+        }
+        synchronized (SCRIM_LOCK) {
+            PANEL_BAR_RESTORERS.put(a, r);
+        }
+    }
+
+    public static void unregisterPanelBarRestorer(Activity a) {
+        if (a == null) {
+            return;
+        }
+        synchronized (SCRIM_LOCK) {
+            PANEL_BAR_RESTORERS.remove(a);
+        }
+    }
+
+    private static void restorePanelBars(Context c, Window target) {
+        Activity a = unwrapActivity(c);
+        if (a == null || target == null) {
+            return;
+        }
+        PanelBarRestorer r;
+        synchronized (SCRIM_LOCK) {
+            r = PANEL_BAR_RESTORERS.get(a);
+        }
+        if (r != null) {
+            try {
+                r.restore(target);
+            } catch (Throwable ignored) {
+                // 页面正在销毁，忽略
+            }
+        }
+    }
+
+    /**
+     * 弹窗统一压暗：清掉窗口 {@code FLAG_DIM_BEHIND}，改在宿主页面里挂 scrim。
+     * show() 前后都能调、可以重复调（几何方法会反复进来），token 用弹窗自身。
+     */
+    public static void dimDialogSafe(final Dialog d) {
+        if (d == null) {
+            return;
+        }
+        Window w = d.getWindow();
+        if (w == null) {
+            return;
+        }
+        clearWindowDim(d);
+        // 半屏浮层页：弹窗不压暗（用户口径「半屏弹窗不压暗」），但图标还是要按壁纸亮度
+        // 先把外观压进弹窗自己的窗口，系统 attach 时才不会先刷成深色再改回白。
+        if (isPanelPage(w.getContext())) {
+            restorePanelBars(w.getContext(), w);
+            return;
+        }
+        barIconsLikeSheet(w);
+        final View decor = w.getDecorView();
+        if (decor == null) {
+            return;
+        }
+        boolean first;
+        synchronized (SCRIM_LOCK) {
+            first = DIM_SAFE.put(d, Boolean.TRUE) == null;
+        }
+        if (first) {
+            decor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(View v) {
+                    pushDimLayers(d);
+                    // show() 里抛到主线程队列的 onShow 回调（roundDialog / roundAlertDialog）会
+                    // 再补一次窗口 dim，这里 post 一次把它们补的那份清掉，保证最终没有 dim。
+                    v.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            clearWindowDim(d);
+                        }
+                    });
+                    // 半屏浮层页：弹窗窗口一挂上来，系统会先按弹窗主题把状态栏图标刷成深色
+                    // （浅色主题），页面得把这口气改回「按壁纸亮度」算出来的深浅。
+                    // 注意要作用在弹窗自己的窗口上：系统是按最上层窗口的 appearance 决定的，
+                    // 只改宿主 Activity 不生效（长按操作单就是这样，2026-12-10 实测图标仍黑）。
+                    if (isPanelPage(v.getContext())) {
+                        final Context ctx = v.getContext();
+                        final Window dw = w;
+                        for (final int delay : new int[]{60, 240}) {
+                            v.postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    restorePanelBars(ctx, dw);
+                                    Activity host = unwrapActivity(ctx);
+                                    if (host != null && host.getWindow() != dw) {
+                                        restorePanelBars(ctx, host.getWindow());
+                                    }
+                                }
+                            }, delay);
+                        }
+                    }
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(View v) {
+                    // 只撤层、不移除监听：窗口重设属性（隐藏到定位、淡入、改 gravity）会短暂
+                    // detach/attach，若这里顺手把监听摘掉，重新 attach 后就再也不会挂层——
+                    // 表现为「弹窗刚出来页面是暗的，80ms 后凭空变亮」（2026-12-10 实测。
+                    // 「标签设定」提示框走的正是 hideUntilPositioned 的这条时序）。
+                    releaseScrim(d);
+                }
+            });
+        }
+        // 幂等：同一 token/容器只挂一层，重复调用不会叠黑；attach 时序在 show() 内/外都可能，
+        // 先立即试一次，再 post 一帧兜一次。
+        if (decor.isAttachedToWindow()) {
+            pushDimLayers(d);
+        }
+        decor.post(new Runnable() {
+            @Override
+            public void run() {
+                clearWindowDim(d);
+                pushDimLayers(d);
+            }
+        });
+    }
+
+    /** 这扇弹窗是否已经改由页面 scrim 压暗（是则几何方法不要再补窗口 dim）。 */
+    public static boolean isDimHandled(Dialog d) {
+        if (d == null) {
+            return false;
+        }
+        synchronized (SCRIM_LOCK) {
+            return DIM_SAFE.containsKey(d);
+        }
+    }
+
+    /** 清掉窗口 dim：这是状态栏图标变白的开关，压暗全部交给页面 scrim。 */
+    private static void clearWindowDim(Dialog d) {
+        Window w = d == null ? null : d.getWindow();
+        if (w == null) {
+            return;
+        }
+        WindowManager.LayoutParams lp = w.getAttributes();
+        if ((lp.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) == 0
+                && lp.dimAmount == 0f) {
+            return;
+        }
+        lp.flags &= ~WindowManager.LayoutParams.FLAG_DIM_BEHIND;
+        lp.dimAmount = 0f;
+        try {
+            w.setAttributes(lp);
+        } catch (Throwable ignored) {
+            // 窗口刚好在销毁途中，跳过
+        }
+    }
+
+    /** 把这一扇弹窗的 scrim 挂到它身下所有还亮着的窗口上：宿主 Activity + 浮层卡片 + 其它弹窗。 */
+    private static void pushDimLayers(Dialog d) {
+        Activity host = unwrapActivity(d.getContext());
+        if (host == null) {
+            return;
+        }
+        Window hw = host.getWindow();
+        if (hw != null && hw.getDecorView() instanceof ViewGroup) {
+            pushScrimLayer((ViewGroup) hw.getDecorView(), d, host);
+        }
+        java.util.ArrayList<Dialog> others = new java.util.ArrayList<>();
+        synchronized (SCRIM_LOCK) {
+            others.addAll(SHEET_CARDS.keySet());
+            others.addAll(DIM_SAFE.keySet());
+        }
+        for (int i = 0; i < others.size(); i++) {
+            Dialog other = others.get(i);
+            if (other == null || other == d || !other.isShowing()) {
+                continue;
+            }
+            if (unwrapActivity(other.getContext()) != host) {
+                continue;
+            }
+            ViewGroup container = dimContainerOf(other);
+            if (container != null) {
+                pushScrimLayer(container, d, host);
+            }
+        }
+    }
+
+    /**
+     * 一扇浮层该压在哪：优先用登记过的卡片根（设置页 / 快面板），否则用弹窗内容区
+     * 第一个子 View 的父级（卡片式弹窗那是留阴影的壳，刚好包住卡片）。
+     */
+    private static ViewGroup dimContainerOf(Dialog other) {
+        View anchor;
+        synchronized (SCRIM_LOCK) {
+            anchor = SHEET_CARDS.get(other);
+        }
+        Window w = other.getWindow();
+        View decor = w == null ? null : w.getDecorView();
+        if (anchor == null && decor != null) {
+            View content = decor.findViewById(android.R.id.content);
+            if (content instanceof ViewGroup && ((ViewGroup) content).getChildCount() > 0) {
+                anchor = ((ViewGroup) content).getChildAt(0);
+            }
+        }
+        if (anchor == null) {
+            return decor instanceof ViewGroup ? (ViewGroup) decor : null;
+        }
+        android.view.ViewParent parent = anchor.getParent();
+        if (parent instanceof ViewGroup) {
+            return (ViewGroup) parent;
+        }
+        return anchor instanceof ViewGroup ? (ViewGroup) anchor : null;
+    }
+
+    private static void pushScrimLayer(ViewGroup container, Object token, Activity barHost) {
+        if (container == null || token == null) {
+            return;
+        }
+        boolean added = false;
+        synchronized (SCRIM_LOCK) {
+            ScrimLayer layer = SCRIM_LAYERS.get(container);
+            if (layer == null) {
+                View scrim = new View(container.getContext());
+                scrim.setBackgroundColor(SHEET_SCRIM);
+                // 吞掉浮层外的触摸：和窗口 dim 一样，点不到身后的列表
+                scrim.setClickable(true);
+                container.addView(scrim, new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+                layer = new ScrimLayer(container, scrim);
+                SCRIM_LAYERS.put(container, layer);
+                added = true;
+            }
+            if (!layer.tokens.contains(token)) {
+                layer.tokens.add(token);
+                java.util.ArrayList<ViewGroup> containers = SCRIM_TOKENS.get(token);
+                if (containers == null) {
+                    containers = new java.util.ArrayList<>(2);
+                    SCRIM_TOKENS.put(token, containers);
+                }
+                containers.add(container);
+            }
+        }
+        if (added && barHost != null) {
+            // 状态栏保持透明，只声明图标明暗：scrim 已经铺到状态栏底下那片，
+            // 再给状态栏上色会和 scrim 叠成双倍，接缝处更深。
+            // 半屏浮层页例外：它的状态栏底色是遮罩色，check 在 applyBarIcons 里跳过。
+            applyBarIcons(barHost.getWindow());
+        }
+    }
+
+    /** 撤掉某个 token 压过的所有 scrim；同一容器上还有别的 token 时保留这层。 */
+    public static void releaseScrim(Object token) {
+        if (token == null) {
+            return;
+        }
+        synchronized (SCRIM_LOCK) {
+            java.util.ArrayList<ViewGroup> containers = SCRIM_TOKENS.remove(token);
+            if (containers == null) {
+                return;
+            }
+            for (int i = 0; i < containers.size(); i++) {
+                ViewGroup container = containers.get(i);
+                ScrimLayer layer = container == null ? null : SCRIM_LAYERS.get(container);
+                if (layer == null) {
+                    continue;
+                }
+                layer.tokens.remove(token);
+                if (!layer.tokens.isEmpty()) {
+                    continue;
+                }
+                SCRIM_LAYERS.remove(container);
+                try {
+                    container.removeView(layer.scrim);
+                } catch (Throwable ignored) {
+                    // 容器已经跟着窗口一起销毁
+                }
+            }
+        }
+    }
 
     /** 主题色占位标记：真实颜色按当前深浅色从资源解析，见 {@link #resolve}。 */
     public static final int BLUE = 0x0100FF01;
@@ -453,11 +938,15 @@ public final class Ui {
         // 液态皮肤先铺窗口底色光；非液态保持全透明
         if (Skin.flowing(root.getContext())) {
             attachLiquidBg(dialog);
-            // 系统遮罩压得太黑会把色光吃掉，只留一点点保证文字对比
-            w.setDimAmount(0.10f);
         } else {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         }
+        // 遮罩/状态栏图标统一按长按图标弹窗口径（2026-12-10 用户要求所有弹窗一致）
+        // 已改由页面 scrim 压暗的弹窗不再补窗口 dim：dim 会把状态栏图标刷白（见 dimDialogSafe）
+        if (!isDimHandled(dialog)) {
+            dimLikeSheet(w);
+        }
+        barIconsLikeSheet(w);
         applyDialogBg(root);
         final int radius = promptRadius(root.getContext());
         root.setOutlineProvider(new ViewOutlineProvider() {
@@ -662,7 +1151,8 @@ public final class Ui {
         }
         android.graphics.drawable.Drawable wp = globalWallpaperBg(c);
         if (wp != null) {
-            v.setBackground(wp);
+            // 壁纸底也补一圈边缘光：半屏的弹窗压在壁纸上，没有描边会和设置页对不上
+            v.setBackground(withPanelEdge(c, wp, promptRadius(c)));
             final int radius = promptRadius(c);
             v.setOutlineProvider(new ViewOutlineProvider() {
                 @Override
@@ -672,7 +1162,9 @@ public final class Ui {
             });
             v.setClipToOutline(true);
         } else {
-            v.setBackgroundResource(R.drawable.bg_dialog);
+            android.graphics.drawable.Drawable base =
+                    ContextCompat.getDrawable(c, R.drawable.bg_dialog).mutate();
+            v.setBackground(withPanelEdge(c, base, promptRadius(c)));
         }
         hostTint(v);
     }
@@ -717,6 +1209,9 @@ public final class Ui {
         g.setShape(GradientDrawable.RECTANGLE);
         g.setCornerRadius(radius);
         g.setColor(color);
+        // 边缘光：与玻璃家族同一圈 1dp 细边，半屏的弹窗才和设置页摆在一起也是同一套轮廓
+        g.setStroke(Math.max(1, Math.round(c.getResources().getDisplayMetrics().density)),
+                panelEdgeStroke(c));
         v.setBackground(g);
         final float r = radius;
         v.setOutlineProvider(new ViewOutlineProvider() {
@@ -814,6 +1309,29 @@ public final class Ui {
     }
 
     // ---------- 光晕：透明底 + 光影式干净细边 ----------
+
+    /** 面板/卡片那圈 1dp「边缘光」描边色：与设置页、快面板同一套取色。 */
+    public static int panelEdgeStroke(Context c) {
+        boolean night = Skin.night(c);
+        int family = Skin.glassFamily(c);
+        return family >= 0 ? GlassPalettes.paneStroke(family, night)
+                : LiquidGlassBg.strokeTop(night);
+    }
+
+    /**
+     * 给已有背景补一圈「边缘光」描边（设置页那种 1dp 细边）。
+     * 半屏的选项单、详情弹窗原来只有一块平底，和设置页摆在一起明显缺一圈轮廓。
+     */
+    public static android.graphics.drawable.Drawable withPanelEdge(
+            Context c, android.graphics.drawable.Drawable base, float radiusPx) {
+        GradientDrawable edge = new GradientDrawable();
+        edge.setShape(GradientDrawable.RECTANGLE);
+        edge.setCornerRadius(radiusPx);
+        edge.setColor(Color.TRANSPARENT);
+        edge.setStroke(Math.max(1, Math.round(c.getResources().getDisplayMetrics().density)),
+                panelEdgeStroke(c));
+        return new LayerDrawable(new android.graphics.drawable.Drawable[]{base, edge});
+    }
 
     /** 光晕面板：模糊壁纸垫底 + 光影式细边盖面，圆角与 bg_dialog 一致。 */
     private static void applyLiquidGlassPanelBg(View v, boolean night) {
@@ -1304,10 +1822,15 @@ public final class Ui {
         // 液态先铺色光窗口底；非液态才清成全透明（避免把已铺的色光盖掉）
         if (Skin.flowing(dialog.getContext())) {
             attachLiquidBg(dialog);
-            w.setDimAmount(0.10f);
         } else {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         }
+        // 遮罩/状态栏图标统一按长按图标弹窗口径（2026-12-10 用户要求所有弹窗一致）
+        // 已改由页面 scrim 压暗的弹窗不再补窗口 dim（dim 会把状态栏图标刷白，见 dimDialogSafe）
+        if (!isDimHandled(dialog)) {
+            dimLikeSheet(w);
+        }
+        barIconsLikeSheet(w);
         View decor = w.getDecorView();
         if (decor == null) {
             return;

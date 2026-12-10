@@ -152,9 +152,9 @@ public class FreezeListActivity extends BaseActivity {
         return userId == 0 ? pkg : instanceKey(pkg, userId);
     }
 
-    /** 多用户实例的名称后缀：999 是双开，其余（如 10）是分身。 */
+    /** 多用户实例的名称后缀：999 是双开，其余（如 10）是分身。括号用半角（2026-12-10 用户口径）。 */
     private static String cloneTag(int userId) {
-        return userId == 999 ? "（双开）" : "（分身）";
+        return userId == 999 ? "(双开)" : "(分身)";
     }
 
     /**
@@ -290,6 +290,8 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_SETTINGS_OTHER_COLLAPSED = "settings_other_collapsed";
     /** 设置里「备份与恢复」独立分组的折叠状态。 */
     private static final String KEY_SETTINGS_BACKUP_COLLAPSED = "settings_backup_collapsed";
+    /** 设置里「快捷方式管理」分组的折叠状态：点行就地展开两个子项，不再跳一页。 */
+    private static final String KEY_SETTINGS_SHORTCUT_COLLAPSED = "settings_shortcut_collapsed";
     /** 设置里「手势功能 / 列表图标 / 底部冻结按钮 / 标签」几块的折叠状态。 */
     private static final String KEY_SETTINGS_GESTURE_COLLAPSED = "settings_gesture_collapsed";
     private static final String KEY_SETTINGS_ICON_COLLAPSED = "settings_icon_collapsed";
@@ -881,6 +883,12 @@ public class FreezeListActivity extends BaseActivity {
     private boolean panelHideStatusBar;
     /** 当前是否已把状态栏隐藏掉；隐藏期间不再做图标反色。 */
     private boolean statusBarHidden;
+    /**
+     * 设置页 / 快面板窗口向上多吃掉的状态栏高度（px）。
+     * 窗口覆盖状态栏区，系统才会采纳窗口自己的 LIGHT 声明（否则压暗后状态栏图标一直发白）；
+     * 宿主壳用同高顶部 padding 顶回来，弹窗视觉位置、高度、圆角都不变。
+     */
+    private int barCoverInset;
     /** 隐藏状态栏内容时保留的顶部空间（px），保证面板位置和背景都不变。 */
     private int statusBarReservePx;
 
@@ -1322,6 +1330,18 @@ public class FreezeListActivity extends BaseActivity {
         // 记下本实例的诞生时刻：比它晚的「任务完成」事件才需要补刷新
         createdStamp = android.os.SystemClock.uptimeMillis();
         panelMode = isPanelMode();
+        // 半屏形态的列表页是「浮层页」：状态栏透明压在桌面/壁纸上，图标深浅由
+        // applyPanelStatusIcons 按壁纸亮度自己算。登记一下，弹窗压暗时 Ui 就不会再把
+        // 图标按页面主题刷成深色（否则深壁纸上黑图标看不见）、也不会动状态栏底色。
+        if (panelMode) {
+            Ui.markPanelPage(this);
+            // 弹窗挂上来后系统会按弹窗主题把图标刷成深色，登记「按壁纸亮度重算」入口，
+            // 由 Ui 在弹窗 attach 后自动补一次，长按图标那种弹窗才不会留下黑图标。
+            Ui.registerPanelBarRestorer(this, this::applyPanelStatusIconsTo);
+        } else {
+            Ui.unmarkPanelPage(this);
+            Ui.unregisterPanelBarRestorer(this);
+        }
         // 冷启动（桌面图标/抽屉进入）时先按实心出，避开系统预启动动画的纯白/纯黑底板。
         // 只在这个「消除启动白底」开关打开、且模块 hook 没装上时才兜底；
         // 开关关掉就完全按系统默认的启动动画走。
@@ -1535,6 +1555,23 @@ public class FreezeListActivity extends BaseActivity {
         View panelSearch = findViewById(R.id.panel_search);
         if (panelSearch != null) {
             panelSearch.setOnClickListener(v -> openPicker());
+        }
+        // 半屏：底部三个按钮去掉点击阴影（水波纹那圈灰影）与雪花的投影
+        //（2026-12-10 用户要求「去掉半屏页点击左下角和右下角的阴影还有底部雪花的阴影」）
+        if (panelMode) {
+            for (int id : new int[]{R.id.panel_search, R.id.layout, R.id.btn_freeze}) {
+                View b = findViewById(id);
+                if (b != null) {
+                    b.setBackground(null);
+                    b.setStateListAnimator(null);
+                }
+            }
+            View fabBar = findViewById(R.id.fab_group);
+            if (fabBar != null) {
+                fabBar.setElevation(0f);
+                fabBar.setOutlineProvider(null);
+                fabBar.setClipToOutline(false);
+            }
         }
         // 全屏「半屏式」风格：底部沿用半屏底栏，左边进添加应用页、右边开布局设置
         View fullBottomSearch = findViewById(R.id.full_bottom_search);
@@ -2714,16 +2751,38 @@ public class FreezeListActivity extends BaseActivity {
      */
     private void prepareLiquidDialogWindow(android.app.Dialog dialog, View contentRoot,
                                           int surfaceAlpha) {
-        if (!Skin.flowing(this)) {
+        final boolean liquid = Skin.flowing(this);
+        android.view.Window w = dialog.getWindow();
+        // 设置页 / 快面板（surfaceAlpha 1、2）不用窗口 dim：
+        // 窗口 dim 会把状态栏那条也压暗，系统随即把状态栏图标刷成白色（实测是白 icon 的根因，
+        // 无论 vsysui/apr 怎么声明 LIGHT 都没用）。改为在宿主 Activity 上盖一层同样浓度的
+        // 页面内 scrim（和「添加凚自身快捷方式」JinPanelActivity 同一套机制），
+        // 页面照样被压暗、状态栏不受影响，图标沿用 Activity 的深色——弹窗自身的窗口几何、
+        // 高度、展开收起动画全都保持不变。
+        // 遮罩统一口径（2026-12-10 用户口径「所有弹窗都按长按图标弹窗的一样的压暗度」）：
+        // 液态 0.12f、其余皮肤 0.42f（本机对 dim 有上限，实测 0.42 落成约 12%，正好与长按弹窗
+        // 一致：页面 235→206）。宿主主题 backgroundDimEnabled=false，必须补 FLAG_DIM_BEHIND。
+        // 2026-12-10 第二轮：二级弹窗也统一走页面 scrim（user 口径「其余压暗弹窗一起处理」），
+        // 窗口 dim 全部清掉，状态栏图标才能一起反色。
+        if (surfaceAlpha != 1 && surfaceAlpha != 2) {
+            dimDialogLikeSheet(dialog);
+            if (w != null) {
+                // dialog.show() 之前下发 appearance 会被窗口挂载覆盖，show 之后再补两次，
+                // 保证窗口属性最终是「深色图标」（夜间则相反）。
+                final android.view.Window fw = w;
+                android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+                h.postDelayed(() -> Ui.barIconsLikeSheet(fw), 120);
+                h.postDelayed(() -> Ui.barIconsLikeSheet(fw), 480);
+            }
+        }
+        // 设置页/快面板（surfaceAlpha 1、2）：不在这里压暗——本方法离 dialog.show() 还隔着
+        // 一大段构建代码，提前挂 scrim 会「先黑一下再弹窗」。压暗在 show() 前一瞬由
+        // showPanelScrim() 挂上，几何里也已清掉窗口 dim，图标沿用宿主 Activity 的深色。
+        if (!liquid) {
             return;
         }
         // Dialog 是独立窗口：窗口底保持透明，液态色光由卡片自己的 liquidLayerBg 承担。
         Ui.attachLiquidBg(dialog);
-        android.view.Window w = dialog.getWindow();
-        if (w != null) {
-            // 遮罩留一点点：太黑会把玻璃底下的色光全压没
-            w.setDimAmount(0.10f);
-        }
         if (contentRoot != null) {
             Ui.applyDialogBg(contentRoot);
             if (surfaceAlpha == 1) {
@@ -2831,6 +2890,16 @@ public class FreezeListActivity extends BaseActivity {
         }
         // -2 标记当前是玻璃底，切回默认时 applyFabBackdrop 会按主题底恢复
         fabPlateKey = -2;
+        // 半屏：底部雪花不要那圈底/阴影，只留图标（与左下、右下两个纯图标按钮一致）
+        //（2026-12-10 用户要求去掉底部雪花的阴影）
+        if (panelMode) {
+            fabGroup.setBackground(null);
+            fabGroup.setElevation(0f);
+            if (unfreezeFab != null) {
+                unfreezeFab.setBackground(null);
+                unfreezeFab.setElevation(0f);
+            }
+        }
     }
 
     /**
@@ -4906,7 +4975,15 @@ public class FreezeListActivity extends BaseActivity {
      * 深色背景用白图标，浅色背景用深色图标。隐藏状态栏时无需反色。
      */
     private void applyPanelStatusIcons() {
-        if (!panelMode || statusBarHidden) {
+        applyPanelStatusIconsTo(getWindow());
+    }
+
+    /**
+     * 同上，但可以指定窗口：弹窗自己那扇窗口也要设——系统按最上层窗口的 appearance 决定
+     * 状态栏图标深浅，只改宿主 Activity 时，长按图标这类弹窗一挂上来图标又变深色（看不到）。
+     */
+    private void applyPanelStatusIconsTo(android.view.Window win) {
+        if (win == null || !panelMode || statusBarHidden) {
             return;
         }
         // 拉起过渡期间由 syncIntroIcons 统一控制（黑条过半时强制白色）
@@ -4914,7 +4991,15 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         introIconsLight = false;
-        statusIconsController().setAppearanceLightStatusBars(!darkBackdrop());
+        boolean light = !darkBackdrop();
+        androidx.core.view.WindowInsetsControllerCompat ic =
+                androidx.core.view.WindowCompat.getInsetsController(win, win.getDecorView());
+        ic.setAppearanceLightStatusBars(light);
+        // HyperOS 对 Dialog/浮层窗口只认旧的 systemUiVisibility flag，两条一起设
+        android.view.View dv = win.getDecorView();
+        int vis = dv.getSystemUiVisibility();
+        int lightFlag = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        dv.setSystemUiVisibility(light ? (vis | lightFlag) : (vis & ~lightFlag));
     }
 
     /**
@@ -6451,8 +6536,9 @@ public class FreezeListActivity extends BaseActivity {
      * 操作单卡片下沿离屏幕底边多少：全屏底部有一条 54dp 底栏，卡片抬到栏上沿再留 2dp，
      * 与多选批量单同一条基线；半屏宿主没有这条底栏，仍旧贴面板底边。
      */
+    /** 操作单卡片下沿距屏幕底边：半屏与全屏同款 56dp（2026-12-10 用户要求高度对齐全屏）。 */
     private int sheetBottomDp() {
-        return panelMode ? AppActionSheet.PAD_BOTTOM_PANEL_DP : AppActionSheet.PAD_BOTTOM_FULL_DP;
+        return AppActionSheet.PAD_BOTTOM_FULL_DP;
     }
 
     private void loadAppTabs() {
@@ -8650,7 +8736,10 @@ public class FreezeListActivity extends BaseActivity {
         // 这里只做兜底：万一 panel 被重新铺了底，再清一次。
         android.view.Window dw = d.getWindow();
         if (dw != null) {
-            dw.setDimAmount(0f);
+            // 2026-12-10 用户口径「所有弹窗都按长按图标弹窗的一样的压暗度」：
+            // 这张引导卡原来故意不压暗（dim 0），现在与长按图标弹窗同口径；
+            // 压暗走页面 scrim（窗口 dim 会把状态栏图标刷白）。
+            dimDialogLikeSheet(d);
             dw.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
                     android.graphics.Color.TRANSPARENT));
             View decor = dw.getDecorView();
@@ -10393,9 +10482,17 @@ public class FreezeListActivity extends BaseActivity {
         box.addView(iconBox);
 
         TextView name = Ui.text(this, "", 11, Ui.TEXT_PRIMARY, false);
-        name.setGravity(Gravity.CENTER);
+        // 必须左对齐而不是居中：名字被 maxWidth 截断后（Google通讯录同步→"Google…"），
+        // TextView 宽度仍顶在上限，居中会把变短的文字摆在框中间、左右留白，
+        // 雪花贴着框左缘就看着离文字很远（2026-12-10 用户反馈 Google 那格）。
+        // 短名字的框宽本来就等于文字宽，左对齐和居中完全一样，不影响居中观感。
+        name.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        // 名字宽度必须封顶：不设上限时，长名字（Google Play 商店、Via 浏览器 …）按完整文字
+        // 宽度测量，整行超过格子宽 → LinearLayout 从左边排起、雪花被钉在格子最左边，
+        // 于是「雪花离名字很远」而短名字（淘宝）正常（2026-12-10 用户反馈）。
+        name.setMaxWidth(nameMaxWidthPx());
 
         // 雪花和名称放进同一行整体居中：短名称时雪花紧贴文字，
         // 不会像 TextView 左复合图标那样被钉在格子最左边
@@ -11163,6 +11260,10 @@ public class FreezeListActivity extends BaseActivity {
                 && (whitelistSnap != null ? whitelistSnap : whitelistSet()).contains(it.pkg);
         boolean whiteOn = whitelistSnap != null
                 ? whitelistOnSnap : com.jin.freeze.core.Whitelist.enabled(this);
+        if (cell.name != null) {
+            // 列数 / 图标大小可能改过（拖动调列数、设置里改图标尺寸），名称宽度上限跟着重算
+            cell.name.setMaxWidth(nameMaxWidthPx());
+        }
         if (cell.snow != null) {
             // 名称左侧状态标按真实状态来：暂停用双竖杠，停用/冻结用雪花。
             // 暂停在灰色图标样式下也保留，因为半灰只表示冻结，分不出是哪一种冻结方式。
@@ -15101,7 +15202,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         list.add(new AppActionSheet.TextItem(R.drawable.ic_action_edit, "重命名", null,
                 () -> showRenameAppDialog(it)));
-        list.add(new AppActionSheet.TextItem(R.drawable.ic_action_app_info, "系统信息", null,
+        list.add(new AppActionSheet.TextItem(R.drawable.ic_action_sys_manage, "系统管理", null,
                 () -> openAppSettings(it)));
         int alpha = panelMode
                 ? prefs().getInt(lk(KEY_SURFACE), SURFACE_SOLID)
@@ -15388,6 +15489,16 @@ public class FreezeListActivity extends BaseActivity {
 
     private int currentIconDp() {
         return Math.round(computedIconPx() / getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * 名称行里文字的最大宽度：格子内容宽（去掉格子左右各 4dp 内边距）再留出左侧
+     * 状态标（雪花 10dp）和一点呼吸量。长名字到这里就省略，雪花始终紧贴文字，
+     * 不会被撑到格子边缘。
+     */
+    private int nameMaxWidthPx() {
+        int row = computedCellPx() - Ui.dp(this, 8);
+        return Math.max(Ui.dp(this, 36), row - Ui.dp(this, 14));
     }
 
     /** 按钮直径与内嵌图标同比缩放，热区就是按钮本身。 */
@@ -15745,6 +15856,11 @@ public class FreezeListActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        // 压暗/状态栏图标那几张静态弱表里，value（lambda、decor 引用）会反向指回本页，
+        // 弱引用表就钉不住 key 了：必须主动摘干净，否则每次进出列表都留一个 Activity 漏着。
+        Ui.unregisterPanelBarRestorer(this);
+        Ui.unmarkPanelPage(this);
+        Ui.popPageScrim(this);
         dismissServiceHintPopupByCode();
         fabHandler.removeCallbacks(fabCollapseRunnable);
         searchHandler.removeCallbacks(searchRunnable);
@@ -16663,8 +16779,8 @@ public class FreezeListActivity extends BaseActivity {
         dialog.show();
         android.view.Window window = dialog.getWindow();
         if (window != null) {
-            window.setDimAmount(0.4f);
-            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            // 二级弹窗遮罩统一到长按图标弹窗口径（0.42 / 液态 0.12），并补状态栏反色
+            dimDialogLikeSheet(dialog);
             if (panelMode) {
                 // 半屏：贴到面板外的上方，避免压在面板内容上
                 window.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
@@ -17635,9 +17751,15 @@ public class FreezeListActivity extends BaseActivity {
         showLayoutDialog();
     }
 
-    /** 点设置键：默认按「展开最大范围」打开，不再一进来是半截高度（不动拖动偏移与分组折叠记录）。 */
+    /**
+     * 点设置键打开设置页。
+     *
+     * <p>默认展开态按形态分（2026-12-10 用户口径「半屏的设置，默认是不展开状态，只有全屏
+     * 才是默认展开」）：全屏按「展开最大范围」打开；半屏保持收起，省掉半截高度那一下。
+     * 长按设置键（{@link #showLayoutDialogAtDefault()}）仍然强制展开（那是「全部展开」入口）。
+     */
     private void showLayoutDialogExpanded() {
-        expandLayoutOnShow = true;
+        expandLayoutOnShow = !panelMode;
         showLayoutDialog();
     }
 
@@ -19563,15 +19685,36 @@ public class FreezeListActivity extends BaseActivity {
                 box.addView(runningEntry);
                 okPermViews.add(runningEntry);
             }
-            // 快捷方式列表：创建过的桌面快捷方式都收在这里。
-            // 2026-12-09 用户口径：属于极客模式，普通模式整条不出现
+            // 快捷方式管理：点这一行就地展开「创建快捷方式列表」与「添加凚自身快捷方式」两个子项，
+            // 不再跳到单独一页（2026-12-09 用户口径：跟「备份与恢复」那样展开子项）。
+            // 属于极客模式，普通模式整条不出现
             if (geekMode) {
-                LinearLayout shortcutEntry = okRow(R.drawable.ic_shortcut_entry, "快捷方式列表",
+                TextView scTitle = new TextView(this);
+                scTitle.setText("快捷方式管理");
+                scTitle.setTextSize(12);
+                scTitle.setTextColor(getColor(R.color.text_primary));
+                scTitle.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+
+                LinearLayout scListEntry = okRow(R.drawable.ic_sc_open_list, "创建快捷方式列表",
                         null, null, null,
                         v -> openPanelPage(ShortcutListActivity.class));
-                okKeepArrow(shortcutEntry);
-                box.addView(shortcutEntry);
-                okPermViews.add(shortcutEntry);
+                okKeepArrow(scListEntry);
+                LinearLayout scSelfEntry = okRow(R.drawable.ic_sc_freeze, "添加凚自身快捷方式",
+                        null, null, null,
+                        v -> openPanelPage(SelfShortcutActivity.class));
+                okKeepArrow(scSelfEntry);
+
+                LinearLayout scBody = new LinearLayout(this);
+                scBody.setOrientation(LinearLayout.VERTICAL);
+                scBody.addView(scListEntry);
+                scBody.addView(scSelfEntry);
+                LinearLayout scHead = collapsibleHead(scTitle, scBody,
+                        KEY_SETTINGS_SHORTCUT_COLLAPSED, null, null,
+                        R.drawable.ic_sc_link, "创建列表与自身快捷方式");
+                box.addView(scHead);
+                box.addView(scBody);
+                okPermViews.add(scHead);
+                okPermViews.add(scBody);
             }
             // LSPosed 特权排在隐藏应用列表下面（2026-12-06 口径）：
             // 构建顺序即显示顺序，这里直接挂载+注册（旧 afterHl 定位在 hlBody
@@ -20265,11 +20408,15 @@ public class FreezeListActivity extends BaseActivity {
         android.app.Dialog dialog = new android.app.Dialog(this);
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         dialog.setContentView(shell);
+        coverStatusBarArea(dialog, shell);
         dialogRef[0] = dialog;
         prepareLiquidDialogWindow(dialog, root, 1);
+        // 登记成「需要连带压暗的浮层」：设置页开着时弹二级弹窗，二级弹窗要能压暗设置页本身
+        Ui.registerSheetCard(dialog, root);
         settingsDialog = dialog;
         Ui.setSettingsHost(dialog);
         dialog.setOnDismissListener(d -> {
+            Ui.unregisterSheetCard(dialog);
             Ui.clearSettingsHost(dialog);
             if (settingsDialog == dialog) {
                 settingsDialog = null;
@@ -20353,9 +20500,31 @@ public class FreezeListActivity extends BaseActivity {
             applyHintRows.run();
             int desired = show ? expandDialogHeightPx() : openDialogHeightPx();
             int limit = show ? bottomBarTopPx() : openBottomLimitPx();
+            if (show && panelMode) {
+                // 半屏展开的「最下沿」要和全屏展开一致：顶边不动，高度按底栏上沿反推，
+                // 而不是沿用受半屏面板上沿夹紧的展开高度（2026-12-10 用户要求）。
+                int top = dialog.getWindow().getAttributes().y
+                        + shadowPad + (statusBarHidden ? 0 : statusBarHeightPx());
+                desired = Math.max(Ui.dp(this, 170), limit - Ui.dp(this, 8) - top);
+            }
             applyDialogHeight(dialog, desired, shadowPad);
-            dialog.getWindow().getDecorView().post(() ->
-                    enforceDialogBottomLimit(dialog, limit, shadowPad));
+            final int fLimit = limit;
+            dialog.getWindow().getDecorView().post(() -> {
+                if (show && panelMode) {
+                    // 半屏展开：按窗口真实位置把底边补到底栏上沿（与全屏展开同一条线），
+                    // 前面的高度计算会被半屏面板上沿夹紧，这里量完再补一次
+                    int barTop = bottomBarTopPx();
+                    if (barTop > 0) {
+                        int[] loc = new int[2];
+                        dialog.getWindow().getDecorView().getLocationOnScreen(loc);
+                        int contentTop = loc[1] + shadowPad + barCoverInset;
+                        int want = barTop - Ui.dp(this, 8) - contentTop;
+                        applyDialogHeight(dialog, Math.max(Ui.dp(this, 170), want), shadowPad);
+                    }
+                    return;
+                }
+                enforceDialogBottomLimit(dialog, fLimit, shadowPad);
+            });
         });
         // 长按底部展开键：把手上的分组一键全收起（短按仍是展开/收起面板）
         toggleRow.setOnLongClickListener(v -> {
@@ -20446,7 +20615,7 @@ public class FreezeListActivity extends BaseActivity {
                 return;
             }
             // 首帧兜底：万一参数在 show 前没生效，这里再压一次同样的值，避免露默认位
-            applyDialogGeometry(dialog, w, root, title, homeSearchCardWidth(), shadowPad);
+            applyDialogGeometry(dialog, w, root, title, settingsOpenWidth(), shadowPad);
             // 布局落地后重新算「不侵入半屏」的最大值：半屏直接按最大值显示
             w.getDecorView().post(() -> {
                 int maxDp = openSliderMaxDp();
@@ -20468,7 +20637,7 @@ public class FreezeListActivity extends BaseActivity {
         // 在 show 之前就把坐标与高度写进窗口参数：第一帧直接落在记忆位置，不再先默认后跳
         android.view.Window pre = dialog.getWindow();
         if (pre != null) {
-            applyDialogGeometry(dialog, pre, root, title, homeSearchCardWidth(), shadowPad);
+            applyDialogGeometry(dialog, pre, root, title, settingsOpenWidth(), shadowPad);
         }
         dialog.setOnDismissListener(d -> {
             if (dialogFrameAnim != null) {
@@ -20481,7 +20650,11 @@ public class FreezeListActivity extends BaseActivity {
             panelOpenHeightDp = -1;
             settingsSurfaceRoot = null;
             settingsScrollView = null;
+            // 设置页关闭：撤掉宿主 Activity 上的压暗层，状态栏图标恢复常态
+            hidePanelScrim();
         });
+        // 压暗在 show 前一瞬挂上：Activity 层 scrim 管背景压暗 + 状态栏图标，替代窗口 dim
+        showPanelScrim();
         dialog.show();
         final boolean expandingOnShow = buildExpanded;
         layoutExpanded = buildExpanded;
@@ -24103,13 +24276,17 @@ public class FreezeListActivity extends BaseActivity {
         android.app.Dialog dialog = new android.app.Dialog(this);
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         dialog.setContentView(shell);
+        coverStatusBarArea(dialog, shell);
         prepareLiquidDialogWindow(dialog, root, 2);
+        // 登记成「需要连带压暗的浮层」：快面板开着时弹二级弹窗，二级弹窗要能压暗面板本身
+        Ui.registerSheetCard(dialog, root);
         // 快面板不是设置页的二级弹窗：开关都不碰设置页
         Ui.skipAutoHide(dialog);
         quickPanelDialog = dialog;
         quickPanelRootView = root;
         qpHolder[0] = dialog;
         dialog.setOnDismissListener(d -> {
+            Ui.unregisterSheetCard(dialog);
             if (quickPanelDialog == dialog) {
                 quickPanelDialog = null;
                 quickPanelRootView = null;
@@ -24119,6 +24296,8 @@ public class FreezeListActivity extends BaseActivity {
                 quickPanelSortMode = false;
                 quickPanelSortSnapshot = null;
             }
+            // 快面板关闭：撤掉宿主 Activity 上的压暗层，状态栏图标恢复常态
+            hidePanelScrim();
         });
         // 展开底栏：与设置页同一套高度与位置规则
         final boolean[] qpExpanded = {false};
@@ -24197,9 +24376,15 @@ public class FreezeListActivity extends BaseActivity {
                 int screenH = getResources().getDisplayMetrics().heightPixels;
                 int limit = bottomBarTopPx();
                 int maxBottom = limit > 0 ? limit - Ui.dp(this, 8) : screenH;
-                int maxY = maxBottom - desired - qpShadowPad - statusBarHeightPx();
                 int curY = dialog.getWindow() == null
                         ? -qpShadowPad : dialog.getWindow().getAttributes().y;
+                if (panelMode && limit > 0) {
+                    // 半屏展开的「最下沿」与全屏展开一致：顶边不动，高度按底栏上沿反推
+                    //（2026-12-10 用户要求，设置页与快面板同一口径）
+                    int topPx = curY + qpShadowPad + (statusBarHidden ? 0 : statusBarHeightPx());
+                    desired = Math.max(Ui.dp(this, 170), maxBottom - topPx);
+                }
+                int maxY = maxBottom - desired - qpShadowPad - statusBarHeightPx();
                 targetY = panelMode ? Math.max(-qpShadowPad, Math.min(curY, maxY))
                         : Math.max(expandedTopLimitY(qpShadowPad), maxY);
             } else {
@@ -24212,6 +24397,8 @@ public class FreezeListActivity extends BaseActivity {
         });
         // 液态皮肤：窗口底透明，面板卡片自己带流动色光（玻璃只留薄雾）
         Ui.attachLiquidBg(dialog);
+        // 压暗在 show 前一瞬挂上：Activity 层 scrim 管背景压暗 + 状态栏图标，替代窗口 dim
+        showPanelScrim();
         dialog.show();
         // 显示位置完全按设置页那套规则：半屏贴半屏上沿、全屏用设置页的记忆偏移
         applyQuickPanelGeometry(dialog, root);
@@ -25339,9 +25526,20 @@ public class FreezeListActivity extends BaseActivity {
         // 添加选择器与快面板占同一片区域（顶边同沿），叠着会完全盖住面板（用户反馈
         // 「快面板和添加的项目太靠近」）：打开选择器前先收起快面板，关闭后按未展开态重开
         final boolean qpWasShowing = quickPanelDialog != null;
+        // 宽度按快面板卡片量下来（用户口径 2026-12-10：添加框要和快面板一样宽）：
+        // 不能走 settingsDialogWidth()，设置页这一趟没开过时它会掉回 defaultDialogWidth，窄一截
+        int qpCardWidth = 0;
         if (qpWasShowing) {
+            android.view.Window qw = quickPanelDialog.getWindow();
+            if (qw != null && qw.getAttributes().width > 0) {
+                qpCardWidth = qw.getAttributes().width - Ui.dp(this, 12) * 2;
+            }
             quickPanelDialog.dismiss();
         }
+        if (qpCardWidth <= 0) {
+            qpCardWidth = homeSearchCardWidth();
+        }
+        final int pickerCardWidth = qpCardWidth;
         // 以落盘顺序为基准（含当前形态不显示的条目，避免确定时被裁掉）
         final List<String> current = rawQuickPanelItems();
         final Set<String> checked = new LinkedHashSet<>(current);
@@ -25438,6 +25636,13 @@ public class FreezeListActivity extends BaseActivity {
         applySettingsAlignment(dialog);
         // 与设置页展开态同框：顶边钉在设置页顶沿、底边停在底栏上沿，内容超高在弹窗内滚动
         applyDialogExpandedBounds(dialog);
+        // 宽度对齐快面板卡片（applySettingsAlignment 给的是「设置页/默认」宽度，会窄一截）
+        android.view.Window pw = dialog.getWindow();
+        if (pw != null) {
+            int pad = Ui.dp(this, 12);
+            android.view.WindowManager.LayoutParams plp = pw.getAttributes();
+            pw.setLayout(pickerCardWidth + pad * 2, plp.height);
+        }
     }
 
     /**
@@ -27118,7 +27323,7 @@ public class FreezeListActivity extends BaseActivity {
                 + "· 冻结图标样式：全彩、全灰，左灰右彩等八种半灰半彩；\n"
                 + "· 列表应用图标：可选原生、系统桌面当前图标、安装的apk图标包；\n"
                 + "【其他】\n"
-                + "· 外部快捷：长按凚图标打开半屏、一键冻结/解冻，也可长按列表应用或选择应用（全部应用）为目标应用添加桌面快捷方式；\n"
+                + "· 外部快捷：长按凚图标可打开半屏/一键冻结/解冻，或在设置页-快捷方式管理-添加凚自身快捷方式添加一键冻结/解冻、白名单开关/隐藏应用开关/锁屏/冻结锁屏到桌面，也可长按列表应用或选择应用（全部应用）为目标应用添加启动项到桌面；\n"
                 + "· 添加磁贴：一键冻结/解冻、白名单、隐藏应用，也可长按列表应用或选择应用（全部应用）为目标应用添加页面磁贴；\n"
                 + "· 正在运行：可查看全部应用的运存 / CPU 占用情况；\n"
                 + "· 耗电审计：可查看本次开机至今应用的被唤醒次数，以及唤醒后又工作了多久等；\n"
@@ -27364,6 +27569,7 @@ public class FreezeListActivity extends BaseActivity {
             w.setWindowAnimations(R.style.JinNoWindowAnimation);
         }
         d.show();
+        dimDialogLikeSheet(d);
         trackInfoDialog(d, key);
         Ui.attachLiquidBg(d);
         // 打开期间隐藏设置页；关掉（最后一个二级弹窗）后设置页自动回来
@@ -27450,7 +27656,7 @@ public class FreezeListActivity extends BaseActivity {
                 new String[][]{
                         {"酷安@知岁的里昂", null},
                         {"酷安@时迁刻星眸", null},
-                        {"酷安@陳阿三", null}});
+                        {"Q群@陳阿三", null}});
         addThanksSection(card, "测试专员",
                 new String[][]{{"酷安@知岁的里昂", null}});
 
@@ -27499,6 +27705,7 @@ public class FreezeListActivity extends BaseActivity {
         close.setOnClickListener(v -> d.dismiss());
         close.setFocusable(false);
         d.show();
+        dimDialogLikeSheet(d);
         trackInfoDialog(d, "thanks");
         Ui.attachLiquidBg(d);
         applySettingsSurfaceAlpha(d);
@@ -29735,6 +29942,7 @@ public class FreezeListActivity extends BaseActivity {
             d.dismiss();
         });
         d.show();
+        dimDialogLikeSheet(d);
         Ui.attachLiquidBg(d);
         // 打开期间隐藏设置页；关闭后设置页自动回来
         Ui.autoHideSettings(d);
@@ -29815,6 +30023,20 @@ public class FreezeListActivity extends BaseActivity {
         return getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42);
     }
 
+    /**
+     * 设置页主面板宽度：全屏沿用「盖住首页搜索框」的宽度；半屏与长按图标弹窗同宽
+     * （屏宽 - 52dp，见 {@link AppActionSheet} 的卡片），两个半屏浮层左右边距一致
+     * （2026-12-10 用户要求）。
+     */
+    private int settingsOpenWidth() {
+        return panelMode ? panelSheetWidth() : homeSearchCardWidth();
+    }
+
+    /** 半屏浮层统一宽度：与长按图标操作单的卡片同口径。 */
+    private int panelSheetWidth() {
+        return getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 52);
+    }
+
     /** 另一形态的 key：半屏加 panel_ 前缀。 */
     private String otherKey(String base) {
         return panelMode ? base : "panel_" + base;
@@ -29825,8 +30047,11 @@ public class FreezeListActivity extends BaseActivity {
     /** 设置面板卡片的真实宽度（px）：二级弹窗直接复用它，保证肉眼宽度完全一致。 */
     private int settingsPanelCardWidth = -1;
 
-    /** 设置页及其二级弹窗的统一宽度：优先用实测的面板宽度。 */
+    /** 设置页及其二级弹窗的统一宽度：半屏与长按图标弹窗同宽，全屏优先用实测的面板宽度。 */
     private int settingsDialogWidth() {
+        if (panelMode) {
+            return panelSheetWidth();
+        }
         return settingsPanelCardWidth > 0 ? settingsPanelCardWidth : defaultDialogWidth();
     }
 
@@ -30026,6 +30251,10 @@ public class FreezeListActivity extends BaseActivity {
         applyPanelBottomLimit(d);
         Ui.autoHideSettings(d);
         hideUntilPositioned(d);
+        // applySettingsAlignment / applySettingsWidthCentered 里的 setAttributes 会用旧 lp
+        // 冲掉 roundAlertDialog 刚加的 FLAG_DIM_BEHIND（实测功能模式框窗口没有 DIM_BEHIND，
+        // 页面底色 235 完全没压暗）。几何全部定稿后补回压暗 + 状态栏图标。
+        dimDialogLikeSheet(d);
     }
 
     /**
@@ -30109,6 +30338,10 @@ public class FreezeListActivity extends BaseActivity {
         applyPanelBottomLimit(d);
         Ui.autoHideSettings(d);
         hideUntilPositioned(d);
+        // applySettingsAlignment / applySettingsWidthCentered 里的 setAttributes 会用旧 lp
+        // 冲掉 roundAlertDialog 刚加的 FLAG_DIM_BEHIND（实测功能模式框窗口没有 DIM_BEHIND，
+        // 页面底色 235 完全没压暗）。几何全部定稿后补回压暗 + 状态栏图标。
+        dimDialogLikeSheet(d);
     }
 
     /** 半屏形态：二级弹窗整体抬到半屏面板上沿之上，不压住下面的列表。 */
@@ -30263,8 +30496,9 @@ public class FreezeListActivity extends BaseActivity {
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
         float density = getResources().getDisplayMetrics().density;
-        // 宽度与首页搜索框齐平（设置页主面板同款）
-        int width = homeSearchCardWidth();
+        // 全屏与首页搜索框齐平（设置页主面板同款）；半屏跟设置页、长按图标弹窗同宽
+        // （屏宽 - 52dp，2026-12-10 用户要求半屏这三个浮层左右边距一致）
+        int width = panelMode ? panelSheetWidth() : homeSearchCardWidth();
         int shadowPad = Ui.dp(this, 12);
         int insetDp = Math.round((screenW - width) / density);
         int defaultX = (screenW - width) / 2 - shadowPad;
@@ -30288,10 +30522,15 @@ public class FreezeListActivity extends BaseActivity {
         root.post(() -> applyQuickPanelSurfaceAlpha(root));
         android.view.WindowManager.LayoutParams lp = w.getAttributes();
         lp.width = width + shadowPad * 2;
-        lp.height = height + shadowPad * 2;
+        // 窗口向上多吃了状态栏，高度同步补同一个 inset（内容由宿主壳 padding 顶回）
+        lp.height = height + shadowPad * 2 + barCoverInset;
         lp.gravity = Gravity.TOP | Gravity.START;
         lp.x = lpX;
         lp.y = lpY;
+        // Ui.roundDialog 内部 dimLikeSheet 又补了窗口 dim：设置页/快面板改由宿主 scrim 压暗，
+        // 这里必须清掉，否则 dim 盖住状态栏、图标又被刷白（scrim 与 dim 也会叠成双倍深）
+        lp.flags &= ~android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND;
+        lp.dimAmount = 0f;
         w.setAttributes(lp);
     }
 
@@ -30302,7 +30541,7 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         android.view.WindowManager.LayoutParams lp = w.getAttributes();
-        lp.height = heightPx + shadowPad * 2;
+        lp.height = heightPx + shadowPad * 2 + barCoverInset;
         lp.y = y;
         w.setAttributes(lp);
     }
@@ -30338,10 +30577,15 @@ public class FreezeListActivity extends BaseActivity {
         applySettingsSurfaceAlpha(root);
         android.view.WindowManager.LayoutParams lp = w.getAttributes();
         lp.width = width + shadowPad * 2;
-        lp.height = height + shadowPad * 2;
+        // 窗口向上多吃了状态栏，高度同步补同一个 inset（内容由宿主壳 padding 顶回）
+        lp.height = height + shadowPad * 2 + barCoverInset;
         lp.gravity = Gravity.TOP | Gravity.START;
         lp.x = lpX;
         lp.y = lpY;
+        // Ui.roundDialog 内部 dimLikeSheet 又补了窗口 dim：设置页/快面板改由宿主 scrim 压暗，
+        // 这里必须清掉，否则 dim 盖住状态栏、图标又被刷白（scrim 与 dim 也会叠成双倍深）
+        lp.flags &= ~android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND;
+        lp.dimAmount = 0f;
         w.setAttributes(lp);
         layoutOpenY = lpY;
 
@@ -30373,7 +30617,8 @@ public class FreezeListActivity extends BaseActivity {
         int shadowPad = layoutShadowPad;
         int height = openDialogHeightPx();
         android.view.WindowManager.LayoutParams lp = w.getAttributes();
-        lp.height = height + shadowPad * 2;
+        // 窗口向上多吃了状态栏，高度同步补同一个 inset（内容由宿主壳 padding 顶回）
+        lp.height = height + shadowPad * 2 + barCoverInset;
         lp.y = panelDialogY(shadowPad);
         w.setAttributes(lp);
     }
@@ -30418,8 +30663,10 @@ public class FreezeListActivity extends BaseActivity {
         if (panelMode) {
             int limit = openBottomLimitPx();
             if (limit > 0) {
+                // 上沿留白：原来留 24dp，半屏设置页顶边偏低；收到 12dp 让最上沿再上移一点
+                // （2026-12-10 用户要求，底边仍锚在面板上沿不变）
                 maxPx = Math.min(maxPx,
-                        limit - statusBarHeightPx() - Ui.dp(this, 24) - Ui.dp(this, 8));
+                        limit - statusBarHeightPx() - Ui.dp(this, 12) - Ui.dp(this, 8));
             }
         }
         int dp = Math.round(maxPx / getResources().getDisplayMetrics().density);
@@ -30537,8 +30784,8 @@ public class FreezeListActivity extends BaseActivity {
         android.view.WindowManager.LayoutParams lp = w.getAttributes();
         int[] loc = new int[2];
         w.getDecorView().getLocationOnScreen(loc);
-        int contentTop = loc[1] + shadowPad;
-        int contentH = Math.max(0, lp.height - shadowPad * 2);
+        int contentTop = loc[1] + shadowPad + barCoverInset;
+        int contentH = Math.max(0, lp.height - shadowPad * 2 - barCoverInset);
         int maxBottom = limitY - Ui.dp(this, 8);
         if (contentTop + contentH <= maxBottom) {
             return;
@@ -30552,7 +30799,7 @@ public class FreezeListActivity extends BaseActivity {
             int newContentTop = contentTop - (lp.y + shadowPad);
             lp.y = -shadowPad;
             int newH = Math.max(Ui.dp(this, 170), maxBottom - newContentTop);
-            lp.height = newH + shadowPad * 2;
+            lp.height = newH + shadowPad * 2 + barCoverInset;
         }
         w.setAttributes(lp);
     }
@@ -30595,7 +30842,7 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         android.view.WindowManager.LayoutParams lp = w.getAttributes();
-        lp.height = heightPx + shadowPad * 2;
+        lp.height = heightPx + shadowPad * 2 + barCoverInset;
         int screenH = getResources().getDisplayMetrics().heightPixels;
         if (lp.y + lp.height > screenH) {
             lp.y = Math.max(-shadowPad, screenH - lp.height);
@@ -30622,7 +30869,7 @@ public class FreezeListActivity extends BaseActivity {
         if (w == null) {
             return;
         }
-        final int endH = heightPx + shadowPad * 2;
+        final int endH = heightPx + shadowPad * 2 + barCoverInset;
         final android.view.WindowManager.LayoutParams lp = w.getAttributes();
         final int startH = lp.height;
         final int startY = lp.y;
@@ -30739,6 +30986,72 @@ public class FreezeListActivity extends BaseActivity {
                 }
             }
         });
+    }
+
+    /**
+     * 设置页 / 快面板的页面内压暗层。盖在宿主 Activity（BASE_APPLICATION 主窗口）上，
+     * 由宿主窗口管状态栏，图标才能保持深色——和「添加凚自身快捷方式」(JinPanelActivity)
+     * 同一套机制。之所以不用 Dialog 的窗口 dim：dim 会连状态栏那条一起盖住，HyperOS 随即
+     * 把状态栏图标强制刷白（2026-12-10 实测根因，与本文件 prepareLiquidDialogWindow 注释一致）。
+     * 用页面内 scrim 压暗则状态栏不受影响，浮层的窗口几何/高度/展开收起动画完全不变。
+     * <p>2026-12-10 起这套压暗层改由 {@link Ui} 统一做引用计数：设置页开着时再弹二级弹窗
+     * 只共用同一层，不会越叠越黑；二级弹窗关掉后这层仍在，设置页照旧是压暗的。
+     */
+    private void showPanelScrim() {
+        // 半屏不压暗（2026-12-10 用户口径「半屏弹窗不压暗，仅改半屏」）；
+        // 全屏照旧压一层，状态栏和页面同比例变暗
+        if (panelMode) {
+            return;
+        }
+        Ui.pushPageScrim(this);
+    }
+
+    private void hidePanelScrim() {
+        Ui.popPageScrim(this);
+    }
+
+    /** 弹窗统一压暗 + 状态栏反色（与长按图标弹窗口径一致）；没有窗口时静默跳过。 */
+    private void dimDialogLikeSheet(android.app.Dialog d) {
+        Ui.dimDialogSafe(d);
+    }
+
+    /** 旧实现已废弃：直接给窗口加 dim 会把状态栏图标刷白，压暗统一走 {@link Ui#dimDialogSafe}。 */
+
+
+    /**
+     * 设置页 / 快面板专用：窗口向上多吃一个状态栏高度，让窗口本身覆盖状态栏区。
+     * <p>Dialog 窗口默认落在状态栏下沿，既不覆盖状态栏，系统就不会采纳它的
+     * LIGHT_STATUS_BAR 声明——压暗后状态栏图标照样是白的（2026-12-10 用户反馈）。
+     * 这里补 FLAG_LAYOUT_IN_SCREEN 让窗口从屏幕顶部起算，y 沿用原来的窗口坐标值
+     * （窗口整体上移一个状态栏高度），高度加上同一个 inset，再用宿主壳的顶部 padding
+     * 把内容顶回原位，视觉完全不变。
+     */
+    private void coverStatusBarArea(android.app.Dialog dialog, View shell) {
+        android.view.Window w = dialog == null ? null : dialog.getWindow();
+        if (w == null || shell == null) {
+            return;
+        }
+        // 半屏形态不做「窗口覆盖状态栏」：那一套是为了让 Dialog 有权声明 LIGHT_STATUS_BAR
+        // 从而把图标刷成深色（全屏浅底页面要的）。半屏页的状态栏透明压在壁纸上，图标由页面
+        // 按壁纸亮度自己算（白图标），不需要也不该让窗口向上吃进状态栏——吃了之后窗口坐标系
+        // 从屏幕顶算起、高度又补一个 inset，半屏设置页就整体下沉一个状态栏高度（K90U 实测比
+        // 2.10.47 低约 104px，K30 Pro 状态栏矮所以看不出来）。这里直接保持 2.10.47 的几何。
+        if (panelMode) {
+            barCoverInset = 0;
+            return;
+        }
+        int inset = statusBarHidden ? 0 : statusBarHeightPx();
+        barCoverInset = inset;
+        if (inset <= 0) {
+            return;
+        }
+        shell.setPadding(shell.getPaddingLeft(), shell.getPaddingTop() + inset,
+                shell.getPaddingRight(), shell.getPaddingBottom());
+        android.view.WindowManager.LayoutParams lp = w.getAttributes();
+        lp.flags |= android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+        w.setAttributes(lp);
+        // 状态栏图标反色由 prepareLiquidDialogWindow 里的 barIconsLikeSheet(w, true) 负责：
+        // 让这扇覆盖状态栏的 Dialog 窗口自己画一块 SHEET_SCRIM，与 JinPanelActivity 同款。
     }
 
     private int statusBarHeightPx() {
@@ -32544,11 +32857,9 @@ public class FreezeListActivity extends BaseActivity {
         disableDialogWindowAnimation(dialog);
         dialog.show();
         Ui.roundAlertDialog(dialog);
-        // 不要 dim：dim 会把页面压暗，但卡片底是未压暗的实色，两者色差就是「黑透」
-        {
-            android.view.Window dw2 = dialog.getWindow();
-            if (dw2 != null) dw2.setDimAmount(0f);
-        }
+        // 2026-12-10 用户口径「所有弹窗都按长按图标弹窗的一样的压暗度」：原来这里不压暗，
+        // 现在统一到长按图标弹窗口径（0.42 / 液态 0.12）并补状态栏反色
+        dimDialogLikeSheet(dialog);
         // roundAlertDialog 给 panel 容器铺了玻璃底，卡片自己也有底，会叠加出一层；
         // 清掉 panel 的底，只留卡片自己的
         {
@@ -32886,6 +33197,7 @@ public class FreezeListActivity extends BaseActivity {
 
         disableDialogWindowAnimation(d);
         d.show();
+        dimDialogLikeSheet(d);
         android.view.Window w = d.getWindow();
         if (w != null) {
             Ui.attachLiquidBg(d);
@@ -33084,8 +33396,8 @@ public class FreezeListActivity extends BaseActivity {
         dialog.setOnShowListener(d -> Ui.roundDialog(dialog, root, insetDp));
         android.view.Window w = dialog.getWindow();
         if (w != null) {
-            w.setDimAmount(0.4f);
-            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            // 与其它弹窗同口径（0.42 / 液态 0.12），并补状态栏反色
+            dimDialogLikeSheet(dialog);
             w.setGravity(Gravity.CENTER);
         }
         privDialog = dialog;

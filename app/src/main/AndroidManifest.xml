@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- 桌面快捷方式的结果提示：壳收掉后应用已转后台，Android 13+ 通知权限被拒时
+         系统 Toast 非前台入队会被 NMS 直接拦（Suppressing toast ... by user request）。
+         声明后由 QuickLaunchActivity 用 root/Shizuku 自行 grant（见 ensureToastChannel）。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 目录关联读取应用缓存/数据大小：系统「设置-存储」同款，用户授权使用情况访问后可用，无需 root/Shizuku -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <!-- Dhizuku 客户端接口：API 权限与包可见性（原 Dhizuku-API AAR manifest 的并入内容） -->
@@ -131,9 +135,15 @@
             android:exported="false"
             android:theme="@style/Theme.Jin.Panel" />
 
-        <!-- 快捷方式列表：设置 → 特殊功能，管理创建过的桌面快捷方式 -->
+        <!-- 创建快捷方式列表：设置 → 快捷方式管理（展开子项）进；管理创建过的页面级桌面快捷方式 -->
         <activity
             android:name=".ui.ShortcutListActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.Panel" />
+
+        <!-- 添加凚自身快捷方式：设置 → 快捷方式管理进；一键冻结/解冻 + 标签 -->
+        <activity
+            android:name=".ui.SelfShortcutActivity"
             android:exported="false"
             android:theme="@style/Theme.Jin.Panel" />
 
@@ -163,18 +173,24 @@
             android:exported="false"
             android:theme="@style/Theme.Jin.Panel" />
 
-        <!-- 快捷方式落点：打开列表 / 一键冻结 / 一键解冻；批量动作在中转窗里跑，保持应用前台让提示能上屏 -->
+        <!-- 快捷方式落点：打开列表 / 一键冻解 / 隐藏与白名单开关 / 锁屏；动作在透明空壳里跑，保持前台让提示能上屏 -->
         <activity
             android:name=".ui.QuickLaunchActivity"
             android:excludeFromRecents="true"
             android:exported="true"
-            android:taskAffinity="com.jin.freeze.quick"
+            android:launchMode="singleInstance"
             android:theme="@style/Theme.Jin.Trampoline">
             <intent-filter>
                 <action android:name="com.jin.freeze.action.LAUNCH" />
                 <action android:name="com.jin.freeze.action.OPEN_FREEZE_LIST" />
                 <action android:name="com.jin.freeze.action.FREEZE_ALL" />
                 <action android:name="com.jin.freeze.action.UNFREEZE_ALL" />
+                <action android:name="com.jin.freeze.action.HIDE_ON" />
+                <action android:name="com.jin.freeze.action.HIDE_OFF" />
+                <action android:name="com.jin.freeze.action.WL_ON" />
+                <action android:name="com.jin.freeze.action.WL_OFF" />
+                <action android:name="com.jin.freeze.action.LOCK" />
+                <action android:name="com.jin.freeze.action.LOCK_FREEZE" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
