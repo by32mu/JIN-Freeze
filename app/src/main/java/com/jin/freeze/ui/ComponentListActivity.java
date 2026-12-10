@@ -463,7 +463,7 @@ public class ComponentListActivity extends JinPanelActivity {
 
         // 右侧开关：蓝=启用、灰=停用。整行也能点，点哪儿都是切这一个组件
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                Ui.dp(this, 40), Ui.dp(this, 22));
+                Ui.dp(this, 30), Ui.dp(this, 14));
         slp.leftMargin = Ui.dp(this, 10);
         row.addView(switchView(c.enabled), slp);
 
@@ -478,7 +478,7 @@ public class ComponentListActivity extends JinPanelActivity {
      * 开=主题蓝、钮靠右；关=浅灰、钮靠左（图给的是竖向的，这里按正常横向画）。
      */
     private View switchView(boolean on) {
-        final int h = Ui.dp(this, 22);
+        final int h = Ui.dp(this, 14);
         android.widget.FrameLayout track = new android.widget.FrameLayout(this);
         android.graphics.drawable.GradientDrawable bg =
                 new android.graphics.drawable.GradientDrawable();

@@ -29,12 +29,26 @@ public final class ShortcutSync {
     private ShortcutSync() {
     }
 
+    /** 上次发布的签名：位图内容只跟「图标边长 + 三枚资源」有关，这两样没变就不必重发。 */
+    private static final String PREF_SIG = "shortcut_sig";
+    private static final String PREFS = "freeze_list";
+
     public static void publish(Context ctx) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) {
             return;
         }
         ShortcutManager sm = ctx.getSystemService(ShortcutManager.class);
         if (sm == null) {
+            return;
+        }
+        // 每次冷启动都 setDynamicShortcuts 会让 ShortcutService 把三张位图另存三份新文件
+        // （/data/system_ce/0/shortcut_service/bitmaps/<包名>/ 只增不删，实测每次冷启动 +3）。
+        // 位图内容只由「边长 + 资源 id」决定，两者没变、快捷方式也没被用户删掉，就直接跳过。
+        String sig = iconSize(ctx) + "|" + R.drawable.ic_shortcut_list + "|"
+                + R.drawable.ic_shortcut_freeze + "|" + R.drawable.ic_shortcut_unfreeze;
+        boolean sameSig = sig.equals(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(PREF_SIG, null));
+        if (sameSig && sameShortcutSet(sm)) {
             return;
         }
         try {
@@ -56,9 +70,48 @@ public final class ShortcutSync {
                     R.drawable.ic_shortcut_unfreeze,
                     new Intent(QuickLaunchActivity.ACTION_UNFREEZE_ALL)));
             sm.setDynamicShortcuts(list);
+            // 发布成功才记签名：失败时下次冷启动还会重试
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putString(PREF_SIG, sig).apply();
         } catch (Exception e) {
             android.util.Log.e("ShortcutSync", "publish dynamic shortcuts failed", e);
         }
+    }
+
+    /** 系统里的三条动态快捷方式还在不在（用户长按移除过就会缺，缺了必须重发）。 */
+    private static boolean sameShortcutSet(ShortcutManager sm) {
+        try {
+            List<ShortcutInfo> cur = sm.getDynamicShortcuts();
+            if (cur == null || cur.size() != 3) {
+                return false;
+            }
+            java.util.Set<String> ids = new java.util.HashSet<>();
+            for (ShortcutInfo s : cur) {
+                ids.add(s.getId());
+            }
+            return ids.contains(DYN_PREFIX + ID_OPEN_LIST)
+                    && ids.contains(DYN_PREFIX + ID_FREEZE_ALL)
+                    && ids.contains(DYN_PREFIX + ID_UNFREEZE_ALL);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 桌面期望的大图标边长（取不到按 192）。 */
+    private static int iconSize(Context ctx) {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager)
+                    ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                int s = am.getLauncherLargeIconSize();
+                if (s > 0) {
+                    return s;
+                }
+            }
+        } catch (Throwable ignored) {
+            // 取不到就用 192 兜底
+        }
+        return 192;
     }
 
     private static ShortcutInfo build(Context ctx, String id, int shortLabel,
@@ -80,19 +133,7 @@ public final class ShortcutSync {
      * 落在桌面上就比旁边的应用图标「小一截」。
      */
     public static android.graphics.Bitmap renderIcon(Context ctx, int resId) {
-        int size = 192;
-        try {
-            android.app.ActivityManager am = (android.app.ActivityManager)
-                    ctx.getSystemService(Context.ACTIVITY_SERVICE);
-            if (am != null) {
-                int s = am.getLauncherLargeIconSize();
-                if (s > 0) {
-                    size = s;
-                }
-            }
-        } catch (Throwable ignored) {
-            // 取不到就用 192 兜底
-        }
+        int size = iconSize(ctx);
         android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
                 size, size, android.graphics.Bitmap.Config.ARGB_8888);
         android.graphics.Canvas canvas = new android.graphics.Canvas(bmp);

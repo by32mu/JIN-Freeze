@@ -6937,6 +6937,17 @@ public class FreezeListActivity extends BaseActivity {
         row.addView(left, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        // 右侧：开关型（已开启 / 已关闭）直接画滑块，跟组件页那个同款；其余仍是状态文字 + ›
+        if (isOnOffText(value)) {
+            View sw = okSwitchView(value.trim().startsWith("已开启"));
+            sw.setTag("ok_switch");
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 30), Ui.dp(this, 14));
+            slp.leftMargin = Ui.dp(this, 10);
+            row.addView(sw, slp);
+            row.setTag("ok_row");
+            return row;
+        }
         // 右侧状态文字 + 箭头
         if (value != null && !value.isEmpty()) {
             TextView v = new TextView(this);
@@ -7019,8 +7030,77 @@ public class FreezeListActivity extends BaseActivity {
         okSetValue(row, text, null);
     }
 
+    /**
+     * 状态值是不是纯开关语义（已开启 / 已关闭）：是就把右侧做成滑块，不再写文字。
+     * 带前缀或后缀的（「· 当前方式：暂停」「已开启 · 3 项」）仍按文字显示。
+     */
+    private static boolean isOnOffText(String value) {
+        if (value == null) {
+            return false;
+        }
+        String t = value.trim();
+        return "已开启".equals(t) || "已关闭".equals(t);
+    }
+
+    /**
+     * 设置页的滑块开关：横向圆角轨道 + 白色圆钮，取自组件管理页的同一套画法与尺寸
+     * （40×22dp、圆钮直径 18dp、边距 2dp）。开=主题蓝、钮靠右；关=浅灰、钮靠左。
+     */
+    private View okSwitchView(boolean on) {
+        final int h = Ui.dp(this, 14);
+        FrameLayout track = new FrameLayout(this);
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(h / 2f);
+        bg.setColor(on ? Ui.color(this, R.color.blue) : 0xFFC6C9CE);
+        track.setBackground(bg);
+
+        View knob = new View(this);
+        android.graphics.drawable.GradientDrawable kb =
+                new android.graphics.drawable.GradientDrawable();
+        kb.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        kb.setColor(0xFFFFFFFF);
+        knob.setBackground(kb);
+
+        int size = h - Ui.dp(this, 4);
+        FrameLayout.LayoutParams klp = new FrameLayout.LayoutParams(size, size);
+        klp.gravity = Gravity.CENTER_VERTICAL | (on ? Gravity.END : Gravity.START);
+        int edge = Ui.dp(this, 2);
+        klp.leftMargin = edge;
+        klp.rightMargin = edge;
+        track.addView(knob, klp);
+        return track;
+    }
+
+    /** 原地翻转已有滑块（不重建行）：只改轨道颜色与圆钮靠向。 */
+    private void okSetSwitch(View row, boolean on) {
+        View sw = okFindByTag(row, "ok_switch");
+        if (!(sw instanceof FrameLayout)) {
+            return;
+        }
+        FrameLayout track = (FrameLayout) sw;
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(Ui.dp(this, 14) / 2f);
+        bg.setColor(on ? Ui.color(this, R.color.blue) : 0xFFC6C9CE);
+        track.setBackground(bg);
+        if (track.getChildCount() > 0) {
+            View knob = track.getChildAt(0);
+            FrameLayout.LayoutParams klp = (FrameLayout.LayoutParams) knob.getLayoutParams();
+            klp.gravity = Gravity.CENTER_VERTICAL | (on ? Gravity.END : Gravity.START);
+            knob.setLayoutParams(klp);
+        }
+    }
+
     /** 原地更新 OK 行右侧状态文字与颜色（不重建行，无闪烁）。 */
     private void okSetValue(View row, String text, Integer color) {
+        // 这一行右侧是滑块：按「已开启 / 已关闭」翻转轨道，不写文字
+        if (isOnOffText(text) && okFindByTag(row, "ok_switch") != null) {
+            okSetSwitch(row, text.trim().startsWith("已开启"));
+            return;
+        }
         View v = okFindByTag(row, "ok_val");
         if (v instanceof TextView) {
             TextView tv = (TextView) v;
