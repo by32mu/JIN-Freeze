@@ -27609,14 +27609,28 @@ public class FreezeListActivity extends BaseActivity {
             barTopWin = loc[1];
         }
         int settingsTopWin = -1;
-        if (panelMode && settingsSurfaceRoot != null
+        // 全屏也要贴设置页卡片顶边：设置页卡片在「冻结列表」标题下方，比状态栏下沿低一截，
+        // 不跟它对齐的话关于凚/更新日志会高出这一段（2026-12-10 用户要求两者高度一致）。
+        // 必须取屏幕坐标：设置页那扇窗口自身带负的 y 偏移，用 getLocationInWindow 会少算这段偏移
+        // （实测宽 72px，弹窗就高出设置页一截）。
+        if (settingsSurfaceRoot != null
                 && settingsSurfaceRoot.getHeight() > 0
-                && settingsSurfaceRoot.getVisibility() == View.VISIBLE) {
+                && settingsSurfaceRoot.getVisibility() == View.VISIBLE
+                && settingsSurfaceRoot.isShown()) {
             int[] loc = new int[2];
-            settingsSurfaceRoot.getLocationInWindow(loc);
+            if (panelMode) {
+                // 半屏：沿用原来的窗口坐标口径，不引入任何变化
+                settingsSurfaceRoot.getLocationInWindow(loc);
+            } else {
+                // 全屏：设置页卡片在设置页那扇窗口里，窗口自身带 y 偏移，必须用屏幕坐标
+                settingsSurfaceRoot.getLocationOnScreen(loc);
+            }
             settingsTopWin = loc[1];
         }
-        int topLimit = settingsTopWin > 0 ? settingsTopWin : statusTop;
+        // 贴设置页卡片顶边时为 true：只有这种情况 dialogTopY 才是「屏幕坐标」，
+        // 其余（首启欢迎卡片里点开、设置页不在）沿用原来的窗口坐标口径
+        final boolean anchoredToSettings = settingsTopWin > 0;
+        int topLimit = anchoredToSettings ? settingsTopWin : statusTop;
         int availH = barTopWin - topLimit;
         final int dialogTopY = topLimit;
         if (availH <= Ui.dp(this, 200)) {
@@ -27650,9 +27664,13 @@ public class FreezeListActivity extends BaseActivity {
             android.view.WindowManager.LayoutParams lp = w.getAttributes();
             lp.width = widthPx + shadowPad * 2;
             lp.height = availH + shadowPad * 2;
-            // 顶部与设置页顶对齐（全屏即状态栏下沿），底部正好停在底栏上沿
+            // 顶部与设置页顶对齐（全屏即设置页卡片顶边），底部正好停在底栏上沿。
+            // dialogTopY 是屏幕坐标，而这扇 Dialog 窗口的原点在状态栏下方，lp.y 要按窗口坐标给，
+            // 所以贴设置页卡片顶边时（全屏）要先减掉一个状态栏高度；半屏与「设置页不在」的
+            // 场景沿用原来的窗口坐标口径，位置一点不动。
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            lp.y = dialogTopY - shadowPad;
+            lp.y = dialogTopY - shadowPad
+                    - (anchoredToSettings && !panelMode ? statusTop : 0);
             // 先整窗透明入座：等下面那轮"按真实底栏收高度"跑完、几何彻底定下来再显形。
             // 否则长内容的「更新日志」会先按高个子画出来、再一帧一帧收矮，看着就是弹一下。
             lp.alpha = 0f;
