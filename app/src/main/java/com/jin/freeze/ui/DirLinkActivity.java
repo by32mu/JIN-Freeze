@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.Process;
 import android.os.storage.StorageManager;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -159,6 +160,8 @@ public class DirLinkActivity extends JinPanelActivity {
             v.setTextIsSelectable(true);
         }
         v.setLineSpacing(Ui.dp(this, 2), 1f);
+        // 路径一律右对齐（用户口径 2026-12-11），与其它二级页的值在同一右侧竖线上
+        v.setGravity(Gravity.END);
         LinearLayout.LayoutParams vl = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         vl.leftMargin = Ui.dp(this, 8);

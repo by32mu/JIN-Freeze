@@ -265,6 +265,41 @@ public abstract class JinPanelActivity extends BaseActivity {
         }
     }
 
+    /**
+     * 右上角只留搜索（2026-12-11 用户口径：正在运行 / 耗电审计首页把 X 去掉、放大镜顶到最右）。
+     * 关闭仍有底部「返回」、点遮罩、系统返回键三条路，不靠这个叉。
+     */
+    /**
+     * 标题左边缘对齐内容（2026-12-11 用户口径：正在运行 / 耗电审计的标题、统计行都要和
+     * 下面的筛选胶囊、列表图标落在同一条竖线上）。布局里标题行默认 18dp，内容区 14dp。
+     */
+    protected void alignPanelTitleToContent() {
+        if (panelTitle == null) {
+            return;
+        }
+        // 标题行容器自带 paddingStart=18dp，标题自己再设 14dp 会叠成 32dp，
+        // 比正文的 14dp 偏右 18dp（2026-12-11 用户反馈「标题没对齐下面小灰字」）。
+        // 正确做法：容器起始内边距清 0，标题只用 14dp，落在正文那条竖线上。
+        if (panelTitle.getParent() instanceof View) {
+            View row = (View) panelTitle.getParent();
+            row.setPadding(0, row.getPaddingTop(), row.getPaddingRight(), row.getPaddingBottom());
+        }
+        panelTitle.setPadding(Ui.dp(this, 14), panelTitle.getPaddingTop(),
+                panelTitle.getPaddingRight(), panelTitle.getPaddingBottom());
+    }
+
+    /** 面板是否真的显示着：被详情卡顶掉（INVISIBLE）时页面不该继续采数据。 */
+    protected boolean panelShown() {
+        return panel != null && panel.getVisibility() == View.VISIBLE;
+    }
+
+    protected void hidePanelClose() {
+        View close = findViewById(R.id.panel_close);
+        if (close != null) {
+            close.setVisibility(View.GONE);
+        }
+    }
+
     /** 子类在这里填充面板内容（在 onCreate 末尾调用一次）。 */
     protected abstract void buildPanel(LinearLayout body);
 
@@ -319,6 +354,93 @@ public abstract class JinPanelActivity extends BaseActivity {
         body.addView(note, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return note;
+    }
+
+    /**
+     * 详情卡头部（2026-12-11）：logo + 名称 + 包名，右侧可带一组圆形操作图标（与 logo 同一水平线）。
+     * 左边缘不留额外缩进，和卡片里的内容行对齐（用户口径：以 logo 左边缘为准）。
+     */
+    protected LinearLayout addDetailHeader(LinearLayout body, String pkg, CharSequence label,
+                                           android.graphics.drawable.Drawable logo,
+                                           View... cornerActions) {
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), 0, Ui.dp(this, 2));
+
+        android.widget.ImageView icon = new android.widget.ImageView(this);
+        android.graphics.drawable.Drawable d = logo;
+        if (d == null && !android.text.TextUtils.isEmpty(pkg)) {
+            try {
+                d = getPackageManager().getApplicationIcon(pkg);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (d != null) {
+            icon.setImageDrawable(d);
+            // 与列表行同一套真裁切圆角：透明底，不给图标加白卡片
+            android.graphics.drawable.GradientDrawable round =
+                    new android.graphics.drawable.GradientDrawable();
+            round.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            round.setColor(0x00000000);
+            round.setCornerRadius(Math.max(Ui.dp(this, 6), Ui.dp(this, 7)));
+            icon.setBackground(round);
+            icon.setClipToOutline(true);
+        }
+        head.addView(icon, new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tl.leftMargin = Ui.dp(this, 10);
+        CharSequence name = label == null || label.length() == 0 ? pkg : label;
+        TextView title = Ui.text(this, name == null ? "" : name.toString(), 14, Ui.TEXT_PRIMARY, true);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(title);
+        TextView sub = Ui.text(this, pkg == null ? "" : pkg, 11, Ui.TEXT_SECONDARY, false);
+        sub.setSingleLine(true);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        // 系统共享 uid 没有包名：整行收起，名称垂直居中，不留一行空白
+        if (pkg == null || pkg.length() == 0) {
+            sub.setVisibility(View.GONE);
+        }
+        texts.addView(sub);
+        head.addView(texts, tl);
+
+        if (cornerActions != null) {
+            for (View v : cornerActions) {
+                if (v == null) {
+                    continue;
+                }
+                LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                        Ui.dp(this, 34), Ui.dp(this, 34));
+                vlp.leftMargin = Ui.dp(this, 8);
+                head.addView(v, vlp);
+            }
+        }
+        body.addView(head);
+        return head;
+    }
+
+    /** 详情卡右上角的圆形操作图标：与设置页行首图标同款圆底，图标 16dp。 */
+    protected View cornerIcon(int iconRes, final Runnable onClick) {
+        android.widget.FrameLayout f = new android.widget.FrameLayout(this);
+        f.setBackground(Ui.okBadgeBg(this));
+        android.widget.ImageView iv = new android.widget.ImageView(this);
+        iv.setImageResource(iconRes);
+        iv.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.okBadgeIconColor(this)));
+        iv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        f.addView(iv, new android.widget.FrameLayout.LayoutParams(
+                Ui.dp(this, 16), Ui.dp(this, 16), Gravity.CENTER));
+        f.setClickable(true);
+        f.setOnClickListener(v -> {
+            if (onClick != null) {
+                onClick.run();
+            }
+        });
+        return f;
     }
 
     /** 给头部灰字填内容：有字才占位，空串整行收起，行距和没这行时一样。 */

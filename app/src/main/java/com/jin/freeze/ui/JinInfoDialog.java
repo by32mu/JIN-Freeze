@@ -55,7 +55,9 @@ public final class JinInfoDialog {
 
     private static Dialog show(Context c, LinearLayout card, boolean panelSized,
                                Action... actions) {
-        int pad = Ui.dp(c, 18);
+        // 与页面卡片同尺寸时用页面自己的内边距（page 内容区左右 14dp），
+        // 内容左边缘才和「应用管理-应用详情」那一页逐像素对齐；关于凚这类老路径仍是 18dp
+        int pad = Ui.dp(c, panelSized ? 14 : 18);
         int screenW = c.getResources().getDisplayMetrics().widthPixels;
         int screenH = c.getResources().getDisplayMetrics().heightPixels;
         // 与页面卡片同尺寸时不要另算一遍宽度：屏幕宽/密度两边口径可能不同（差一个导航栏、

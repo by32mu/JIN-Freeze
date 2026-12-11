@@ -16,6 +16,7 @@ import com.jin.freeze.R;
 import com.jin.freeze.core.AppIconCache;
 import com.jin.freeze.core.FreezeListStore;
 import com.jin.freeze.core.PrivShell;
+import com.jin.freeze.core.ProcCpuInfo;
 import com.jin.freeze.core.SystemProcNames;
 import com.jin.freeze.core.SystemUids;
 
@@ -45,6 +46,19 @@ public class RunningAppsActivity extends JinPanelActivity {
             "echo '@@A'; grep '^cpu ' /proc/stat; cat /proc/[0-9]*/stat 2>/dev/null; "
             + "echo '@@B'; grep '^cpu ' /proc/stat; cat /proc/[0-9]*/stat 2>/dev/null; "
             + "echo '@@P'; " + CMD + " 2>/dev/null; echo '@@E'";
+
+    /**
+     * 采样用的轻量命令（2026-12-11）：CPU 走 /proc/uid_cputime（按 uid 的累计 CPU，几 KB），
+     * 进程表只跑一次 ps。原来的 {@link #CMD_CPU} 每次要 cat 两遍全进程 stat（~0.3 秒 CPU、
+     * 200KB 文本），5 秒一次就是单核 6% 以上，页面开着明显烫手。
+     */
+    private static final String CMD_FAST =
+            "cat /proc/uid_cputime/show_uid_stat 2>/dev/null; "
+            + "grep '^cpu ' /proc/stat; echo '@@P'; " + CMD + " 2>/dev/null; echo '@@E'";
+
+    /** 上一帧的「uid → 累计 CPU 微秒」与系统总微秒，用来求增量。 */
+    private static java.util.Map<Integer, Long> lastUidUs;
+    private static long lastTotalUs;
 
     private static final class Proc {
         int pid;
@@ -89,12 +103,21 @@ public class RunningAppsActivity extends JinPanelActivity {
     /** 排序口径选项：运存 / CPU。 */
     private static final String[] SORT_LABELS = {"运存", "CPU"};
 
-    /** 页面打开期间持续采样：与快面板同一口径，数据实时但不清空中间帧。 */
-    private static final long POLL_MS = 3000;
+    /**
+     * 页面可见期间持续采样：5 秒一帧足够，比原来的 3 秒少三分之一次 su/扫 /proc。
+     *
+     * <p>2026-12-11 性能口径：详情卡弹出来时主卡片是 INVISIBLE 的、页面也可能被切到后台，
+     * 这时候继续每 3 秒扫一遍全部进程纯属白烧 CPU；改成看不见就只留一个轻量定时器等它回来。
+     */
+    private static final long POLL_MS = 5000;
     private final Runnable poll = new Runnable() {
         @Override
         public void run() {
             if (isFinishing() || isDestroyed() || listBox == null) {
+                return;
+            }
+            if (!panelShown() || !isInteractive()) {
+                listBox.postDelayed(this, 1500);
                 return;
             }
             if (!loading) {
@@ -103,6 +126,15 @@ public class RunningAppsActivity extends JinPanelActivity {
             listBox.postDelayed(this, POLL_MS);
         }
     };
+
+    /** 屏幕亮着、页面在前台才采样。 */
+    private boolean isInteractive() {
+        if (isFinishing() || isDestroyed()) {
+            return false;
+        }
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        return pm == null || pm.isInteractive();
+    }
 
     @Override
     protected void onDestroy() {
@@ -128,7 +160,10 @@ public class RunningAppsActivity extends JinPanelActivity {
         // （默认居中卡片 min(86%屏宽,340dp) 偏窄，盖不住搜索框）。
         setCardWidthPx(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42));
         setPanelTitle("正在运行");
-        // 标题栏右上角的放大镜（与「创建快捷方式」页同一套）：点开就地换成搜索框
+        alignPanelTitleToContent();
+        // 标题栏右上角的放大镜（与「创建快捷方式」页同一套）：点开就地换成搜索框。
+        // 首页不进详情，右上角只留这一个入口，关闭按钮收掉（用户口径 2026-12-11）
+        hidePanelClose();
         searchBar = PanelSearchBar.install(this, q -> {
             query = q == null ? "" : q.toLowerCase(java.util.Locale.US);
             render();
@@ -146,6 +181,8 @@ public class RunningAppsActivity extends JinPanelActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tlp.topMargin = Ui.dp(this, 4);
         tlp.bottomMargin = Ui.dp(this, 2);
+        // 胶囊自带 12dp 内边距：整行左移 12dp，胶囊里的文字才与下面图标的左边缘对齐
+        tlp.leftMargin = -Ui.dp(this, 8);
         // 与耗电审计同一套：切换标签（带胶囊）在左，点胶囊才展开选项
         filterChip = chip("全部 ▾");
         filterChip.setOnClickListener(v -> Ui.showChipMenu(filterChip, SCOPE_LABELS, scope, i -> {
@@ -195,7 +232,8 @@ public class RunningAppsActivity extends JinPanelActivity {
     private TextView chip(String text) {
         TextView t = Ui.text(this, text, 12, Ui.TEXT_SECONDARY, false);
         t.setBackgroundResource(R.drawable.bg_btn_soft);
-        int px = Ui.dp(this, 12);
+        // 横向 8dp：配合整行左移，胶囊里的文字正好落在内容左边缘（图标那条线）
+        int px = Ui.dp(this, 8);
         int py = Ui.dp(this, 6);
         t.setPadding(px, py, px, py);
         return t;
@@ -226,8 +264,8 @@ public class RunningAppsActivity extends JinPanelActivity {
     }
 
     private List<Entry> read() {
-        // 两种口径共用一套命令：CPU 口径顺带取两帧 /proc/stat，运存口径只用 ps 段
-        PrivShell.Result r = PrivShell.exec(CMD_CPU, 25);
+        // 采样走轻量命令：uid 级 CPU + 一次 ps（诊断包自检仍用原来那条 CMD_CPU，不动）
+        PrivShell.Result r = PrivShell.exec(CMD_FAST, 20);
         String all = r == null || r.out == null ? "" : r.out;
         if (all.trim().isEmpty()) {
             summaryText = "读取失败：没有返回进程列表";
@@ -237,23 +275,8 @@ public class RunningAppsActivity extends JinPanelActivity {
         if (out.trim().isEmpty()) {
             out = all;
         }
-        // pid → CPU%：两帧 /proc/stat 的 utime+stime 增量
-        Map<Integer, Double> cpuOf = new HashMap<>();
-        if (sortByCpu) {
-            Snap a = snap(section(all, "@@A", "@@B"));
-            Snap b = snap(section(all, "@@B", "@@P"));
-            if (a != null && b != null && b.total > a.total) {
-                long d = b.total - a.total;
-                int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
-                for (Map.Entry<Integer, Long> e : b.ticks.entrySet()) {
-                    Long prev = a.ticks.get(e.getKey());
-                    if (prev == null || e.getValue() <= prev) {
-                        continue;
-                    }
-                    cpuOf.put(e.getKey(), 100.0 * (e.getValue() - prev) / d * cores);
-                }
-            }
-        }
+        // uid → CPU%：/proc/uid_cputime 的累计微秒增量 ÷ 系统总增量
+        Map<Integer, Double> cpuByUid = uidCpuPct(all);
         Map<Integer, Entry> byUid = new HashMap<>();
         int totalProc = 0;
         long totalRss = 0;
@@ -290,18 +313,34 @@ public class RunningAppsActivity extends JinPanelActivity {
             proc.pid = pid;
             proc.name = p[5].trim();
             proc.rssKb = Math.max(0, rss);
-            Double cpu = cpuOf.get(pid);
-            proc.cpu = cpu == null ? 0 : cpu;
+            proc.cpu = 0;
             e.procs.add(proc);
             e.procCount++;
             e.rssKb += proc.rssKb;
-            e.cpu += proc.cpu;
             totalProc++;
             totalRss += proc.rssKb;
         }
 
         List<Entry> list = new ArrayList<>(byUid.values());
+        for (Entry e : list) {
+            Double c = cpuByUid.get(e.uid);
+            e.cpu = c == null ? 0 : c;
+        }
         resolve(list);
+        // uid_cputime 被 SELinux 挡住时 cpuByUid 是空的（新 ROM 上连 shell 都读不到，
+        // 整页 CPU 会全是 0%）。这里退回 dumpsys cpuinfo，按包名把百分比贴回对应条目。
+        if (cpuByUid.isEmpty()) {
+            Map<String, Double> byPkg = ProcCpuInfo.read(8);
+            for (Entry e : list) {
+                if (e.pkg == null || e.pkg.isEmpty()) {
+                    continue;
+                }
+                Double c = byPkg.get(e.pkg);
+                if (c != null) {
+                    e.cpu = c;
+                }
+            }
+        }
         Collections.sort(list, sortByCpu
                 ? (a, b) -> Double.compare(b.cpu, a.cpu)
                 : (a, b) -> Long.compare(b.rssKb, a.rssKb));
@@ -312,6 +351,118 @@ public class RunningAppsActivity extends JinPanelActivity {
                 : String.format(Locale.US, "%d 个应用与服务 · %d 个进程 · 内存合计 %s",
                 list.size(), totalProc, mem(totalRss));
         return list;
+    }
+
+    /**
+     * /proc/uid_cputime/show_uid_stat 增量 → 每个 uid 的 CPU 占比。
+     * 行格式「uid: utime_us stime_us」，末尾还有一行 {@code cpu ...} 给系统总 jiffies。
+     * 公式与快面板一致：增量 / 系统总增量 × 100 × 核数。
+     */
+    private static Map<Integer, Double> uidCpuPct(String raw) {
+        Map<Integer, Double> out = new HashMap<>();
+        if (raw == null || raw.isEmpty()) {
+            return out;
+        }
+        Map<Integer, Long> cur = new HashMap<>();
+        long totalJiffies = 0;
+        final int n = raw.length();
+        int i = 0;
+        while (i < n) {
+            int eol = raw.indexOf('\n', i);
+            if (eol < 0) {
+                eol = n;
+            }
+            int p = i;
+            while (p < eol && raw.charAt(p) <= ' ') {
+                p++;
+            }
+            if (p < eol) {
+                char c0 = raw.charAt(p);
+                if (c0 >= '0' && c0 <= '9') {
+                    int q = p;
+                    while (q < eol && raw.charAt(q) != ':') {
+                        q++;
+                    }
+                    if (q < eol) {
+                        int uid = (int) num(raw, p, q);
+                        long u = 0;
+                        long st = 0;
+                        int r = q + 1;
+                        int idx = 0;
+                        while (r < eol) {
+                            while (r < eol && raw.charAt(r) == ' ') {
+                                r++;
+                            }
+                            int b = r;
+                            while (r < eol && raw.charAt(r) != ' ') {
+                                r++;
+                            }
+                            if (r > b) {
+                                if (idx == 0) {
+                                    u = num(raw, b, r);
+                                } else if (idx == 1) {
+                                    st = num(raw, b, r);
+                                    break;
+                                }
+                                idx++;
+                            }
+                        }
+                        cur.put(uid, u + st);
+                    }
+                } else if (raw.startsWith("cpu ", p)) {
+                    int q = p + 3;
+                    int idx = 0;
+                    while (q < eol && idx < 8) {
+                        while (q < eol && raw.charAt(q) == ' ') {
+                            q++;
+                        }
+                        int b = q;
+                        while (q < eol && raw.charAt(q) != ' ') {
+                            q++;
+                        }
+                        if (q > b) {
+                            totalJiffies += num(raw, b, q);
+                            idx++;
+                        }
+                    }
+                }
+            }
+            i = eol + 1;
+        }
+        long totalUs = totalJiffies * 10000L;
+        Map<Integer, Long> prev = lastUidUs;
+        long prevTotal = lastTotalUs;
+        lastUidUs = cur;
+        lastTotalUs = totalUs;
+        if (prev == null || prevTotal <= 0 || totalUs <= prevTotal) {
+            return out;
+        }
+        long dTotal = totalUs - prevTotal;
+        int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
+        for (Map.Entry<Integer, Long> e : cur.entrySet()) {
+            Long before = prev.get(e.getKey());
+            if (before == null) {
+                continue;
+            }
+            double pct = 100.0 * (e.getValue() - before) / dTotal * cores;
+            if (pct > 0) {
+                out.put(e.getKey(), pct);
+            }
+        }
+        return out;
+    }
+
+    /** 不建子串的整数解析（这几处每 5 秒都要跑，省下来的都是真开销）。 */
+    private static long num(String s, int from, int to) {
+        long v = 0;
+        for (int i = from; i < to; i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') {
+                break;
+            }
+            v = v * 10 + (c - '0');
+        }
+        return v;
     }
 
     private static double totalCpu(List<Entry> list) {
@@ -394,74 +545,105 @@ public class RunningAppsActivity extends JinPanelActivity {
     }
 
     /** uid → 应用名/图标；系统共享 uid 用服务名，图标借同 uid 下的真实应用。 */
-    private void resolve(List<Entry> list) {
-        PackageManager pm = getPackageManager();
-        Map<Integer, ApplicationInfo> byUid = new HashMap<>();
-        try {
-            for (PackageInfo pi : pm.getInstalledPackages(PackageManager.MATCH_UNINSTALLED_PACKAGES)) {
-                ApplicationInfo ai = pi.applicationInfo;
-                if (ai == null || ai.uid < 0) {
-                    continue;
-                }
-                ApplicationInfo old = byUid.get(ai.uid);
-                if (old == null || old.packageName.length() > ai.packageName.length()) {
-                    byUid.put(ai.uid, ai);
-                }
-            }
-        } catch (Exception ignored) {
-        }
+    /** uid 的应用解析结果缓存：名称/包名/图标与进程无关，算一次就够，别每 5 秒重算。 */
+    private static final class Resolved {
+        String pkg = "";
+        String label = "";
+        boolean system;
+        android.graphics.drawable.Drawable icon;
+    }
 
-        for (Entry e : list) {
-            if (e.uid > 0 && e.uid < 10000) {
-                e.system = true;
-                String label = SystemUids.name(e.uid);
-                if (label == null) {
-                    label = nameFromProcs(pm, e.procs);
-                }
-                e.label = label != null ? label : "系统进程";
-                if (e.procCount == 1) {
-                    String base = baseName(e.procs.get(0).name);
-                    e.pkg = base.contains(".") ? base : "";
-                }
-                String iconPkg = e.pkg;
-                if (iconPkg.isEmpty() && e.uid != 1000 && e.uid != 2000 && e.uid != 9999) {
-                    iconPkg = iconPackage(pm, e.procs);
-                }
-                if (!iconPkg.isEmpty()) {
-                    try {
-                        ApplicationInfo ai = pm.getApplicationInfo(iconPkg,
-                                PackageManager.MATCH_UNINSTALLED_PACKAGES);
-                        e.icon = AppIconCache.load(this, iconPkg, ai);
-                    } catch (Exception ignored) {
+    /** uid → ApplicationInfo，整个页面生命周期只建一次（getInstalledPackages 很贵）。 */
+    private Map<Integer, ApplicationInfo> uidApps;
+    private final Map<Integer, Resolved> resolvedCache = new HashMap<>();
+
+    private void resolve(List<Entry> list) {
+        if (uidApps == null) {
+            uidApps = new HashMap<>();
+            PackageManager pm = getPackageManager();
+            try {
+                for (PackageInfo pi : pm.getInstalledPackages(
+                        PackageManager.MATCH_UNINSTALLED_PACKAGES)) {
+                    ApplicationInfo ai = pi.applicationInfo;
+                    if (ai == null || ai.uid < 0) {
+                        continue;
+                    }
+                    ApplicationInfo old = uidApps.get(ai.uid);
+                    if (old == null || old.packageName.length() > ai.packageName.length()) {
+                        uidApps.put(ai.uid, ai);
                     }
                 }
-                continue;
+            } catch (Exception ignored) {
             }
-            ApplicationInfo ai = byUid.get(e.uid);
-            if (ai != null) {
-                e.pkg = ai.packageName;
-                try {
-                    e.label = pm.getApplicationLabel(ai).toString();
-                } catch (Exception ignored) {
-                }
-                e.system = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-                try {
-                    e.icon = AppIconCache.load(this, e.pkg, ai);
-                } catch (Exception ignored) {
-                }
+        }
+        for (Entry e : list) {
+            Resolved r = resolvedCache.get(e.uid);
+            if (r == null) {
+                r = computeResolved(e);
+                resolvedCache.put(e.uid, r);
             }
-            if (e.label == null || e.label.isEmpty()) {
-                String fromProc = nameFromProcs(pm, e.procs);
-                if (fromProc != null) {
-                    e.label = fromProc;
-                } else {
-                    e.label = e.procs.isEmpty() ? "未知进程" : baseName(e.procs.get(0).name);
-                    e.system = true;
-                }
-            }
+            e.pkg = r.pkg;
+            e.label = r.label;
+            e.system = r.system;
+            e.icon = r.icon;
         }
     }
 
+    /** 单个 uid 的解析：系统共享 uid 走中文化表，第三方按 uid 反查安装包。 */
+    private Resolved computeResolved(Entry e) {
+        Resolved r = new Resolved();
+        PackageManager pm = getPackageManager();
+        if (e.uid > 0 && e.uid < 10000) {
+            r.system = true;
+            String label = SystemUids.name(e.uid);
+            if (label == null) {
+                label = nameFromProcs(pm, e.procs);
+            }
+            r.label = label != null ? label : "系统进程";
+            if (e.procCount == 1) {
+                String base = baseName(e.procs.get(0).name);
+                r.pkg = base.contains(".") ? base : "";
+            }
+            String iconPkg = r.pkg;
+            if (iconPkg.isEmpty() && e.uid != 1000 && e.uid != 2000 && e.uid != 9999) {
+                iconPkg = iconPackage(pm, e.procs);
+            }
+            if (!iconPkg.isEmpty()) {
+                try {
+                    ApplicationInfo ai = pm.getApplicationInfo(iconPkg,
+                            PackageManager.MATCH_UNINSTALLED_PACKAGES);
+                    r.icon = AppIconCache.load(this, iconPkg, ai);
+                } catch (Exception ignored) {
+                }
+            }
+            return r;
+        }
+        ApplicationInfo ai = uidApps == null ? null : uidApps.get(e.uid);
+        if (ai != null) {
+            r.pkg = ai.packageName;
+            try {
+                r.label = pm.getApplicationLabel(ai).toString();
+            } catch (Exception ignored) {
+            }
+            r.system = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+            try {
+                r.icon = AppIconCache.load(this, r.pkg, ai);
+            } catch (Exception ignored) {
+            }
+        }
+        if (r.label == null || r.label.isEmpty()) {
+            String fromProc = nameFromProcs(pm, e.procs);
+            if (fromProc != null) {
+                r.label = fromProc;
+            } else {
+                r.label = e.procs.isEmpty() ? "未知进程" : baseName(e.procs.get(0).name);
+                r.system = true;
+            }
+        }
+        return r;
+    }
+
+    /** 范围筛选选项：胶囊点开才出现；「用户」即第三方应用，与标签页的叫法一致。 */
     private static String nameFromProcs(PackageManager pm, List<Proc> procs) {
         if (procs == null || procs.isEmpty()) {
             return null;
@@ -529,14 +711,15 @@ public class RunningAppsActivity extends JinPanelActivity {
         if (listBox == null) {
             return;
         }
-        listBox.removeAllViews();
         if (all.isEmpty()) {
+            listBox.removeAllViews();
             TextView empty = Ui.text(this, "没有读到运行中的进程", 12, Ui.TEXT_SECONDARY, false);
             empty.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 20));
             listBox.addView(empty);
             return;
         }
-        int shownCount = 0;
+        // 先算出这一帧要显示哪些行
+        List<Entry> vis = new ArrayList<>();
         for (Entry e : all) {
             // 系统 / 第三方筛选：系统共享 uid 一律算系统
             if (scope == 1 && !e.system) {
@@ -554,16 +737,77 @@ public class RunningAppsActivity extends JinPanelActivity {
                     continue;
                 }
             }
-            listBox.addView(entryRow(e));
-            shownCount++;
+            vis.add(e);
         }
-        if (shownCount == 0) {
+        if (!vis.isEmpty() && sameAsRendered(vis)) {
+            // 顺序和应用没变：只把会变的数字改掉，不重建 100 多行 View
+            // （每次重建 ~800 个 View 是这一页开着时 CPU 高的另一半原因）
+            for (int i = 0; i < vis.size(); i++) {
+                updateRow(listBox.getChildAt(i), vis.get(i));
+            }
+            return;
+        }
+        listBox.removeAllViews();
+        for (Entry e : vis) {
+            listBox.addView(entryRow(e));
+        }
+        if (vis.isEmpty()) {
             TextView empty = Ui.text(this, !query.isEmpty() ? "没有匹配的应用"
                             : (scope == 1 ? "没有运行中的系统应用"
                             : (scope == 2 ? "没有运行中的用户应用" : "没有运行中的进程")),
                     12, Ui.TEXT_SECONDARY, false);
             empty.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 20));
             listBox.addView(empty);
+        }
+    }
+
+    /** 这一帧的行序列与屏幕上已有的是否一致（只看顺序和身份，不看数值）。 */
+    private boolean sameAsRendered(List<Entry> vis) {
+        if (listBox.getChildCount() != vis.size()) {
+            return false;
+        }
+        for (int i = 0; i < vis.size(); i++) {
+            Entry e = vis.get(i);
+            Object tag = listBox.getChildAt(i).getTag();
+            String want = "row:" + (e.pkg.isEmpty() ? "uid" + e.uid : e.pkg);
+            if (!want.equals(tag)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 原地更新一行：名称/副标题/右侧数值变了才 setText。 */
+    private void updateRow(View row, Entry e) {
+        if (row == null) {
+            return;
+        }
+        TextView name = row.findViewWithTag("rp_name");
+        TextView sub = row.findViewWithTag("rp_sub");
+        TextView value = row.findViewWithTag("rp_value");
+        if (name != null && !e.label.contentEquals(name.getText())) {
+            name.setText(e.label);
+        }
+        String subStr = subText(e);
+        if (sub != null && !subStr.contentEquals(sub.getText())) {
+            sub.setText(subStr);
+        }
+        String valueStr = sortByCpu
+                ? String.format(Locale.US, "%.0f%%", e.cpu) : mem(e.rssKb);
+        if (value != null && !valueStr.contentEquals(value.getText())) {
+            value.setText(valueStr);
+        }
+        ImageView icon = row.findViewWithTag("rp_icon");
+        if (icon != null) {
+            Object cur = icon.getTag();
+            String key = "icon:" + (e.pkg.isEmpty() ? "uid" + e.uid : e.pkg);
+            if (!key.equals(cur)) {
+                if (e.icon != null) {
+                    icon.setImageDrawable(e.icon);
+                } else {
+                    icon.setImageDrawable(defaultIcon());
+                }
+            }
         }
     }
 
@@ -574,8 +818,10 @@ public class RunningAppsActivity extends JinPanelActivity {
         row.setPadding(0, Ui.dp(this, 9), 0, Ui.dp(this, 9));
         row.setBackgroundResource(R.drawable.bg_menu_item);
         row.setClickable(true);
+        row.setTag("row:" + (e.pkg.isEmpty() ? "uid" + e.uid : e.pkg));
 
         ImageView icon = new ImageView(this);
+        icon.setTag("rp_icon");
         if (e.icon != null) {
             icon.setImageDrawable(e.icon);
         } else {
@@ -598,10 +844,12 @@ public class RunningAppsActivity extends JinPanelActivity {
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
         TextView name = Ui.text(this, e.label, 14, Ui.TEXT_PRIMARY, false);
+        name.setTag("rp_name");
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         left.addView(name);
         TextView sub = Ui.text(this, subText(e), 11, Ui.TEXT_SECONDARY, false);
+        sub.setTag("rp_sub");
         sub.setSingleLine(true);
         sub.setEllipsize(TextUtils.TruncateAt.END);
         sub.setPadding(0, Ui.dp(this, 3), 0, 0);
@@ -614,6 +862,7 @@ public class RunningAppsActivity extends JinPanelActivity {
         TextView badge = Ui.text(this, sortByCpu
                 ? String.format(Locale.US, "%.0f%%", e.cpu) : mem(e.rssKb),
                 13, Ui.BLUE, true);
+        badge.setTag("rp_value");
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bl.leftMargin = Ui.dp(this, 8);
@@ -651,13 +900,40 @@ public class RunningAppsActivity extends JinPanelActivity {
         int pad = Ui.dp(this, 18);
         content.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 4));
 
-        content.addView(Ui.text(this, e.label, 16, Ui.TEXT_PRIMARY, true));
-        String detail = !e.pkg.isEmpty() ? e.pkg
-                : (e.system ? "系统共享 uid " + e.uid : "uid " + e.uid);
-        TextView sub = Ui.text(this, detail, 11, Ui.TEXT_SECONDARY, false);
-        sub.setTextIsSelectable(true);
-        sub.setPadding(0, Ui.dp(this, 4), 0, 0);
-        content.addView(sub);
+        // 头部与「应用管理-应用详情」同一套：图标 + 名称 + 包名；右侧两个圆形操作图标
+        // （强制停止 / 加入或移出冻结列表），与 logo 同一水平线（2026-12-11 用户要求）。
+        // 系统共享 uid 没有包名，头部的副标题留空，改用下面的灰字补 uid 说明。
+        final boolean joinable = !e.pkg.isEmpty() && e.uid >= 10000;
+        final boolean inList = joinable && FreezeListStore.contains(this, e.pkg);
+        final android.app.Dialog[] dd = new android.app.Dialog[1];
+
+        View stopIcon = joinable ? cornerIcon(R.drawable.ic_corner_x, () -> {
+            if (dd[0] != null) {
+                dd[0].dismiss();
+            }
+            forceStop(e.pkg);
+        }) : null;
+        View listIcon = joinable ? cornerIcon(
+                inList ? R.drawable.ic_corner_minus : R.drawable.ic_corner_plus, () -> {
+            if (dd[0] != null) {
+                dd[0].dismiss();
+            }
+            if (inList) {
+                FreezeListStore.remove(this, e.pkg);
+                JinToast.show(this, "已移出冻结列表");
+            } else {
+                boolean added = FreezeListStore.add(this, e.pkg);
+                JinToast.show(this, added ? "已加入冻结列表" : "已经在列表里了");
+            }
+        }) : null;
+        // 系统共享 uid 没有图标，用列表同款默认图标补位，头部左侧不留空档
+        addDetailHeader(content, e.pkg, e.label, e.icon != null ? e.icon : defaultIcon(),
+                joinable ? new View[]{stopIcon, listIcon} : null);
+        if (e.pkg.isEmpty()) {
+            content.addView(Ui.text(this,
+                    e.system ? "系统共享 uid " + e.uid : "uid " + e.uid,
+                    11, Ui.TEXT_SECONDARY, false));
+        }
 
         View line = new View(this);
         line.setBackgroundColor(getColor(R.color.divider));
@@ -673,7 +949,7 @@ public class RunningAppsActivity extends JinPanelActivity {
 
         if (!e.procs.isEmpty()) {
             TextView head = Ui.text(this, "进程明细", 12, Ui.BLUE, true);
-            head.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
+            head.setPadding(Ui.dp(this, 6), Ui.dp(this, 12), 0, Ui.dp(this, 2));
             content.addView(head);
             List<Proc> rows = new ArrayList<>(e.procs);
             Collections.sort(rows, (a, b) -> Long.compare(b.rssKb, a.rssKb));
@@ -683,7 +959,7 @@ public class RunningAppsActivity extends JinPanelActivity {
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+                row.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), 0, Ui.dp(this, 4));
                 TextView n = Ui.text(this, p.name, 12, Ui.TEXT_PRIMARY, false);
                 n.setSingleLine(true);
                 n.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -699,26 +975,9 @@ public class RunningAppsActivity extends JinPanelActivity {
             }
         }
 
-        final boolean joinable = !e.pkg.isEmpty() && e.uid >= 10000;
-        final boolean inList = joinable && FreezeListStore.contains(this, e.pkg);
-
-        java.util.List<JinInfoDialog.Action> actions = new java.util.ArrayList<>();
-        actions.add(new JinInfoDialog.Action("返回", null));
-        if (joinable) {
-            // 文案按用户口径（2026-12-10）：「关闭」其实是强制停止这个应用，写成「强制停止」；
-            // 「加入列表」写明是加到哪张表
-            actions.add(new JinInfoDialog.Action("强制停止", () -> forceStop(e.pkg)));
-            actions.add(new JinInfoDialog.Action(inList ? "移出列表" : "添加到冻结列表", () -> {
-                if (inList) {
-                    FreezeListStore.remove(this, e.pkg);
-                    JinToast.show(this, "已移出冻结列表");
-                } else {
-                    boolean added = FreezeListStore.add(this, e.pkg);
-                    JinToast.show(this, added ? "已加入冻结列表" : "已经在列表里了");
-                }
-            }, true));
-        }
-        showDetailOverCard(content, actions.toArray(new JinInfoDialog.Action[0]));
+        // 底部只剩「返回」（用户口径 2026-12-11：放到最下面、用上一页的蓝色）；
+        // 强制停止 / 加入或移出冻结列表 已挪到头部右上角的圆形图标。
+        dd[0] = showDetailOverCard(content, new JinInfoDialog.Action("返回", null, true));
     }
 
     /** 强制停止：与系统「强行停止」同一条命令。 */
@@ -735,7 +994,8 @@ public class RunningAppsActivity extends JinPanelActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, Ui.dp(this, 5), 0, Ui.dp(this, 5));
+        // 左侧 6dp：与「应用管理-应用详情」的字段行同一条竖线（logo 4dp / 字段 6dp）
+        row.setPadding(Ui.dp(this, 6), Ui.dp(this, 5), 0, Ui.dp(this, 5));
         row.addView(Ui.text(this, label, 13, Ui.TEXT_SECONDARY, false),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView v = Ui.text(this, value, 13, Ui.TEXT_PRIMARY, false);

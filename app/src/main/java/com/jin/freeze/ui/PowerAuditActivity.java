@@ -146,12 +146,21 @@ public class PowerAuditActivity extends JinPanelActivity {
     private boolean loadedOnce;
     private long snapshotUptime;
 
-    /** 页面打开期间持续采样：与快面板同一口径，数据实时但不清空中间帧。 */
-    private static final long POLL_MS = 3000;
+    /**
+     * 页面可见期间持续采样：耗电审计读的是 dumpsys alarm + uid_cputime，很贵，
+     * 而数据本身是「自开机累计」，15 秒一帧完全够看（原来是 3 秒，等于每秒都在 dump 闹钟）。
+     *
+     * <p>详情卡弹出（主卡片 INVISIBLE）或熄屏时不再采样。
+     */
+    private static final long POLL_MS = 15000;
     private final Runnable poll = new Runnable() {
         @Override
         public void run() {
             if (isFinishing() || isDestroyed() || listBox == null) {
+                return;
+            }
+            if (!panelShown() || !isInteractive()) {
+                listBox.postDelayed(this, 2000);
                 return;
             }
             if (!loading) {
@@ -160,6 +169,15 @@ public class PowerAuditActivity extends JinPanelActivity {
             listBox.postDelayed(this, POLL_MS);
         }
     };
+
+    /** 屏幕亮着、页面在前台才采样。 */
+    private boolean isInteractive() {
+        if (isFinishing() || isDestroyed()) {
+            return false;
+        }
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        return pm == null || pm.isInteractive();
+    }
 
     @Override
     protected void onDestroy() {
@@ -184,7 +202,10 @@ public class PowerAuditActivity extends JinPanelActivity {
         // 卡片宽度与首页搜索框齐平（屏宽 - 42dp），与正在运行/应用详情等页面统一
         setCardWidthPx(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42));
         setPanelTitle("耗电审计");
-        // 标题栏右上角的放大镜（与「创建快捷方式」页同一套）：点开就地换成搜索框
+        alignPanelTitleToContent();
+        // 标题栏右上角的放大镜（与「创建快捷方式」页同一套）：点开就地换成搜索框。
+        // 首页不进详情，右上角只留这一个入口，关闭按钮收掉（用户口径 2026-12-11）
+        hidePanelClose();
         searchBar = PanelSearchBar.install(this, q -> {
             query = q == null ? "" : q.toLowerCase(Locale.US);
             render();
@@ -220,7 +241,8 @@ public class PowerAuditActivity extends JinPanelActivity {
         tools.addView(sortChip, slp);
 
         // 不用手动刷新：页面打开期间每 3 秒自动采一帧，右上角不再放「刷新」
-        body.addView(tools, lp(0, 0, 0, 4));
+        // 胶囊自带 8dp 内边距：整行左移 8dp，文字与下面图标左缘对齐
+        body.addView(tools, lp(-8, 0, 0, 4));
 
         emptyView = Ui.text(this, "", 12, Ui.TEXT_SECONDARY, false);
         emptyView.setGravity(Gravity.CENTER);
@@ -259,7 +281,8 @@ public class PowerAuditActivity extends JinPanelActivity {
     private TextView chip(String text) {
         TextView t = Ui.text(this, text, 12, Ui.TEXT_SECONDARY, false);
         t.setBackgroundResource(R.drawable.bg_btn_soft);
-        int px = Ui.dp(this, 12);
+        // 横向 8dp：配合整行左移，胶囊里的文字正好落在内容左边缘（图标那条线）
+        int px = Ui.dp(this, 8);
         int py = Ui.dp(this, 6);
         t.setPadding(px, py, px, py);
         return t;
@@ -875,10 +898,8 @@ public class PowerAuditActivity extends JinPanelActivity {
     private void showDetail(final Bill b) {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        // 与关于凚同款内容排版：标题居中、副标题居中、分隔线内缩
-        TextView name = Ui.text(this, b.label, 19, Ui.TEXT_PRIMARY, true);
-        name.setGravity(Gravity.CENTER);
-        content.addView(name, centeredLp(0, 0));
+        // 头部与「应用管理-应用详情」同一套：图标 + 名称 + 包名（2026-12-11 用户要求）。
+        // 系统共享 uid 没有包名，头部的副标题留空，改用下面的灰字补 uid 说明。
         String detail;
         if (!b.pkg.isEmpty()) {
             detail = b.pkg;
@@ -888,10 +909,35 @@ public class PowerAuditActivity extends JinPanelActivity {
         } else {
             detail = "系统共享 uid " + b.uid;
         }
-        TextView sub = Ui.text(this, detail, 11, Ui.TEXT_SECONDARY, false);
-        sub.setTextIsSelectable(true);
-        sub.setGravity(Gravity.CENTER);
-        content.addView(sub, centeredLp(2, 0));
+        // 只有真实应用（有包名、非共享系统 uid）才能强制停止 / 加入冻结名单
+        final boolean joinable = !b.pkg.isEmpty() && b.uid >= 10000;
+        final boolean inList = joinable && FreezeListStore.contains(this, b.pkg);
+        final android.app.Dialog[] dd = new android.app.Dialog[1];
+
+        View stopIcon = joinable ? cornerIcon(R.drawable.ic_corner_x, () -> {
+            if (dd[0] != null) {
+                dd[0].dismiss();
+            }
+            forceStop(b.pkg);
+        }) : null;
+        View listIcon = joinable ? cornerIcon(
+                inList ? R.drawable.ic_corner_minus : R.drawable.ic_corner_plus, () -> {
+            if (dd[0] != null) {
+                dd[0].dismiss();
+            }
+            if (inList) {
+                FreezeListStore.remove(this, b.pkg);
+                JinToast.show(this, "已移出冻结列表");
+            } else {
+                showAddDialog(b);
+            }
+        }) : null;
+        // 系统共享 uid 没有图标，用列表同款默认图标补位，头部左侧不留空档
+        addDetailHeader(content, b.pkg, b.label, b.icon != null ? b.icon : defaultIcon(),
+                joinable ? new View[]{stopIcon, listIcon} : null);
+        if (b.pkg.isEmpty()) {
+            content.addView(Ui.text(this, detail, 11, Ui.TEXT_SECONDARY, false));
+        }
 
         View line = new View(this);
         line.setBackgroundColor(getColor(R.color.divider));
@@ -908,7 +954,7 @@ public class PowerAuditActivity extends JinPanelActivity {
                 ? "没有" : b.lockCount + " 个锁 · 已按住 " + fmtShort(b.lockMs)));
 
         if (!b.alarmRows.isEmpty()) {
-            content.addView(sectionLabel("闹钟明细"));
+            content.addView(detailSectionLabel("闹钟明细"));
             List<AlarmRow> rows = new ArrayList<>(b.alarmRows);
             Collections.sort(rows, (x, y) -> Integer.compare(y.wakes, x.wakes));
             int max = Math.min(rows.size(), 10);
@@ -921,13 +967,13 @@ public class PowerAuditActivity extends JinPanelActivity {
             }
         }
         if (!b.lockRows.isEmpty()) {
-            content.addView(sectionLabel("唤醒锁明细"));
+            content.addView(detailSectionLabel("唤醒锁明细"));
             for (LockRow lr : b.lockRows) {
                 content.addView(lockRow(lr));
             }
         }
 
-        content.addView(sectionLabel("怎么看"));
+        content.addView(detailSectionLabel("怎么看"));
         TextView legend = Ui.text(this,
                 "累计 CPU 含你自己用手机的时间，常用应用天然偏高。"
                         + "被系统叫醒的次数多、每次醒来跑得久，都是真耗电；"
@@ -936,27 +982,9 @@ public class PowerAuditActivity extends JinPanelActivity {
         legend.setLineSpacing(Ui.dp(this, 3), 1f);
         content.addView(legend, lp(0, 4, 0, 0));
 
-        // 只有真实应用（有包名、非共享系统 uid）才能加入冻结名单
-        final boolean joinable = !b.pkg.isEmpty() && b.uid >= 10000;
-        final boolean inList = joinable && FreezeListStore.contains(this, b.pkg);
-
-        java.util.List<JinInfoDialog.Action> actions = new java.util.ArrayList<>();
-        actions.add(new JinInfoDialog.Action("返回", null));
-        if (joinable) {
-            // 「关闭」是真正强制停止这个应用，不只是关弹窗；返回才是单纯收起
-            // 文案按用户口径（2026-12-10）：直接写「强制停止」，「加入列表」写明加到冻结列表
-            actions.add(new JinInfoDialog.Action("强制停止", () -> forceStop(b.pkg)));
-            actions.add(new JinInfoDialog.Action(inList ? "移出列表" : "添加到冻结列表",
-                    () -> {
-                        if (inList) {
-                            FreezeListStore.remove(this, b.pkg);
-                            JinToast.show(this, "已移出冻结列表");
-                        } else {
-                            showAddDialog(b);
-                        }
-                    }, true));
-        }
-        showDetailOverCard(content, actions.toArray(new JinInfoDialog.Action[0]));
+        // 底部只剩「返回」（用户口径 2026-12-11：放到最下面、用上一页的蓝色）；
+        // 强制停止 / 加入或移出冻结列表 已挪到头部右上角的圆形图标。
+        dd[0] = showDetailOverCard(content, new JinInfoDialog.Action("返回", null, true));
     }
 
     /** 强制停止：与系统「强行停止」同一条命令，真正掐掉后台进程。 */
@@ -1137,7 +1165,8 @@ public class PowerAuditActivity extends JinPanelActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, Ui.dp(this, 5), 0, Ui.dp(this, 5));
+        // 左侧 6dp：与「应用管理-应用详情」的字段行同一条竖线（logo 4dp / 字段 6dp）
+        row.setPadding(Ui.dp(this, 6), Ui.dp(this, 5), 0, Ui.dp(this, 5));
         row.addView(Ui.text(this, label, 13, Ui.TEXT_SECONDARY, false),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView v = Ui.text(this, value, 13, Ui.TEXT_PRIMARY, false);
@@ -1149,6 +1178,13 @@ public class PowerAuditActivity extends JinPanelActivity {
         return row;
     }
 
+    /** 详情页里的分组标题：左 6dp，与字段行 / 应用详情页的分组标题同一条竖线。 */
+    private View detailSectionLabel(String s) {
+        TextView t = Ui.text(this, s, 12, Ui.BLUE, true);
+        t.setPadding(Ui.dp(this, 6), Ui.dp(this, 12), 0, Ui.dp(this, 2));
+        return t;
+    }
+
     private View sectionLabel(String s) {
         TextView t = Ui.text(this, s, 12, Ui.BLUE, true);
         t.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
@@ -1158,7 +1194,7 @@ public class PowerAuditActivity extends JinPanelActivity {
     private View alarmRow(AlarmRow a) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(0, Ui.dp(this, 5), 0, Ui.dp(this, 5));
+        box.setPadding(Ui.dp(this, 6), Ui.dp(this, 5), 0, Ui.dp(this, 5));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -1190,7 +1226,8 @@ public class PowerAuditActivity extends JinPanelActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, Ui.dp(this, 5), 0, Ui.dp(this, 5));
+        // 左侧 6dp：与「应用管理-应用详情」的字段行同一条竖线（logo 4dp / 字段 6dp）
+        row.setPadding(Ui.dp(this, 6), Ui.dp(this, 5), 0, Ui.dp(this, 5));
         TextView name = Ui.text(this, lr.tag, 12, Ui.TEXT_PRIMARY, false);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);

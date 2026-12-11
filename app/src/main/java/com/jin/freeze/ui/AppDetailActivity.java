@@ -382,9 +382,9 @@ public class AppDetailActivity extends JinPanelActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView v = Ui.text(this, TextUtils.isEmpty(value) ? "—" : value,
                 12, Ui.TEXT_PRIMARY, false);
-        // 短值右对齐（读起来像「字段：值」），长值（路径、组件名）折行后左对齐，
-        // 否则每行都从右边断开，左边参差不齐很难读
-        v.setGravity(value != null && value.length() > 22 ? Gravity.START : Gravity.END);
+        // 一律右对齐（用户口径 2026-12-11）：包名、路径都贴右，和上下行对齐；
+        // 折行时也保持右对齐，整张卡片右侧是一条竖线
+        v.setGravity(Gravity.END);
         // 路径行与「目录关联」同一套交互：点击用文件管理器打开、长按复制完整路径；
         // 不设 selectable，否则长按会先进入文本选中、弹不出复制。
         if (value != null && value.startsWith("/")) {

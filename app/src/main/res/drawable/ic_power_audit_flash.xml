@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 耗电审计（快面板）：电池轮廓 + 向下箭头。
+     按用户 2026-12-11 口径：中间不要闪电，用一支下降箭头更好认；
+     颜色不写死，显示时由 ImageView tint 统一上成面板次级色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 正极凸起 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M10.3,3.4H13.7A1.1,1.1 0 0 1 14.8,4.5V5.6H9.2V4.5A1.1,1.1 0 0 1 10.3,3.4Z"
+        android:strokeColor="@color/text_primary"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.7" />
+    <!-- 电池外壳：竖长圆角矩形 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M7.1,5.3H16.9A2.3,2.3 0 0 1 19.2,7.6V18.6A2.3,2.3 0 0 1 16.9,20.9H7.1A2.3,2.3 0 0 1 4.8,18.6V7.6A2.3,2.3 0 0 1 7.1,5.3Z"
+        android:strokeColor="@color/text_primary"
+        android:strokeWidth="1.7" />
+    <!-- 下降箭头：竖杆 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,8.1V16.6"
+        android:strokeColor="@color/text_primary"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.9" />
+    <!-- 下降箭头：箭头 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M9,13.6L12,16.8L15,13.6"
+        android:strokeColor="@color/text_primary"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.9" />
+</vector>

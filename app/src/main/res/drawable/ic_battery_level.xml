@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 快面板「设备电量」：电池轮廓 + 电量条（与其它条目同一套 24dp·1.8 线框风格） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M4,8.5 h12 a2,2 0 0 1 2,2 v3 a2,2 0 0 1 -2,2 h-12 a2,2 0 0 1 -2,-2 v-3 a2,2 0 0 1 2,-2 z"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.8" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M20.4,10.6 v2.8"
+        android:strokeColor="#000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.2" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M5.2,10.2 h6.2 a1,1 0 0 1 1,1 v1.6 a1,1 0 0 1 -1,1 h-6.2 a1,1 0 0 1 -1,-1 v-1.6 a1,1 0 0 1 1,-1 z" />
+</vector>

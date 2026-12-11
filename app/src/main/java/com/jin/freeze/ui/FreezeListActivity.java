@@ -397,8 +397,10 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_HIDE_TAB_ROW = "hide_tab_row";
     /** 全屏系统应用页的提示是否已被「不再提醒」关掉。 */
     private static final String KEY_SYS_HINT_HIDDEN = "hide_sys_hint";
-    /** 全屏顶部标题（默认「冻结列表」）；允许空名，空名时只留可长按的空白区。 */
+    /** 全屏顶部标题（默认跟随当前方式：暂停列表 / 冻结列表）；允许空名，空名时只留可长按的空白区。 */
     private static final String KEY_LIST_TITLE = "list_title";
+    /** 标题是否被用户长按自定义过：自定义后切方式不再自动改标题（2026-12-11 红线）。 */
+    private static final String KEY_LIST_TITLE_CUSTOM = "list_title_custom";
     /** 半屏浮层高度：拖把手松手后落盘，与布局设置那套参数互不影响。 */
     private static final String KEY_PANEL_HEIGHT = "panel_height_dp";
     /** 布局设置弹窗的拖动偏移（相对默认位置），与半屏高度分开存。 */
@@ -1508,10 +1510,22 @@ public class FreezeListActivity extends BaseActivity {
             titleView.setMinimumWidth(Ui.dp(this, 88));
             applyListTitle();
             titleView.setOnLongClickListener(v -> {
+                // 改名即自定义：不再用「输入冻结列表/暂停列表」判定恢复默认（2026-12-11 用户口径），
+                // 恢复默认只能点框里的「恢复默认名」按钮
                 showRenameDialog("重命名标题", listTitle(), "标题名称", name -> {
-                    prefs().edit().putString(KEY_LIST_TITLE, name).apply();
+                    prefs().edit()
+                            .putString(KEY_LIST_TITLE, name)
+                            .putBoolean(KEY_LIST_TITLE_CUSTOM, true)
+                            .apply();
                     applyListTitle();
                     return true;
+                }, () -> {
+                    // 恢复默认：清标记 + 清存值，回到跟随当前方式（暂停列表 / 冻结列表）
+                    prefs().edit()
+                            .remove(KEY_LIST_TITLE)
+                            .putBoolean(KEY_LIST_TITLE_CUSTOM, false)
+                            .apply();
+                    applyListTitle();
                 });
                 return true;
             });
@@ -7656,6 +7670,16 @@ public class FreezeListActivity extends BaseActivity {
      */
     private void showRenameDialog(String dlgTitle, String initial, String hint,
                                   java.util.function.Predicate<String> onOk) {
+        showRenameDialog(dlgTitle, initial, hint, onOk, null);
+    }
+
+    /**
+     * 带「恢复默认名」的改名框（2026-12-11）：onRestore 非空时，在「取消」左边多一个
+     * 「恢复默认名」按钮，点了执行 onRestore 并关框。只有标题改名传，应用/标签改名传 null。
+     */
+    private void showRenameDialog(String dlgTitle, String initial, String hint,
+                                  java.util.function.Predicate<String> onOk,
+                                  final Runnable onRestore) {
         // 紧凑卡片：自绘标题/输入/按钮，窗口宽度不撑满，内边距与间距统一压紧
         int padH = Ui.dp(this, 18);
         LinearLayout card = new LinearLayout(this);
@@ -7687,17 +7711,22 @@ public class FreezeListActivity extends BaseActivity {
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        final TextView[] buttons = new TextView[2];
-        String[] labels = {"取消", "确定"};
+        // onRestore 非空时左侧多一个「恢复默认名」（2026-12-11）；其余保持「取消 / 确定」两按钮
+        String[] labels = onRestore == null
+                ? new String[]{"取消", "确定"}
+                : new String[]{"恢复默认名", "取消", "确定"};
+        final TextView[] buttons = new TextView[labels.length];
         for (int i = 0; i < labels.length; i++) {
             TextView b = new TextView(this);
             b.setText(labels[i]);
             b.setTextSize(13);
             b.setGravity(Gravity.CENTER);
             b.setMinHeight(Ui.dp(this, 44));
-            b.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
+            // 三按钮（恢复默认名/取消/确定）时左右各收 7dp，避免整排顶满卡片（2026-12-11 用户要求）
+            int btnPadH = labels.length > 2 ? 9 : 16;
+            b.setPadding(Ui.dp(this, btnPadH), 0, Ui.dp(this, btnPadH), 0);
             b.setTextColor(getColor(R.color.blue));
-            if (i == 1) {
+            if (i == labels.length - 1) {
                 b.setTypeface(null, android.graphics.Typeface.BOLD);
             }
             android.util.TypedValue tv = new android.util.TypedValue();
@@ -7731,11 +7760,21 @@ public class FreezeListActivity extends BaseActivity {
                 imm.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
             }
         }, 300);
-        buttons[0].setOnClickListener(v -> {
+        final int cancelIdx = onRestore == null ? 0 : 1;
+        final int okIdx = onRestore == null ? 1 : 2;
+        if (onRestore != null) {
+            // 「恢复默认名」：清掉自定义标记、恢复跟随当前方式，直接关框
+            buttons[0].setOnClickListener(v -> {
+                hideIme(input);
+                onRestore.run();
+                d.dismiss();
+            });
+        }
+        buttons[cancelIdx].setOnClickListener(v -> {
             hideIme(input);
             d.dismiss();
         });
-        buttons[1].setOnClickListener(v -> {
+        buttons[okIdx].setOnClickListener(v -> {
             // 全空格也当作空名：允许不显示文字
             String name = input.getText().toString().trim();
             if (onOk.test(name)) {
@@ -7771,9 +7810,29 @@ public class FreezeListActivity extends BaseActivity {
         }, delayMs);
     }
 
-    /** 全屏顶部标题：默认「冻结列表」，可被长按改名成空名（不显示文字）。 */
+    /** 标题的两个「默认名」：改回其中之一 = 放弃自定义，重新跟随当前方式自动改（2026-12-11 红线）。 */
+    private static final String TITLE_FREEZE = "冻结列表";
+    private static final String TITLE_PAUSE = "暂停列表";
+
+    /**
+     * 全屏顶部标题（2026-12-11 定稿）：
+     * - 默认跟随当前执行方式：暂停→「暂停列表」、冻结→「冻结列表」；
+     * - 用户长按自定义过（KEY_LIST_TITLE_CUSTOM=true）后，切方式不再自动改，一直用自定义值；
+     * - 除非用户把标题改回「冻结列表」或「暂停列表」，才清掉自定义标记、恢复自动跟随。
+     */
     private String listTitle() {
-        return prefs().getString(KEY_LIST_TITLE, "冻结列表");
+        boolean custom = prefs().getBoolean(KEY_LIST_TITLE_CUSTOM, false);
+        String saved = prefs().getString(KEY_LIST_TITLE, null);
+        // 老数据迁移：以前版本只有 KEY_LIST_TITLE、没有 custom 标记。若存着的名字不是两个
+        // 默认名之一，说明是用户自定义过的，补上标记保护，别在升级后被默认名覆盖（红线）。
+        if (!custom && saved != null && !TITLE_FREEZE.equals(saved) && !TITLE_PAUSE.equals(saved)) {
+            prefs().edit().putBoolean(KEY_LIST_TITLE_CUSTOM, true).apply();
+            custom = true;
+        }
+        if (custom) {
+            return saved == null ? TITLE_FREEZE : saved;
+        }
+        return keepLauncherIcon ? TITLE_PAUSE : TITLE_FREEZE;
     }
 
     /** 「（查看说明）」后缀是否已被该条目说明卡片里的「不再提醒」关掉。 */
@@ -8025,24 +8084,53 @@ public class FreezeListActivity extends BaseActivity {
     /** 同上，标题可改（快捷方式那条用「快捷方式回冻」）。 */
     private LinearLayout refreezeSliderRow(final String title, int current,
                                            java.util.function.IntConsumer setter) {
+        // 回冻多一档「不回冻」（最右，-1）；缩进 42dp（LSPosed 分组子项口径）
+        return delaySliderRow(title, current, true, 42, setter);
+    }
+
+    /**
+     * 通用「└ 延时滑块」行（2026-12-11 用户要求）：└ 标题 —— 滑块 ——（当前值）一行排开，
+     * 与「USB 调试打开时免密」那种 └ 层级一致，明确它是上面开关的从属项。
+     *
+     * @param title      行标题（回冻延时 / 锁屏后延时 / 回后台延时 / 退到后台后延时 …）
+     * @param current    当前值（秒；allowNever 时 -1 = 不回冻，落在最右一档）
+     * @param allowNever true=多一档「不回冻」（0..300 + 不回冻）；false=只有 0..300 秒
+     * @param leftPadDp  左侧缩进（dp）；放进已带 42dp padding 的 child 时传 0
+     * @param setter     松手落盘（秒；allowNever 的不回冻传 -1）
+     */
+    private LinearLayout delaySliderRow(final String title, int current, boolean allowNever,
+                                        int leftPadDp,
+                                        java.util.function.IntConsumer setter) {
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.setTag("ok_raw");
-        row.setPadding(Ui.dp(this, 42), 0, 0, Ui.dp(this, 4));
+        row.setPadding(Ui.dp(this, leftPadDp), 0, 0, Ui.dp(this, 4));
 
         final TextView label = new TextView(this);
         label.setTextSize(11);
         label.setTextColor(getColor(R.color.text_secondary));
+        label.setText("└ " + title);
 
         final SeekBar bar = new SeekBar(this);
-        // 档位：0=立即, 1..300=秒, 301=不回冻(存 -1)
-        bar.setMax(SwipeFreeze.LOCK_DELAY_MAX + 1);
-        bar.setProgress(current < 0 ? bar.getMax() : current);
-        label.setText(title + "：" + refreezeDelayLabel(current));
+        // 档位：0=立即, 1..300=秒；allowNever 时 301=不回冻(存 -1)
+        bar.setMax(SwipeFreeze.LOCK_DELAY_MAX + (allowNever ? 1 : 0));
+        bar.setProgress(allowNever && current < 0 ? bar.getMax() : current);
+
+        final TextView value = new TextView(this);
+        value.setTextSize(11);
+        value.setTextColor(getColor(R.color.text_secondary));
+        value.setGravity(android.view.Gravity.END);
+
+        final java.util.function.IntFunction<String> labelOf = v ->
+                allowNever ? refreezeDelayLabel(v) : lockDelayLabel(v);
+        value.setText("（" + labelOf.apply(allowNever && current < 0 ? -1 : current) + "）");
+
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
-                label.setText(title + "：" + refreezeDelayLabel(p >= sb.getMax() ? -1 : p));
+                int v = allowNever && p >= sb.getMax() ? -1 : p;
+                value.setText("（" + labelOf.apply(v) + "）");
             }
 
             @Override
@@ -8051,15 +8139,16 @@ public class FreezeListActivity extends BaseActivity {
 
             @Override
             public void onStopTrackingTouch(SeekBar sb) {
-                int p = sb.getProgress() >= sb.getMax() ? -1 : sb.getProgress();
-                setter.accept(p);
+                int v = allowNever && sb.getProgress() >= sb.getMax() ? -1 : sb.getProgress();
+                setter.accept(v);
                 SwipeFreeze.syncAsync(FreezeListActivity.this);
             }
         });
         row.addView(label, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        row.addView(bar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.addView(bar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(value, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return row;
     }
 
@@ -9365,6 +9454,8 @@ public class FreezeListActivity extends BaseActivity {
             // 左边标签已经是「当前方式」，这里只刷右边的值
             okSetValue(layoutKeepIconEntry, okValue(keepIconEntryText()));
         }
+        // 方式切换后标题跟随刷新（默认名时变：暂停列表/冻结列表；用户自定义则不变）
+        applyListTitle();
     }
 
     /**
@@ -14026,6 +14117,15 @@ public class FreezeListActivity extends BaseActivity {
         return keepLauncherIcon ? "已暂停" : "已冻结";
     }
 
+    /**
+     * 设置页「冻结保护」组标题（2026-12-11 用户定稿）：不看极客/普通模式，只看当前执行方式。
+     * 当前方式=暂停（保留桌面图标）→「暂停保护」；当前方式=冻结（图标消失）→「冻结保护」。
+     * 与首页标题/「当前方式」同一口径：显示什么就叫什么，不掺「压制」。
+     */
+    private String freezeProtectTitle() {
+        return keepLauncherIcon ? "暂停保护" : "冻结保护";
+    }
+
     /** 冻结保护的跳过统计：充电 / 有通知各多少个，按原因拼提示。 */
     private static final class ProtectSkip {
         int charging;
@@ -17009,38 +17109,12 @@ public class FreezeListActivity extends BaseActivity {
         child.addView(tagRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        final TextView label = new TextView(this);
-        label.setTextSize(11);
-        label.setTextColor(getColor(R.color.text_secondary));
-
-        final SeekBar delayBar = new SeekBar(this);
-        delayBar.setMax(SwipeFreeze.LOCK_DELAY_MAX);
-        delayBar.setProgress(SwipeFreeze.lockDelaySeconds(this));
-        label.setText("锁屏后延时：" + lockDelayLabel(delayBar.getProgress()));
-        delayBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
-                label.setText("锁屏后延时：" + lockDelayLabel(p));
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar sb) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar sb) {
-                // 松手再落盘，拖动过程只更新文案
-                SwipeFreeze.setLockDelaySeconds(FreezeListActivity.this, sb.getProgress());
-                SwipeFreeze.syncAsync(FreezeListActivity.this);
-            }
-        });
-
-        child.addView(label, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        child.addView(delayBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        // 圆点按滑块的内部留白右移，视觉上和滑块轨道左端对齐（滑块本身保留留白，小球不会被裁一半）
-        tagRow.setPadding(delayBar.getPaddingLeft(), 0, 0, 0);
+        child.addView(delaySliderRow("锁屏后延时", SwipeFreeze.lockDelaySeconds(this),
+                false, 0, s -> {
+                    // 松手再落盘，拖动过程只更新文案
+                    SwipeFreeze.setLockDelaySeconds(FreezeListActivity.this, s);
+                    SwipeFreeze.syncAsync(FreezeListActivity.this);
+                }));
         child.setVisibility(initial ? View.VISIBLE : View.GONE);
 
         row.setOnClickListener(v -> {
@@ -17109,36 +17183,11 @@ public class FreezeListActivity extends BaseActivity {
         LinearLayout tagRow = tagRowView(tagSummary, TAG_MODE_BG);
         child.addView(tagRow);
 
-        final TextView label = new TextView(this);
-        label.setTextSize(11);
-        label.setTextColor(getColor(R.color.text_secondary));
-
-        final SeekBar delayBar = new SeekBar(this);
-        delayBar.setMax(SwipeFreeze.LOCK_DELAY_MAX);
-        delayBar.setProgress(SwipeFreeze.bgDelaySeconds(this));
-        label.setText("回后台延时：" + lockDelayLabel(delayBar.getProgress()));
-        delayBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
-                label.setText("回后台延时：" + lockDelayLabel(p));
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar sb) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar sb) {
-                SwipeFreeze.setBgDelaySeconds(FreezeListActivity.this, sb.getProgress());
-                SwipeFreeze.syncAsync(FreezeListActivity.this);
-            }
-        });
-
-        child.addView(label, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        child.addView(delayBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        tagRow.setPadding(delayBar.getPaddingLeft(), 0, 0, 0);
+        child.addView(delaySliderRow("回后台延时", SwipeFreeze.bgDelaySeconds(this),
+                false, 0, s -> {
+                    SwipeFreeze.setBgDelaySeconds(FreezeListActivity.this, s);
+                    SwipeFreeze.syncAsync(FreezeListActivity.this);
+                }));
         child.setVisibility(initial ? View.VISIBLE : View.GONE);
 
         // 后台定时冻结：开启时先弹说明确认，关闭时直接生效
@@ -17236,36 +17285,11 @@ public class FreezeListActivity extends BaseActivity {
         LinearLayout lockTagRow = tagRowView(lockSummary, true);
         lockChild.addView(lockTagRow);
 
-        final TextView delayLabel = new TextView(this);
-        delayLabel.setTextSize(11);
-        delayLabel.setTextColor(getColor(R.color.text_secondary));
-
-        final SeekBar delayBar = new SeekBar(this);
-        delayBar.setMax(SwipeFreeze.LOCK_DELAY_MAX);
-        delayBar.setProgress(ShizukuLite.lockDelaySeconds(this));
-        delayLabel.setText("锁屏后延时：" + lockDelayLabel(delayBar.getProgress()));
-        delayBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
-                delayLabel.setText("锁屏后延时：" + lockDelayLabel(p));
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar sb) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar sb) {
-                ShizukuLite.setLockDelaySeconds(FreezeListActivity.this, sb.getProgress());
-                ShizukuLite.syncAsync(FreezeListActivity.this);
-            }
-        });
-        lockChild.addView(delayLabel, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        lockChild.addView(delayBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        // 圆点按滑块内部留白右移，视觉上与滑块轨道左端对齐（滑块保留留白，小球不会被裁）
-        lockTagRow.setPadding(delayBar.getPaddingLeft(), 0, 0, 0);
+        lockChild.addView(delaySliderRow("锁屏后延时", ShizukuLite.lockDelaySeconds(this),
+                false, 0, s -> {
+                    ShizukuLite.setLockDelaySeconds(FreezeListActivity.this, s);
+                    ShizukuLite.syncAsync(FreezeListActivity.this);
+                }));
         lockChild.setVisibility(lockOn ? View.VISIBLE : View.GONE);
 
         swipeRow.setOnClickListener(v -> {
@@ -17320,35 +17344,11 @@ public class FreezeListActivity extends BaseActivity {
         LinearLayout bgTagRow = tagRowView(bgSummary, TAG_MODE_BG);
         bgChild.addView(bgTagRow);
 
-        final TextView bgDelayLabel = new TextView(this);
-        bgDelayLabel.setTextSize(11);
-        bgDelayLabel.setTextColor(getColor(R.color.text_secondary));
-
-        final SeekBar bgDelayBar = new SeekBar(this);
-        bgDelayBar.setMax(SwipeFreeze.LOCK_DELAY_MAX);
-        bgDelayBar.setProgress(ShizukuLite.bgDelaySeconds(this));
-        bgDelayLabel.setText("退到后台后延时：" + lockDelayLabel(bgDelayBar.getProgress()));
-        bgDelayBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
-                bgDelayLabel.setText("退到后台后延时：" + lockDelayLabel(p));
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar sb) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar sb) {
-                ShizukuLite.setBgDelaySeconds(FreezeListActivity.this, sb.getProgress());
-                ShizukuLite.syncAsync(FreezeListActivity.this);
-            }
-        });
-        bgChild.addView(bgDelayLabel, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        bgChild.addView(bgDelayBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        bgTagRow.setPadding(bgDelayBar.getPaddingLeft(), 0, 0, 0);
+        bgChild.addView(delaySliderRow("退到后台后延时", ShizukuLite.bgDelaySeconds(this),
+                false, 0, s -> {
+                    ShizukuLite.setBgDelaySeconds(FreezeListActivity.this, s);
+                    ShizukuLite.syncAsync(FreezeListActivity.this);
+                }));
         bgChild.setVisibility(bgOn ? View.VISIBLE : View.GONE);
 
         bgRow.setOnClickListener(v -> {
@@ -19656,7 +19656,9 @@ public class FreezeListActivity extends BaseActivity {
             // 通知开关只有能查到通知的通道才显示（Dhizuku 只有 DPM 权限，整行不出现）。
             {
                 TextView fpTitle = new TextView(this);
-                fpTitle.setText("冻结保护");
+                // 标题跟随当前执行方式（2026-12-11 用户定稿）：不看极客/普通模式，
+                // 只看当前方式——暂停（保留桌面图标）=「暂停保护」，冻结（图标消失）=「冻结保护」。
+                fpTitle.setText(freezeProtectTitle());
                 fpTitle.setTextSize(12);
                 fpTitle.setTextColor(getColor(R.color.text_primary));
                 fpTitle.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
@@ -22523,7 +22525,8 @@ public class FreezeListActivity extends BaseActivity {
                 {"LSPosed特权", "swipe_freeze", "lock_freeze", "bg_freeze", "tomb_lite",
                         "silent_open", "no_launch_bg"},
                 {"Shizuku特权", "sz_swipe", "sz_lock", "sz_bg"},
-                {"特殊模式", "tomb", "tomb_exempt", "whitelist", "hidden", "pair", "running_cpu", "running_mem", "audit"},
+                {"特殊模式", "tomb", "tomb_exempt", "whitelist", "hidden", "pair",
+                        "running_cpu", "running_mem", "audit", "battery"},
         };
     }
 
@@ -22642,6 +22645,9 @@ public class FreezeListActivity extends BaseActivity {
             case "audit":
                 // 快面板这一条就是耗电审计：唤醒次数 / 醒来后共跑多久
                 return "耗电审计";
+            case "battery":
+                // 设备电量：电池温度 / 电压 / 功率 / 当前容量 / 满充估算
+                return "设备电量";
             case "select":
                 return "多选";
             case "tab_settings":
@@ -23879,7 +23885,9 @@ public class FreezeListActivity extends BaseActivity {
             case "running_cpu":
             case "running_mem":
             case "audit":
-                // 进程/唤醒明细要读 /proc，Root / Shizuku 都能读，Dhizuku 不给入口
+            case "battery":
+                // 进程/唤醒明细要读 /proc、电池节点要读 /sys，Root / Shizuku 都能读，
+                // Dhizuku 不给入口
                 return procStatsAvailable();
             case "sz_swipe":
             case "sz_lock":
@@ -24007,6 +24015,10 @@ public class FreezeListActivity extends BaseActivity {
             case "running_mem":
                 return R.drawable.ic_ram_stick;
             case "audit":
+                // 耗电审计换成用户给的「电池 + 向下闪电」样图（2026-12-11）
+                return R.drawable.ic_power_audit_flash;
+            case "battery":
+                // 原来耗电审计那张「电池 + 心电折线」挪给设备电量用
                 return R.drawable.ic_power_audit;
             case "sz_swipe":
             case "sz_lock":
@@ -24398,6 +24410,33 @@ public class FreezeListActivity extends BaseActivity {
         final boolean[] qpRowHidden = {false};
         final boolean[] qpFingerDown = {false};
         final long[] qpSuppressUntil = {0};
+        // 打开时自适应展开（2026-12-11 用户口径）：内容比「未展开高度」高，就直接以展开态出现，
+        // 不用一进来先看到半截卡片、再自己点一下底部箭头。
+        final boolean[] qpAutoExpandDone = {false};
+        final boolean[] qpUserScrolled = {false};
+        final Runnable qpAutoExpandIfClipped = () -> {
+            if (qpAutoExpandDone[0] || qpExpanded[0] || panelMode) {
+                return;
+            }
+            if (quickPanelDialog != dialog || !dialog.isShowing() || qpUserScrolled[0]) {
+                return;
+            }
+            int viewH = sv.getHeight();
+            ViewGroup content = quickPanelContent;
+            if (viewH <= 0 || content == null) {
+                return;
+            }
+            // 空态（「面板为空」）本来就按可视高度居中，不算溢出
+            if (content.getChildCount() == 1 && "qp_empty".equals(content.getChildAt(0).getTag())) {
+                return;
+            }
+            // 留 4dp 容差：卡片行高取整后会有 1~2px 的余量，别为这点差异把面板弹开
+            if (content.getMeasuredHeight() - viewH <= Ui.dp(FreezeListActivity.this, 4)) {
+                return;
+            }
+            qpAutoExpandDone[0] = true;
+            qpToggleRow.performClick();
+        };
         final Runnable qpShowHeightRow = () -> {
             if (panelMode || qpExpanded[0] || !qpRowHidden[0] || !heightAdjustEnabled()) {
                 return;
@@ -24440,6 +24479,8 @@ public class FreezeListActivity extends BaseActivity {
             if (dy == 0) {
                 return;
             }
+            // 用户自己滚过了就别再替他展开：手已经动过，高度突然变高会很跳
+            qpUserScrolled[0] = true;
             if (android.os.SystemClock.uptimeMillis() < qpSuppressUntil[0]) {
                 return;
             }
@@ -24497,6 +24538,7 @@ public class FreezeListActivity extends BaseActivity {
         applyQuickPanelGeometry(dialog, root);
         // 长按入口：布局落地后替用户点一次底部箭头，直接以展开高度出现
         if (expandOnOpen && !panelMode) {
+            qpAutoExpandDone[0] = true;
             qpToggleRow.post(() -> {
                 if (quickPanelDialog != null && !qpExpanded[0]) {
                     qpToggleRow.performClick();
@@ -24528,6 +24570,12 @@ public class FreezeListActivity extends BaseActivity {
             applyQuickPanelSurfaceAlpha(dialog);
         });
         rebuildQuickPanelContent();
+        // 打开时自适应展开：首帧量一次（静态条目已经落地），一秒后再量一次
+        //（CPU / 运存 / 电量这些异步数据补齐后卡片会长高）。两次都装得下就保持用户设定的未展开高度。
+        if (!panelMode) {
+            qpToggleRow.postDelayed(qpAutoExpandIfClipped, 280);
+            qpToggleRow.postDelayed(qpAutoExpandIfClipped, 1100);
+        }
     }
 
     private void rebuildQuickPanelContent() {
@@ -24909,6 +24957,17 @@ public class FreezeListActivity extends BaseActivity {
                 dismissQuickPanel();
                 startActivity(new android.content.Intent(this, RunningAppsActivity.class));
             });
+            wrap.addView(row);
+            return wrap;
+        }
+        if ("battery".equals(id)) {
+            // 只有五行读数，没有可点的下一级：点它不跳转（用户口径 2026-12-11）
+            LinearLayout.LayoutParams nlp = (LinearLayout.LayoutParams) name.getLayoutParams();
+            nlp.width = Ui.dp(this, 84);
+            nlp.weight = 0f;
+            name.setLayoutParams(nlp);
+            row.addView(QuickPanelCards.battery(this), new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             wrap.addView(row);
             return wrap;
         }
@@ -27414,7 +27473,7 @@ public class FreezeListActivity extends BaseActivity {
                 + "【界面美化】\n"
                 + "· 全屏与半屏美化：主题界面、透明度、图标个数/大小、隐藏半屏状态栏、去掉 toast 等；\n"
                 + "· 冻结图标样式：全彩、全灰，左灰右彩等八种半灰半彩；\n"
-                + "· 列表应用图标：可选原生、系统桌面当前图标、安装的apk图标包；\n"
+                + "· 列表应用图标：可选桌面当前图标、APK图标包；\n"
                 + "【其他】\n"
                 + "· 外部快捷：长按凚图标可打开半屏/一键冻结/解冻，或在设置页-快捷方式管理-添加凚自身快捷方式添加一键冻结/解冻、白名单开关/隐藏应用开关/锁屏/冻结锁屏到桌面，也可长按列表应用或选择应用（全部应用）为目标应用添加启动项到桌面；\n"
                 + "· 添加磁贴：一键冻结/解冻、白名单、隐藏应用，也可长按列表应用或选择应用（全部应用）为目标应用添加页面磁贴；\n"

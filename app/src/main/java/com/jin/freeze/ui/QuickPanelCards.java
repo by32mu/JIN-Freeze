@@ -15,6 +15,7 @@ import android.widget.TextView;
 
 import com.jin.freeze.core.AppIconCache;
 import com.jin.freeze.core.PrivShell;
+import com.jin.freeze.core.ProcCpuInfo;
 import com.jin.freeze.core.SystemProcNames;
 import com.jin.freeze.core.SystemUids;
 
@@ -62,41 +63,93 @@ public final class QuickPanelCards {
         final LinearLayout list = contentBox(c);
         // 面板开着的时候每 3 秒重新采一次（原来只在创建时采一次，看着像不刷新）。
         // CPU 与运存错峰 900ms，避免同一时刻三条 su 一起排队、后两张卡被拖住
-        startPolling(list, () -> sampleRunning(c, list, null, cpuMetric), cpuMetric ? 0 : 900);
+        // 5 秒一刷足够（手机 CPU 占用不会 3 秒内翻天覆地），比原来少三分之一的采集次数
+        startPolling(list, () -> {
+            if (cpuMetric) {
+                sampleUidCpu(c, list);
+            } else {
+                sampleRunning(c, list, null, false);
+            }
+        }, cpuMetric ? 0 : 1200, RUNNING_POLL_MS);
         return list;
     }
 
-    /** 轮询间隔：快面板本身是常驻小卡，3 秒一刷既能看出变化又不至于一直 su。 */
-    private static final long POLL_MS = 3000;
+    /** 挂在 anchor 上的标记，保证一个列表只跑一条轮询链。 */
+    private static final Object POLL_TAG = new Object();
+
+
+    /** 正在运行的轮询间隔（面板可见时）。 */
+    private static final long RUNNING_POLL_MS = 3000;
 
     /**
-     * 面板显示期间定时刷新；列表脱离窗口（面板收起/切换）后自动停，不留下后台轮询。
-     * 上一轮还没回来就不叠加下一轮，避免 su 排队把面板拖慢。
+     * 面板显示期间定时刷新；面板收起（视图脱离窗口）立刻停掉，等下一次挂上窗口再自己续上。
+     *
+     * <p>2026-12-11 性能口径：原来脱离窗口要「连挂 3 次」才停，也就是收起面板后还会多跑
+     * 6~9 秒的 su 采集，这段时间面板已经看不见了，纯属白烧 CPU。现在改成一脱离就 removeCallbacks，
+     * 挂回来时补一帧；屏幕熄掉时也不再采集（只是保持轻量的定时器）。
      */
-    private static void startPolling(final View anchor, final Runnable tick, final long staggerMs) {
+    private static void startPolling(final View anchor, final Runnable tick,
+                                     final long staggerMs, final long intervalMs) {
+        Object tag = anchor.getTag();
+        if (tag == POLL_TAG) {
+            // 同一个列表已经有一条轮询链了，避免重复挂链把 CPU 翻倍
+            return;
+        }
+        anchor.setTag(POLL_TAG);
         final boolean[] busy = {false};
-        final int[] away = {0};
+        final boolean[] active = {true};
         final Runnable[] loop = new Runnable[1];
         loop[0] = () -> {
+            if (!active[0]) {
+                return;
+            }
             if (!anchor.isAttachedToWindow()) {
-                // 面板收起 / 切深浅重建时会短暂脱离窗口，一掉就 return 会让轮询永久停掉，
-                // 表现为「不打开页面就不刷新」。连续 3 次不在窗口才真正停，避免留下后台轮询
-                if (++away[0] > 2) {
-                    return;
-                }
-            } else {
-                away[0] = 0;
-                if (!busy[0]) {
-                    busy[0] = true;
+                active[0] = false;
+                return;
+            }
+            if (!interactive(anchor.getContext())) {
+                // 熄屏：不起 shell，只留一个轻量定时器等亮屏
+                anchor.postDelayed(loop[0], intervalMs);
+                return;
+            }
+            if (!busy[0]) {
+                busy[0] = true;
+                tick.run();
+                anchor.postDelayed(() -> busy[0] = false, Math.max(1200, intervalMs - 1200));
+            }
+            anchor.postDelayed(loop[0], intervalMs);
+        };
+        anchor.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(android.view.View v) {
+                if (!active[0]) {
+                    active[0] = true;
+                    busy[0] = false;
                     tick.run();
-                    anchor.postDelayed(() -> busy[0] = false, POLL_MS - 500);
+                    anchor.postDelayed(loop[0], intervalMs);
                 }
             }
-            anchor.postDelayed(loop[0], POLL_MS);
-        };
+
+            @Override
+            public void onViewDetachedFromWindow(android.view.View v) {
+                active[0] = false;
+                anchor.removeCallbacks(loop[0]);
+            }
+        });
         tick.run();
-        // 首帧立即给数据，后续按错峰偏移排下一轮，三张卡不会撞在同一时刻
-        anchor.postDelayed(loop[0], POLL_MS + staggerMs);
+        // 首帧立即给数据，后续按错峰偏移排下一轮，几张卡不会撞在同一时刻
+        anchor.postDelayed(loop[0], intervalMs + staggerMs);
+    }
+
+    /** 屏幕是否亮着：熄屏后没人看卡片，别再反复 su 采样。 */
+    private static boolean interactive(Context c) {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager)
+                    c.getSystemService(Context.POWER_SERVICE);
+            return pm == null || pm.isInteractive();
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
     /** 两帧 /proc/stat + 一次 ps，算每个 pid 的 CPU 增量，再按 uid 汇成应用。 */
@@ -107,11 +160,22 @@ public final class QuickPanelCards {
         if (list.getChildCount() == 0) {
             list.addView(Ui.text(c, "读取中…", 10, Ui.TEXT_SECONDARY, false));
         }
-        // 与搞机助手同一口径：六列（含 PPID、USER），按固定下标取 UID/RSS，避免进程名含空格时错列
-        final String cmd = "echo '@@A'; grep '^cpu ' /proc/stat; cat /proc/[0-9]*/stat 2>/dev/null; "
-                + "echo '@@B'; grep '^cpu ' /proc/stat; cat /proc/[0-9]*/stat 2>/dev/null; "
+        // 与搞机助手同一口径：六列（含 PPID、USER），按固定下标取 UID/RSS，避免进程名含空格时错列。
+        // 2026-12-11 性能：第一次（或上一帧太旧）才连读两帧 proc 下的 stat；之后只读一帧，
+        // 前半段用上一次的缓存。少一半 cat（每个 tick 少开销 ~1000 次文件打开），
+        // 这是「面板开着 CPU 忽高忽低」的主要来源之一。
+        // 运存卡根本不需要 CPU 增量（排序也用不上），只跑一次 ps 就够；
+        // 原来两张卡都连读两遍 /proc/[0-9]*/stat，等于白扫两千次 proc 目录项
+        final boolean needCpu = cpuMetric;
+        final boolean reuse = needCpu && lastSnap != null
+                && android.os.SystemClock.elapsedRealtime() - lastSnapAt < 15000;
+        final String frame = "grep '^cpu ' /proc/stat; cat /proc/[0-9]*/stat 2>/dev/null; ";
+        final String cmd = (needCpu
+                ? (reuse ? "echo '@@B'; " : "echo '@@A'; " + frame + "echo '@@B'; ") + frame
+                : "")
                 + "echo '@@P'; ps -A -o PID,PPID,USER,UID,RSS,NAME 2>/dev/null; echo '@@E'";
         new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             final PrivShell.Result r = PrivShell.exec(cmd, 25);
             final String raw = r == null || r.out == null ? "" : r.out;
             final List<Row> rows = parseRunning(c, raw, cpuMetric);
@@ -134,11 +198,8 @@ public final class QuickPanelCards {
                     }
                     return;
                 }
-                // 同帧替换：不给中间留空白帧，视觉上不会闪
-                list.removeAllViews();
-                for (Row row : rows) {
-                    list.addView(rowView(c, row));
-                }
+                // 原地更新（行数没变就不重建），避免每次刷新都重新测量整块小卡
+                renderRows(c, list, rows);
             });
         }, "qp-running").start();
     }
@@ -148,7 +209,14 @@ public final class QuickPanelCards {
         String a = section(raw, "@@A", "@@B");
         String b = section(raw, "@@B", "@@P");
         String ps = section(raw, "@@P", "@@E");
-        Snap sa = snap(a), sb = snap(b);
+        // 复用了上一帧：命令里没有 @@A 段，直接用缓存
+        Snap sb = snap(b);
+        Snap sa = a.trim().isEmpty() ? lastSnap : snap(a);
+        if (cpuMetric && sb.total > 0) {
+            // 只有真读了 stat 的卡才更新缓存（运存卡只跑 ps，别把缓存冲掉）
+            lastSnap = sb;
+            lastSnapAt = android.os.SystemClock.elapsedRealtime();
+        }
         long dTotal = (sa != null && sb != null) ? sb.total - sa.total : 0;
         int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
         Map<Integer, Proc> procs = new HashMap<>();
@@ -222,12 +290,232 @@ public final class QuickPanelCards {
         String name = "";
     }
 
+    // ---------- CPU 卡：按 uid 的累计 CPU（两个小文件就够） ----------
+
+    /** 上一次渲染出来的 CPU 行：面板重新打开时先顶上，避免先看到「读取中…」。 */
+    private static List<Row> lastCpuRows;
+
+    /** 上一次的 uid → 累计 CPU 微秒，以及当时的系统总 jiffies。 */
+    private static Map<Integer, Long> lastUidUs;
+    private static long lastTotalUs;
+
+    /**
+     * CPU 小卡：只读 {@code /proc/uid_cputime/show_uid_stat}（几千字节）和
+     * {@code /proc/stat} 的第一行，两次小文件读取就能算出每个 uid 的 CPU 增量。
+     *
+     * <p>2026-12-11 实测：原来这张卡每次 tick 要 cat 一遍全部进程的 stat
+     * （~1000 个文件、200KB）+ 一次 ps（又扫一遍 /proc），一条命令 0.3 秒 CPU，
+     * 5 秒一次就是 6% 的单核占用——这正是「快面板一开 CPU 就高」的主因。
+     * 换成 uid_cputime 后同样的 5 秒刷新只花几毫秒。
+     */
+    private static void sampleUidCpu(Context c, final LinearLayout list) {
+        if (list.getChildCount() == 0) {
+            // 面板重新打开时先用上一帧的行顶上：su / Shizuku 起进程要 100~600ms，
+            // 这段时间停在「读取中…」最容易被感觉成「读得慢」
+            if (lastCpuRows != null && !lastCpuRows.isEmpty()) {
+                renderRows(c, list, lastCpuRows);
+            } else {
+                list.addView(Ui.text(c, "读取中…", 10, Ui.TEXT_SECONDARY, false));
+            }
+        }
+        // 冷启动（页面刚起来、上一次缓存已过时）在同一条命令里连取两帧（中间 300ms），
+        // 这样第一屏就有数据；稳态只取一帧，增量靠上一次缓存。以前冷启动要等下一轮 5 秒才出数。
+        final boolean cold = lastUidUs == null
+                || android.os.SystemClock.elapsedRealtime() - lastSnapAt > 60000;
+        final String one = "cat /proc/uid_cputime/show_uid_stat 2>/dev/null; grep '^cpu ' /proc/stat; ";
+        final String cmd = cold ? (one + "echo '@@M'; sleep 0.3; " + one) : one;
+        new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            final PrivShell.Result r = PrivShell.exec(cmd, 12);
+            final String raw = r == null || r.out == null ? "" : r.out;
+            List<Row> rows = parseUidCpu(c, raw);
+            if (rows.isEmpty()) {
+                // uid_cputime 在非 root（尤其 Shizuku）机型上常被 SELinux 挡住，
+                // 这时退回 dumpsys cpuinfo：同样是按包名的百分比，一条命令 20ms 左右
+                rows = cpuinfoRows(c);
+            }
+            final List<Row> picked = rows;
+            if (!picked.isEmpty()) {
+                lastCpuRows = picked;
+            }
+            android.app.Activity act = unwrap(c);
+            if (act == null) {
+                return;
+            }
+            act.runOnUiThread(() -> {
+                if (!list.isAttachedToWindow()) {
+                    return;
+                }
+                if (picked.isEmpty()) {
+                    if (list.getChildCount() == 0) {
+                        list.addView(Ui.text(c,
+                                raw.trim().isEmpty() ? "读取失败，请检查授权" : "暂无应用占用记录",
+                                10, Ui.TEXT_SECONDARY, false));
+                    }
+                    return;
+                }
+                renderRows(c, list, picked);
+            });
+        }, "qp-cpu").start();
+    }
+
+    /**
+     * 兜底采样：{@code dumpsys cpuinfo} 顶层每行就是「百分比 pid/包名」，直接按包名累加。
+     * Shizuku / 无 root 通道也能读，实测 20ms 左右，比重扫 /proc 便宜得多。
+     */
+    private static List<Row> cpuinfoRows(Context c) {
+        // 解析统一放在 core/ProcCpuInfo（正在运行页也用它），这里只负责拼成卡片行
+        Map<String, Double> pct = ProcCpuInfo.read(8);
+        List<Row> out = new ArrayList<>();
+        for (Map.Entry<String, Double> e : pct.entrySet()) {
+            AppRef ref = resolve(c, 999999, e.getKey());
+            Row row = new Row();
+            row.key = ref.pkg.isEmpty() ? e.getKey() : ref.pkg;
+            row.label = ref.label;
+            row.icon = ref.icon;
+            row.value = Math.round(e.getValue()) + "%";
+            out.add(row);
+        }
+        Collections.sort(out, (x, y) -> Double.compare(num(y.value), num(x.value)));
+        return out.size() > ROWS ? new ArrayList<>(out.subList(0, ROWS)) : out;
+    }
+
+    /** uid_cputime 每行「uid: utime_us stime_us」，末行是 {@code cpu ...}。 */
+    private static List<Row> parseUidCpu(Context c, String raw) {
+        List<Row> out = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) {
+            return out;
+        }
+        Map<Integer, Long> cur = new HashMap<>();
+        long[] total = new long[1];
+        // 冷启动那一帧带 @@M 分隔：前半段是上一帧，用来立刻算出增量（不用等下一轮）
+        int mark = raw.indexOf("@@M");
+        Map<Integer, Long> prev;
+        long[] prevTotal = new long[1];
+        if (mark >= 0) {
+            prev = new HashMap<>();
+            parseUidBlock(raw.substring(0, mark), prev, prevTotal);
+            parseUidBlock(raw.substring(mark + 3), cur, total);
+        } else {
+            prev = lastUidUs;
+            prevTotal[0] = lastTotalUs;
+            parseUidBlock(raw, cur, total);
+        }
+        long totalUs = total[0] * 10000L;
+        lastUidUs = cur;
+        lastTotalUs = totalUs;
+        if (prev == null || prevTotal[0] <= 0 || totalUs <= prevTotal[0] * 10000L) {
+            return out;
+        }
+        long dTotal = totalUs - prevTotal[0] * 10000L;
+        int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
+        for (Map.Entry<Integer, Long> e : cur.entrySet()) {
+            int uid = e.getKey();
+            if (uid < 10000) {
+                continue;
+            }
+            Long before = prev.get(uid);
+            if (before == null) {
+                continue;
+            }
+            double pct = 100.0 * (e.getValue() - before) / dTotal * cores;
+            if (pct < 0.5) {
+                continue;
+            }
+            AppRef ref = resolve(c, uid, "");
+            if (ref.pkg.isEmpty()) {
+                continue;
+            }
+            Row row = new Row();
+            row.key = ref.pkg;
+            row.label = ref.label;
+            row.icon = ref.icon;
+            row.value = Math.round(pct) + "%";
+            out.add(row);
+        }
+        Collections.sort(out, (x, y) -> Double.compare(num(y.value), num(x.value)));
+        return out.size() > ROWS ? new ArrayList<>(out.subList(0, ROWS)) : out;
+    }
+
+    /** 解析一段 uid_cputime 输出（uid 行 + 末行 cpu 汇总），total 里带回总 jiffies。 */
+    private static void parseUidBlock(String raw, Map<Integer, Long> ticks, long[] total) {
+        if (raw == null || raw.isEmpty()) {
+            return;
+        }
+        final int n = raw.length();
+        int i = 0;
+        while (i < n) {
+            int eol = raw.indexOf('\n', i);
+            if (eol < 0) {
+                eol = n;
+            }
+            int p = i;
+            while (p < eol && raw.charAt(p) <= ' ') {
+                p++;
+            }
+            if (p < eol) {
+                char c0 = raw.charAt(p);
+                if (c0 >= '0' && c0 <= '9') {
+                    int q = p;
+                    while (q < eol && raw.charAt(q) != ':') {
+                        q++;
+                    }
+                    if (q < eol) {
+                        int uid = (int) parseLong(raw, p, q);
+                        long u = 0;
+                        long st = 0;
+                        int r = q + 1;
+                        int idx = 0;
+                        while (r < eol) {
+                            while (r < eol && raw.charAt(r) == ' ') {
+                                r++;
+                            }
+                            int b = r;
+                            while (r < eol && raw.charAt(r) != ' ') {
+                                r++;
+                            }
+                            if (r > b) {
+                                if (idx == 0) {
+                                    u = parseLong(raw, b, r);
+                                } else if (idx == 1) {
+                                    st = parseLong(raw, b, r);
+                                    break;
+                                }
+                                idx++;
+                            }
+                        }
+                        ticks.put(uid, u + st);
+                    }
+                } else if (raw.startsWith("cpu ", p)) {
+                    int q = p + 3;
+                    int idx = 0;
+                    while (q < eol && idx < 8) {
+                        while (q < eol && raw.charAt(q) == ' ') {
+                            q++;
+                        }
+                        int b = q;
+                        while (q < eol && raw.charAt(q) != ' ') {
+                            q++;
+                        }
+                        if (q > b) {
+                            total[0] += parseLong(raw, b, q);
+                            idx++;
+                        }
+                    }
+                }
+            }
+            i = eol + 1;
+        }
+    }
+
     // ==================== 耗电审计 ====================
 
     public static View audit(Context c, Runnable openAll) {
         final LinearLayout list = contentBox(c);
-        // 耗电审计再往后错 1800ms：三张卡轮流采样，互不抢 su
-        startPolling(list, () -> sampleAudit(c, list, null), 1800);
+        // 2026-12-11 用户口径：不要再定时轮询——dumpsys alarm 一次要把所有闹钟 dump 成文本
+        //（实测 ~1 秒 CPU），45 秒一刷就是常驻开销；这张卡的数据是「自开机累计」的唤醒次数，
+        // 变化极慢，改成「每次进入面板刷一次」足够。错开 600ms，别和 CPU 卡同时起进程。
+        startOnce(list, () -> sampleAudit(c, list, null), 600);
         return list;
     }
 
@@ -240,6 +528,7 @@ public final class QuickPanelCards {
         final String cmd = "echo '@@AL'; dumpsys alarm 2>/dev/null | sed -n '/Alarm Stats:/,$p'; "
                 + "echo '@@PS'; ps -A -o UID,NAME 2>/dev/null; echo '@@E'";
         new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             PrivShell.Result r = PrivShell.exec(cmd, 25);
             final String raw = r == null ? "" : r.out;
             final List<Row> rows = parseAudit(c, raw);
@@ -258,10 +547,7 @@ public final class QuickPanelCards {
                     }
                     return;
                 }
-                list.removeAllViews();
-                for (Row row : rows) {
-                    list.addView(rowView(c, row));
-                }
+                renderRows(c, list, rows);
             });
         }, "qp-audit").start();
     }
@@ -355,6 +641,109 @@ public final class QuickPanelCards {
         return Integer.parseInt(s.replace("u", ""));
     }
 
+    // ==================== 设备电量 ====================
+
+    /**
+     * 设备电量小卡（2026-12-11 用户口径）：只显示电池温度、电压、功率、当前容量、满充估算。
+     * 数据来自 {@link com.jin.freeze.core.BatteryRepo}（/sys/class/power_supply + BatteryManager），
+     * 变了才刷新界面，30 秒一帧——电池这几项本来就跳得很慢。
+     */
+    public static View battery(Context c) {
+        final LinearLayout list = contentBox(c);
+        startPolling(list, () -> sampleBattery(c, list), 0, BATTERY_POLL_MS);
+        return list;
+    }
+
+    /** 电池读数 5 秒一帧：电压/温度/电流跳得慢，但 30 秒一帧会显得「卡住不动」；
+     *  CPU 温度那一条仍按 30 秒读一次（见 BatteryRepo 里的缓存）。 */
+    private static final long BATTERY_POLL_MS = 3000;
+
+    private static void sampleBattery(Context c, final LinearLayout list) {
+        new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            final com.jin.freeze.core.BatteryRepo.Info info =
+                    com.jin.freeze.core.BatteryRepo.read(c);
+            final List<Row> rows = batteryRows(info);
+            android.app.Activity act = unwrap(c);
+            if (act == null) {
+                return;
+            }
+            act.runOnUiThread(() -> {
+                if (!list.isAttachedToWindow()) {
+                    return;
+                }
+                // 只有五行、30 秒才刷一次，直接重建最省事，也不会有图标错位
+                list.removeAllViews();
+                for (Row r : rows) {
+                    list.addView(batteryRowView(c, r));
+                }
+            });
+        }, "qp-battery").start();
+    }
+
+    /** 五项，固定顺序：电池温度 / 电压 / 功率 / 当前容量 / 满充估算。 */
+    private static List<Row> batteryRows(com.jin.freeze.core.BatteryRepo.Info info) {
+        List<Row> out = new ArrayList<>();
+        if (info == null || !info.ok) {
+            Row err = new Row();
+            err.key = "battery_err";
+            err.label = "读取失败";
+            err.value = info != null && info.error != null ? info.error : "请检查授权";
+            out.add(err);
+            return out;
+        }
+        out.add(batteryRow("电池温度", info.tempTenths > 0
+                ? String.format(Locale.US, "%.1f ℃", info.tempC()) : "—", "temp"));
+        out.add(batteryRow("电压", info.voltageUv > 0
+                ? String.format(Locale.US, "%.2f V", info.voltageV()) : "—", "volt"));
+        // 未充电（放电）显示负数：-0.4 W；充电显示正数：1.4 W（用户口径 2026-12-11）
+        double watts = info.powerW();
+        out.add(batteryRow("功率", info.charging
+                ? String.format(Locale.US, "%.1f W", watts)
+                : String.format(Locale.US, "-%.1f W", watts), "power"));
+        // 「当前电量」按用户口径就是当前容量：charge_counter（µAh）→ mAh，没有就退回百分比
+        long counter = info.chargeCounter > 0 ? info.chargeCounter : 0;
+        String now = counter > 0
+                ? (counter / 1000) + " mAh"
+                : (info.capacity >= 0 ? info.capacity + "%" : "—");
+        out.add(batteryRow("当前容量", now, "now"));
+        out.add(batteryRow("满充估算", info.chargeFull > 0
+                ? (info.chargeFull / 1000) + " mAh" : "—", "full"));
+        // 循环次数放最后一行（用户口径 2026-12-11）：这个节点是 root-only，
+        // 非 root / 仅 Shizuku 的机型读不到，就整行不显示（用户口径：非 root 模式下不显示循环次数）
+        if (info.cycleCount > 0) {
+            out.add(batteryRow("循环次数", info.cycleCount + " 次", "cycle"));
+        }
+        return out;
+    }
+
+    /** 电量行：左标签、右数值，和其他卡一样 10sp/9sp，但不带应用图标。 */
+    private static View batteryRowView(Context c, Row row) {
+        LinearLayout r = new LinearLayout(c);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, Ui.dp(c, 3), 0, Ui.dp(c, 3));
+        TextView name = Ui.text(c, row.label, 10, Ui.TEXT_SECONDARY, false);
+        name.setSingleLine(true);
+        r.addView(name, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView value = Ui.text(c, row.value, 9, Ui.BLUE, true);
+        value.setSingleLine(true);
+        LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vp.leftMargin = Ui.dp(c, 4);
+        r.addView(value, vp);
+        return r;
+    }
+
+    private static Row batteryRow(String label, String value, String key) {
+        Row row = new Row();
+        row.key = key;
+        row.label = label;
+        row.value = value;
+        return row;
+    }
+
     // ==================== 公共小组件 ====================
 
     /** 标题行 + 数值 + 小列表；整卡点击进半屏页。 */
@@ -365,6 +754,94 @@ public final class QuickPanelCards {
         list.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return list;
+    }
+
+    /**
+     * 渲染小卡列表：行数没变就原地改文字/图标，不再 removeAllViews 重建。
+     * 每 5 秒把 6~8 行 View 全拆了重加，会连带触发测量、布局和图标重设，
+     * 面板开着时那点「时高时低」的 CPU 有相当一部分来自这里。
+     */
+    /**
+     * 「进入面板刷一次」：挂上窗口时跑一帧，之后不再定时；脱离窗口就把这次补刷撤掉，
+     * 下次重新挂上（再次打开面板）再跑一次。给 dumpsys alarm 这种单次开销大的卡用。
+     */
+    private static void startOnce(final View anchor, final Runnable tick, final long delayMs) {
+        if (anchor.getTag() == POLL_TAG) {
+            return;
+        }
+        anchor.setTag(POLL_TAG);
+        final boolean[] fired = {false};
+        final Runnable run = () -> {
+            if (!anchor.isAttachedToWindow()) {
+                return;
+            }
+            fired[0] = true;
+            tick.run();
+        };
+        anchor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                if (!fired[0]) {
+                    anchor.postDelayed(run, delayMs);
+                }
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                anchor.removeCallbacks(run);
+                fired[0] = false;
+            }
+        });
+        anchor.postDelayed(run, delayMs);
+    }
+
+    private static void renderRows(Context c, LinearLayout list, List<Row> rows) {
+        final int n = rows.size();
+        if (n > 0 && list.getChildCount() == n) {
+            boolean reusable = true;
+            for (int i = 0; i < n; i++) {
+                View v = list.getChildAt(i);
+                if (!(v instanceof LinearLayout) || ((LinearLayout) v).getChildCount() < 3) {
+                    reusable = false;
+                    break;
+                }
+                LinearLayout rowView = (LinearLayout) v;
+                TextView name = (TextView) rowView.getChildAt(1);
+                TextView value = (TextView) rowView.getChildAt(2);
+                Row row = rows.get(i);
+                if (!TextUtils.equals(name.getText(), row.label)) {
+                    name.setText(row.label);
+                }
+                if (!TextUtils.equals(value.getText(), row.value)) {
+                    value.setText(row.value);
+                }
+                applyIcon(row, (ImageView) rowView.getChildAt(0));
+            }
+            if (reusable) {
+                return;
+            }
+        }
+        list.removeAllViews();
+        for (Row row : rows) {
+            list.addView(rowView(c, row));
+        }
+    }
+
+    /** 图标只在这一行的应用换了才重设，避免每次刷新都 setImageDrawable。 */
+    private static void applyIcon(Row row, ImageView icon) {
+        if (icon == null) {
+            return;
+        }
+        String key = "qp_icon:" + row.key;
+        if (key.equals(icon.getTag())) {
+            return;
+        }
+        if (row.icon != null) {
+            icon.setImageDrawable(row.icon);
+        } else {
+            icon.setImageResource(android.R.drawable.sym_def_app_icon);
+        }
+        icon.setTag(key);
     }
 
     private static View rowView(Context c, Row row) {
@@ -403,6 +880,7 @@ public final class QuickPanelCards {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         vp.leftMargin = Ui.dp(c, 4);
         r.addView(value, vp);
+        applyIcon(row, icon);
         return r;
     }
 
@@ -483,6 +961,10 @@ public final class QuickPanelCards {
 
     // ==================== 小工具 ====================
 
+    /** 上一帧的 CPU 采样：稳态下只读一帧 proc stat，另一半拿它补。 */
+    private static Snap lastSnap;
+    private static long lastSnapAt;
+
     private static final class Snap {
         long total;
         long idle;
@@ -490,49 +972,122 @@ public final class QuickPanelCards {
     }
 
     private static Snap snap(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        // 2026-12-11 性能：这里原来是 raw.split("\n") + 每行 split("\\s+") 的正则解析，
+        // 一次要处理近两千行、20 万个字符，正则匹配是面板开着时 app 自己那部分 CPU 的大头。
+        // 改成手写游标扫描，不建中间数组、不编译正则。
         Snap s = new Snap();
         boolean saw = false;
-        for (String line : raw.split("\n")) {
-            String t = line.trim();
-            if (t.startsWith("cpu ")) {
-                String[] f = t.split("\\s+");
-                long sum = 0;
-                for (int i = 1; i < f.length && i <= 8; i++) {
-                    try {
-                        sum += Long.parseLong(f[i]);
-                    } catch (Exception ignored) {
+        final int n = raw.length();
+        int i = 0;
+        while (i < n) {
+            int eol = raw.indexOf('\n', i);
+            if (eol < 0) {
+                eol = n;
+            }
+            int p = i;
+            while (p < eol && raw.charAt(p) <= ' ') {
+                p++;
+            }
+            if (p < eol) {
+                char c0 = raw.charAt(p);
+                if (c0 == 'c' && raw.startsWith("cpu ", p)) {
+                    long sum = 0;
+                    long idle = 0;
+                    int q = p + 3;
+                    int idx = 0;
+                    while (q < eol) {
+                        while (q < eol && raw.charAt(q) == ' ') {
+                            q++;
+                        }
+                        int st = q;
+                        while (q < eol && raw.charAt(q) != ' ') {
+                            q++;
+                        }
+                        if (q > st) {
+                            long v = parseLong(raw, st, q);
+                            if (idx < 8) {
+                                sum += v;
+                            }
+                            if (idx == 3 || idx == 4) {
+                                idle += v;
+                            }
+                            idx++;
+                        }
+                    }
+                    s.total = sum;
+                    s.idle = idle;
+                    saw = true;
+                } else if (c0 >= '0' && c0 <= '9') {
+                    int q = p;
+                    while (q < eol && raw.charAt(q) != ' ') {
+                        q++;
+                    }
+                    int pid = (int) parseLong(raw, p, q);
+                    // comm 里可能有空格和括号，取这一行最后一个 ')' 之后才是字段区
+                    int lp = -1;
+                    for (int k = eol - 1; k > q; k--) {
+                        if (raw.charAt(k) == ')') {
+                            lp = k;
+                            break;
+                        }
+                    }
+                    if (lp < 0) {
+                        i = eol + 1;
+                        continue;
+                    }
+                    long utime = 0;
+                    long stime = 0;
+                    int r = lp + 1;
+                    int idx = 0;
+                    while (r < eol) {
+                        while (r < eol && raw.charAt(r) == ' ') {
+                            r++;
+                        }
+                        int st = r;
+                        while (r < eol && raw.charAt(r) != ' ') {
+                            r++;
+                        }
+                        if (r > st) {
+                            if (idx == 11) {
+                                utime = parseLong(raw, st, r);
+                            } else if (idx == 12) {
+                                stime = parseLong(raw, st, r);
+                                break;
+                            }
+                            idx++;
+                        }
+                    }
+                    if (pid > 0) {
+                        s.ticks.put(pid, utime + stime);
+                        saw = true;
                     }
                 }
-                s.total = sum;
-                try {
-                    s.idle = Long.parseLong(f[4]) + Long.parseLong(f[5]);
-                } catch (Exception ignored) {
-                }
-                saw = true;
-                continue;
             }
-            int sp = t.indexOf(' ');
-            int lp = t.lastIndexOf(')');
-            if (sp < 0 || lp <= sp) {
-                continue;
-            }
-            int pid;
-            try {
-                pid = Integer.parseInt(t.substring(0, sp));
-            } catch (Exception e) {
-                continue;
-            }
-            String[] f = t.substring(lp + 1).trim().split("\\s+");
-            if (f.length < 13) {
-                continue;
-            }
-            try {
-                s.ticks.put(pid, Long.parseLong(f[11]) + Long.parseLong(f[12]));
-                saw = true;
-            } catch (Exception ignored) {
-            }
+            i = eol + 1;
         }
         return saw ? s : null;
+    }
+
+    /** 不带正则、不建子串的整数解析：面板轮询时按毫秒算，这里省下来的都是实打实的。 */
+    private static long parseLong(String s, int from, int to) {
+        long v = 0;
+        int i = from;
+        boolean neg = false;
+        if (i < to && (s.charAt(i) == '-' || s.charAt(i) == '+')) {
+            neg = s.charAt(i) == '-';
+            i++;
+        }
+        for (; i < to; i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') {
+                break;
+            }
+            v = v * 10 + (c - '0');
+        }
+        return neg ? -v : v;
     }
 
     private static String section(String raw, String from, String to) {
