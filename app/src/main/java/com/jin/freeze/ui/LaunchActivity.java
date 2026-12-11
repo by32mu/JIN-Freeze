@@ -1,22 +1,20 @@
 package com.jin.freeze.ui;
 
-import android.app.Activity;
-import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.content.Intent;
 import android.os.Bundle;
 
 import com.jin.freeze.R;
-import com.jin.freeze.core.PrivacyGate;
 
 /**
  * 桌面图标入口：只做一次分流，不显示任何界面。
  * 默认进全屏冻结列表；「全屏打开模式」关掉后进半屏面板。
  *
- * <p>开了隐私模式时，这里是唯一的分流点（桌面图标 / 磁贴 / LSPosed 模块入口 / 老式快捷方式
- * 最终都汇到这里），所以验证也放在这里：通过才往下走，取消就直接回桌面。
+ * <p>隐私模式照冰箱的做法：入口壳不再负责验证，只是分流。验证由目标页面
+ * （{@link com.jin.freeze.ui.BaseActivity} 的 onResume）统一盖锁罩 + 弹验证框。
  */
-public class LaunchActivity extends Activity {
+public class LaunchActivity extends androidx.appcompat.app.AppCompatActivity {
 
     private static final String PREFS = "freeze_list";
     private static final String KEY_FULLSCREEN_OPEN = "fullscreen_open";
@@ -29,60 +27,46 @@ public class LaunchActivity extends Activity {
     /** 遮罩最深处的不透明度：与半屏外侧压暗同一个上限（0x33），再深就「黑乎乎」了。 */
     private static final int SCRIM_MAX_ALPHA = 0x33;
 
-    private static final int REQ_UNLOCK = 0x9A01;
-
-    /** 本次实例是否已经过验证（避免 onActivityResult 回来又被判一次）。 */
-    private boolean verified;
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // 被系统回收后重建：上一次的验证结果随实例一起丢了，当作「未验证」重新判
-        if (savedInstanceState != null) {
-            verified = false;
-        }
-        final boolean needVerify = !verified && PrivacyGate.needVerify(this);
+        // 入口壳本身不显示内容：这层半透明底只管分流这一两帧的观感（背后是桌面壁纸）。
+        // 隐私模式的验证/锁罩已挪到目标页面（BaseActivity），这里不再弹验证框。
         applyEntryScrim();
-        if (needVerify) {
-            // 弹系统验证界面（指纹 / 图案 / PIN / 密码）。给不出验证界面时不放行：
-            // 宁可退回桌面，也不能因为 ROM 限制就把内容露出来
-            if (!PrivacyGate.request(this, REQ_UNLOCK)) {
-                finish();
-                overridePendingTransition(0, 0);
-            }
-            return;
-        }
         enter();
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_UNLOCK) {
-            return;
-        }
-        if (resultCode == RESULT_OK) {
-            PrivacyGate.markVerified(this);
-            verified = true;
-            enter();
-        } else {
-            // 取消 / 验证失败：不进入凚，直接回桌面
-            finish();
-            overridePendingTransition(0, 0);
-        }
+
+    /**
+     * 走人，而且**把这条任务从最近任务里摘掉**。
+     *
+     * <p>{@code finish()} 只销毁 activity，任务记录还留在 RecentTasks 里；这一步没进凚、
+     * 也没起任何目标页，任务就剩个空壳。HyperOS 的最近任务会把这个空任务当成一张卡片画出来
+     * （没有快照，于是是一块白/黑底板），未解锁来回进几次就攒几张 —— 用户 2026-12-11 报的
+     * 「没解锁来回进最近任务会多出一张凚的卡」就是这么来的。
+     *
+     * <p>{@link #finishAndRemoveTask()} 会连同任务在 RecentTasks 里的记录一起删掉（API 21+），
+     * 所以退出后最近任务里不会留下凚的空卡。
+     */
+    private void leaveAndForget() {
+        finishAndRemoveTask();
+        // 入口壳本身不可见：与半屏面板之间不留第二段窗口动画，避免再闪一层底色
+        overridePendingTransition(0, 0);
     }
 
     /**
-     * 入口壳这一两帧的底色：跟着「半屏外侧透明度」走，不再是一块死黑。
+     * 入口壳这一两帧的底色：跟着「半屏外侧透明度」走，不是一块死黑。
      *
-     * <p>原来固定吃主题里的 {@code launch_scrim}（#111318 实心），隐私模式弹系统验证时整屏就是
-     * 一块黑，跟半屏面板外侧那层浅压暗完全不是一个观感。现在按同一个档位算这层色的 alpha：
-     * 档位取 {@code backdrop_blur}（0 = 外侧全透明、背后看得清，100 = 最暗），上限与
+     * <p>档位取 {@code backdrop_blur}（0 = 外侧全透明、背后看得清，100 = 最暗），上限与
      * {@code FreezeListActivity.panelScrimColor()} 同为 {@link #SCRIM_MAX_ALPHA}，
-     * 用色仍是 launch_scrim 的 RGB，所以只是「同样一块底，深浅跟滑块一起变」。
+     * 用色是 launch_scrim 的 RGB，所以只是「同样一块底，深浅跟滑块一起变」。
      *
-     * <p>只动这一层窗口底色：不碰面板、不碰系统验证卡，也不影响窗口动画与
-     * {@code PrivacyCoverActivity}（补验页必须实心，否则列表内容会透出来）。
+     * <p><b>要弹系统验证时也保持这层半透明（用户 2026-12-11 18:39 定稿）</b>：验证卡背后
+     * 能看见桌面壁纸，跟平时打开凚的观感一致。曾经试过验证态改成实心不透明
+     * （alpha=0xFF + {@code PixelFormat.OPAQUE}）来让「上滑回桌面」的关闭动画变成整窗缩小，
+     * 但那会把壁纸整个盖掉，用户看过之后选择保留壁纸 —— 所以这里不再有不透明分支。
+     *
+     * <p>只动这一层窗口底色：不碰面板、不碰验证框本身。
      */
     private void applyEntryScrim() {
         int blur = getSharedPreferences(PREFS, MODE_PRIVATE)
@@ -156,8 +140,7 @@ public class LaunchActivity extends Activity {
             target.putExtra(FreezeListActivity.EXTRA_PLAY_INTRO, true);
         }
         startActivity(target);
-        finish();
-        // 入口壳本身不可见：与半屏面板之间不留第二段窗口动画，避免再闪一层底色
-        overridePendingTransition(0, 0);
+        // 同上：入口壳这条任务用完即弃，不在最近任务里留空卡
+        leaveAndForget();
     }
 }

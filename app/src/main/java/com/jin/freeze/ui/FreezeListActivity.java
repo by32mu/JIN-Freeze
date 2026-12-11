@@ -2251,6 +2251,13 @@ public class FreezeListActivity extends BaseActivity {
         if (!panelMode) {
             return;
         }
+        // 隐私锁罩盖着时，模糊/压暗统一由 AppLock 按冰箱的做法设置（16dp + dim 0.2）。
+        // 半屏的 schedulePanelBackdrop 会在 0/120/350/700/1200ms 反复调到这里，
+        // 把锁罩那层 16dp 改回 5.6dp——模糊一弱，壁纸的明暗就露出来，
+        // 表现就是「状态栏那条和锁罩中间深浅不一」（2026-12-11 20:24 反馈）。
+        if (com.jin.freeze.core.AppLock.hasCover(this)) {
+            return;
+        }
         // 默认 20：滑块显示 80% 透明度
         int pct = Math.max(0, Math.min(100, prefs().getInt(lk(KEY_BLUR), 20)));
         // 按 2.9.9 的做法：压暗用布局里的 panel_scrim 自己叠一层很淡的黑
@@ -3142,6 +3149,10 @@ public class FreezeListActivity extends BaseActivity {
         if (panelMode) {
             return;
         }
+        // 隐私锁罩盖着时，窗口模糊/压暗由 AppLock 按冰箱的做法统一设置（16dp + dim 0.2）。
+        if (com.jin.freeze.core.AppLock.hasCover(this)) {
+            return;
+        }
         try {
             android.view.WindowManager.LayoutParams attrs = w.getAttributes();
             // 整页已是实心（全屏背景 100%）时，窗口模糊被这层底色完全挡住，一点看不见；
@@ -3243,9 +3254,12 @@ public class FreezeListActivity extends BaseActivity {
         // 窗口背景保持全透明，整页底色只由 page_root 一层承担，避免两层各带一次 alpha
         w.setBackgroundDrawable(new ColorDrawable(android.graphics.Color.TRANSPARENT));
         // 窗口背景已经覆盖整块窗口（含状态栏/导航栏那两条），系统栏再刷一层同色会比页面更实；
-        // 首帧前也不该让系统栏先按主题里的 page_bg 实心铺一条白，所以这里统一保持完全透明
-        w.setStatusBarColor(android.graphics.Color.TRANSPARENT);
-        w.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        // 首帧前也不该让系统栏先按主题里的 page_bg 实心铺一条白，所以这里统一保持完全透明。
+        // 锁罩盖着时同样保持透明：罩子本身是 MATCH_PARENT 挂在 content 上、已经覆盖到状态栏
+        // 和导航区，系统栏再刷一层同色会让顶部比中间更暗（2026-12-11 20:06 反馈的色差）。
+        int sysBar = android.graphics.Color.TRANSPARENT;
+        w.setStatusBarColor(sysBar);
+        w.setNavigationBarColor(sysBar);
         // 新系统默认会给透明导航栏/状态栏加一层对比度保护色（那条灰底），
         // 会让状态栏区域和页面背景不是同一个颜色；全屏页统一关掉
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -4492,9 +4506,12 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         // 窗口背景已经覆盖整块窗口（含状态栏/导航栏那两条），系统栏再刷一层同色会比页面更实；
-        // 首帧前也不该让系统栏先按主题里的 page_bg 实心铺一条白，所以这里统一保持完全透明
-        w.setStatusBarColor(android.graphics.Color.TRANSPARENT);
-        w.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        // 首帧前也不该让系统栏先按主题里的 page_bg 实心铺一条白，所以这里统一保持完全透明。
+        // 锁罩盖着时同样保持透明：罩子本身是 MATCH_PARENT 挂在 content 上、已经覆盖到状态栏
+        // 和导航区，系统栏再刷一层同色会让顶部比中间更暗（2026-12-11 20:06 反馈的色差）。
+        int sysBar = android.graphics.Color.TRANSPARENT;
+        w.setStatusBarColor(sysBar);
+        w.setNavigationBarColor(sysBar);
         applyWindowBlur(w, fullBlurPct());
     }
 
@@ -6161,8 +6178,15 @@ public class FreezeListActivity extends BaseActivity {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                 // 冷启动的白底/黑底来自系统「预启动动画」的实色底板（见 coldStartMask），
                 // 与最近任务快照无关，不要为了启动观感把最近任务截图整体关掉
+                //
+                // 隐私模式是例外：卡片必须一律不给画面。
+                // 系统拍快照的时机是「任务退到后台」，而补验页是**之后**才盖上的，
+                // 所以卡片里留着的永远是上一次的列表截图；再从最近任务切回来时，
+                // 系统一拍到验证页（它带 FLAG_SECURE）就失败，退回上一张 —— 卡片上就是列表。
+                // 用户 2026-12-11 报的「认证时回到最近任务卡片能看见列表」走的就是这条路。
                 boolean allowShot = !panelHideRecents
-                        && (panelMode || prefs().getBoolean(KEY_FULLSCREEN_OPEN, true));
+                        && (panelMode || prefs().getBoolean(KEY_FULLSCREEN_OPEN, true))
+                        && !PrivacyGate.enabled(this);
                 setRecentsScreenshotEnabled(allowShot);
             }
             android.app.ActivityManager am =

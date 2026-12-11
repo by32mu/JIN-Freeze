@@ -67,11 +67,6 @@
 
         <!-- 隐私模式补验页：已进入凚、超时后从最近任务切回时盖在最上面弹一次验证。
              不能 noHistory（弹验证时它就不在栈顶了，会被立刻回收、拿不到结果） -->
-        <activity
-            android:name=".ui.PrivacyCoverActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:theme="@style/Theme.Jin.Entry" />
 
         <!-- LSPosed 模块列表里的「打开」入口 -->
         <activity

@@ -63,12 +63,23 @@ public class BaseActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         setLiquidPageActive(true);
+        // 隐私模式（照冰箱 L.n）：回前台时加 FLAG_SECURE、判 10 秒宽限盖锁罩 + 弹验证。
+        // 所有页面都继承 BaseActivity，统一在这里挂，白名单由 AppLock 内部判断。
+        com.jin.freeze.core.AppLock.onActivityResumed(this);
     }
 
     @Override
     protected void onPause() {
         setLiquidPageActive(false);
+        // 隐私模式（照冰箱 L.n.onPause -> m0.k）：离开页面记一次时，宽限期从这里算。
+        com.jin.freeze.core.AppLock.onActivityPaused(this);
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        com.jin.freeze.core.AppLock.onActivityDestroyed(this);
+        super.onDestroy();
     }
 
     /**

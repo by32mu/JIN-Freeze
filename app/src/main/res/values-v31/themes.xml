@@ -2,9 +2,10 @@
 <resources>
     <!-- Android 12+ 默认会给每个启动加系统 Splash（底色取主题背景色），
          半屏/入口壳必须把它彻底透明化，否则会出现「先整屏白底再收起」的闪屏。 -->
-    <style name="Theme.Jin.Entry" parent="@android:style/Theme.Translucent.NoTitleBar">
+    <style name="Theme.Jin.Entry" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@color/launch_scrim</item>
+        <item name="android:windowNoTitle">true</item>
         <item name="android:backgroundDimEnabled">false</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowDisablePreview">true</item>
