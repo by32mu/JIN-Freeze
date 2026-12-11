@@ -904,31 +904,31 @@ public class RunningAppsActivity extends JinPanelActivity {
         // （强制停止 / 加入或移出冻结列表），与 logo 同一水平线（2026-12-11 用户要求）。
         // 系统共享 uid 没有包名，头部的副标题留空，改用下面的灰字补 uid 说明。
         final boolean joinable = !e.pkg.isEmpty() && e.uid >= 10000;
-        final boolean inList = joinable && FreezeListStore.contains(this, e.pkg);
+        final boolean[] inList = {joinable && FreezeListStore.contains(this, e.pkg)};
         final android.app.Dialog[] dd = new android.app.Dialog[1];
 
-        View stopIcon = joinable ? cornerIcon(R.drawable.ic_corner_x, () -> {
-            if (dd[0] != null) {
-                dd[0].dismiss();
-            }
-            forceStop(e.pkg);
-        }) : null;
-        View listIcon = joinable ? cornerIcon(
-                inList ? R.drawable.ic_corner_minus : R.drawable.ic_corner_plus, () -> {
-            if (dd[0] != null) {
-                dd[0].dismiss();
-            }
-            if (inList) {
-                FreezeListStore.remove(this, e.pkg);
-                JinToast.show(this, "已移出冻结列表");
+        View stopIcon = joinable ? cornerIcon(R.drawable.ic_corner_x,
+                () -> confirmStop(e, dd[0])) : null;
+        // 加号 / 减号：同一个位置，`inList` 决定现在点它是「加入」还是「移出」；
+        // 加完 / 移完原地把图形翻过来，不重建这张详情卡（滚动位置也不动）
+        final View[] listIcon = new View[1];
+        listIcon[0] = joinable ? cornerIcon(
+                inList[0] ? R.drawable.ic_corner_minus : R.drawable.ic_corner_plus, () -> {
+            if (inList[0]) {
+                confirmRemove(e, dd[0], () -> {
+                    inList[0] = false;
+                    swapCornerIcon(listIcon[0], R.drawable.ic_corner_plus);
+                });
             } else {
-                boolean added = FreezeListStore.add(this, e.pkg);
-                JinToast.show(this, added ? "已加入冻结列表" : "已经在列表里了");
+                AddToListDialog.show(this, dd[0], e.pkg, e.label, () -> {
+                    inList[0] = true;
+                    swapCornerIcon(listIcon[0], R.drawable.ic_corner_minus);
+                });
             }
         }) : null;
         // 系统共享 uid 没有图标，用列表同款默认图标补位，头部左侧不留空档
         addDetailHeader(content, e.pkg, e.label, e.icon != null ? e.icon : defaultIcon(),
-                joinable ? new View[]{stopIcon, listIcon} : null);
+                joinable ? new View[]{stopIcon, listIcon[0]} : null);
         if (e.pkg.isEmpty()) {
             content.addView(Ui.text(this,
                     e.system ? "系统共享 uid " + e.uid : "uid " + e.uid,
@@ -978,6 +978,33 @@ public class RunningAppsActivity extends JinPanelActivity {
         // 底部只剩「返回」（用户口径 2026-12-11：放到最下面、用上一页的蓝色）；
         // 强制停止 / 加入或移出冻结列表 已挪到头部右上角的圆形图标。
         dd[0] = showDetailOverCard(content, new JinInfoDialog.Action("返回", null, true));
+    }
+
+    /**
+     * 强制停止前的确认：详情卡暂时隐掉，屏上只留这一张居中卡；
+     * 「返回」或「强制停止」之后都回到那张应用详情（用户 2026-12-11 口径）。
+     */
+    private void confirmStop(final Entry e, android.app.Dialog detail) {
+        JinCompactDialog.show(this, detail, e.pkg, e.label, "强制停止",
+                "会立刻结束它的后台进程，正在进行的下载、保存可能中断。",
+                null,
+                new String[]{"返回", "强制停止"},
+                new Runnable[]{null, () -> forceStop(e.pkg)});
+    }
+
+    /** 移出冻结列表前的确认：与强制停止同款，只留一张居中卡，关掉后回到应用详情。 */
+    private void confirmRemove(final Entry e, android.app.Dialog detail, Runnable onRemoved) {
+        JinCompactDialog.show(this, detail, e.pkg, e.label, "移出冻结列表",
+                "将不再受凚管理，之后可以照常自启。",
+                null,
+                new String[]{"返回", "移出"},
+                new Runnable[]{null, () -> {
+                    FreezeListStore.remove(this, e.pkg);
+                    JinToast.show(this, "已移出冻结列表");
+                    if (onRemoved != null) {
+                        onRemoved.run();
+                    }
+                }});
     }
 
     /** 强制停止：与系统「强行停止」同一条命令。 */

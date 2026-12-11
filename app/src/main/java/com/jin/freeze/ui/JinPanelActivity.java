@@ -45,6 +45,14 @@ public abstract class JinPanelActivity extends BaseActivity {
     protected ScrollView panelScroll;
 
     private LinearLayout panel;
+
+    /**
+     * 面板卡片本体。确认类弹窗弹出时把它一起隐掉，屏上只留那一张弹窗
+     * （用户 2026-12-11 口径：「那个正在运行的还在，应该一起隐藏」）。
+     */
+    protected View panelCardView() {
+        return panel;
+    }
     /** true = 居中卡片（关于凚那套），false = 贴底半屏面板。 */
     private boolean centeredCard;
     private TextView panelTitle;
@@ -441,6 +449,21 @@ public abstract class JinPanelActivity extends BaseActivity {
             }
         });
         return f;
+    }
+
+    /** 换掉右上角圆形图标里的图形（加入/移出冻结列表后原地翻 +/−，不重建详情卡）。 */
+    protected void swapCornerIcon(View corner, int iconRes) {
+        if (!(corner instanceof android.view.ViewGroup)) {
+            return;
+        }
+        android.view.ViewGroup g = (android.view.ViewGroup) corner;
+        if (g.getChildCount() == 0) {
+            return;
+        }
+        View c = g.getChildAt(0);
+        if (c instanceof android.widget.ImageView) {
+            ((android.widget.ImageView) c).setImageResource(iconRes);
+        }
     }
 
     /** 给头部灰字填内容：有字才占位，空串整行收起，行距和没这行时一样。 */

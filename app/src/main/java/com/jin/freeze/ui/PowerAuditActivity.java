@@ -911,30 +911,30 @@ public class PowerAuditActivity extends JinPanelActivity {
         }
         // 只有真实应用（有包名、非共享系统 uid）才能强制停止 / 加入冻结名单
         final boolean joinable = !b.pkg.isEmpty() && b.uid >= 10000;
-        final boolean inList = joinable && FreezeListStore.contains(this, b.pkg);
+        final boolean[] inList = {joinable && FreezeListStore.contains(this, b.pkg)};
         final android.app.Dialog[] dd = new android.app.Dialog[1];
 
-        View stopIcon = joinable ? cornerIcon(R.drawable.ic_corner_x, () -> {
-            if (dd[0] != null) {
-                dd[0].dismiss();
-            }
-            forceStop(b.pkg);
-        }) : null;
-        View listIcon = joinable ? cornerIcon(
-                inList ? R.drawable.ic_corner_minus : R.drawable.ic_corner_plus, () -> {
-            if (dd[0] != null) {
-                dd[0].dismiss();
-            }
-            if (inList) {
-                FreezeListStore.remove(this, b.pkg);
-                JinToast.show(this, "已移出冻结列表");
+        View stopIcon = joinable ? cornerIcon(R.drawable.ic_corner_x,
+                () -> confirmStop(b, dd[0])) : null;
+        // 加号 / 减号：`inList` 决定现在点它是「加入」还是「移出」，加完 / 移完原地翻转图形
+        final View[] listIcon = new View[1];
+        listIcon[0] = joinable ? cornerIcon(
+                inList[0] ? R.drawable.ic_corner_minus : R.drawable.ic_corner_plus, () -> {
+            if (inList[0]) {
+                confirmRemove(b, dd[0], () -> {
+                    inList[0] = false;
+                    swapCornerIcon(listIcon[0], R.drawable.ic_corner_plus);
+                });
             } else {
-                showAddDialog(b);
+                AddToListDialog.show(this, dd[0], b.pkg, b.label, () -> {
+                    inList[0] = true;
+                    swapCornerIcon(listIcon[0], R.drawable.ic_corner_minus);
+                });
             }
         }) : null;
         // 系统共享 uid 没有图标，用列表同款默认图标补位，头部左侧不留空档
         addDetailHeader(content, b.pkg, b.label, b.icon != null ? b.icon : defaultIcon(),
-                joinable ? new View[]{stopIcon, listIcon} : null);
+                joinable ? new View[]{stopIcon, listIcon[0]} : null);
         if (b.pkg.isEmpty()) {
             content.addView(Ui.text(this, detail, 11, Ui.TEXT_SECONDARY, false));
         }
@@ -998,159 +998,33 @@ public class PowerAuditActivity extends JinPanelActivity {
     }
 
     /**
-     * 加入列表前的选择：落在哪个标签、按哪种方式处理（隐藏 / 冻结 / 暂停）。
-     * 与关于页同款弹窗，选项就地勾，确定后一次写回。
+     * 强制停止前的确认：详情卡暂时隐掉，屏上只留这一张居中卡；
+     * 「返回」或「强制停止」之后都回到那张应用详情（用户 2026-12-11 口径）。
      */
-    private void showAddDialog(final Bill b) {
-        final String pkg = b.pkg;
-        final android.content.SharedPreferences sp =
-                getSharedPreferences("freeze_list", android.content.Context.MODE_PRIVATE);
-        final java.util.List<String> ids = new java.util.ArrayList<>();
-        final java.util.List<String> names = new java.util.ArrayList<>();
-        try {
-            JSONArray arr = new JSONArray(sp.getString("tabs", ""));
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.optJSONObject(i);
-                if (o == null) {
-                    continue;
-                }
-                String id = o.optString("id", "");
-                String name = o.optString("name", "");
-                if (!id.isEmpty() && !name.isEmpty() && !ids.contains(id)) {
-                    ids.add(id);
-                    names.add(name);
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        if (ids.isEmpty()) {
-            ids.add("user");
-            names.add("用户应用");
-            ids.add("system");
-            names.add("系统应用");
-        } else {
-            if (!ids.contains("user")) {
-                ids.add(0, "user");
-                names.add(0, "用户应用");
-            }
-            if (!ids.contains("system")) {
-                int at = Math.min(1, ids.size());
-                ids.add(at, "system");
-                names.add(at, "系统应用");
-            }
-        }
-        String current = b.system ? "system" : "user";
-        try {
-            Object v = new JSONObject(sp.getString("app_tabs", "{}")).opt(pkg);
-            if (v instanceof JSONArray && ((JSONArray) v).length() > 0) {
-                current = ((JSONArray) v).optString(0, current);
-            } else if (v instanceof String) {
-                current = (String) v;
-            }
-        } catch (Exception ignored) {
-        }
-        final String[] tab = {ids.contains(current) ? current : ids.get(0)};
-        String style = FreezeStyle.ofAny(this, pkg, pkg);
-        final String[] mode = {FreezeStyle.PAUSE.equals(style) ? "pause" : "freeze"};
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        TextView title = Ui.text(this, "加入冻结列表", 17, Ui.TEXT_PRIMARY, true);
-        title.setGravity(Gravity.CENTER);
-        card.addView(title);
-        TextView sub = Ui.text(this, b.label + (b.pkg.isEmpty() ? "" : " · " + b.pkg),
-                11, Ui.TEXT_SECONDARY, false);
-        sub.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = Ui.dp(this, 3);
-        card.addView(sub, slp);
-
-        final LinearLayout tabBox = new LinearLayout(this);
-        tabBox.setOrientation(LinearLayout.VERTICAL);
-        final LinearLayout modeBox = new LinearLayout(this);
-        modeBox.setOrientation(LinearLayout.VERTICAL);
-        card.addView(sectionLabel("加入标签"));
-        card.addView(tabBox);
-        card.addView(sectionLabel("使用模式"));
-        card.addView(modeBox);
-        for (int i = 0; i < ids.size(); i++) {
-            final String id = ids.get(i);
-            final TextView check = Ui.text(this, "", 13, Ui.BLUE, true);
-            LinearLayout row = choiceRow(names.get(i), check, () -> tab[0] = id);
-            row.setTag(id);
-            tabBox.addView(row);
-        }
-        final String[] modeIds = {"freeze", "pause"};
-        final String[] modeNames = {"冻结", "暂停"};
-        final String[] modeDesc = {"图标从桌面消失", "图标保留并置灰"};
-        for (int i = 0; i < modeIds.length; i++) {
-            final String id = modeIds[i];
-            final TextView check = Ui.text(this, "", 13, Ui.BLUE, true);
-            LinearLayout row = choiceRow(modeNames[i] + " · " + modeDesc[i], check,
-                    () -> mode[0] = id);
-            row.setTag(id);
-            modeBox.addView(row);
-        }
-        Runnable refresh = () -> {
-            for (int i = 0; i < tabBox.getChildCount(); i++) {
-                View v = tabBox.getChildAt(i);
-                ((TextView) v.findViewWithTag("check")).setText(
-                        tab[0].equals(v.getTag()) ? "✓" : "");
-            }
-            for (int i = 0; i < modeBox.getChildCount(); i++) {
-                View v = modeBox.getChildAt(i);
-                ((TextView) v.findViewWithTag("check")).setText(
-                        mode[0].equals(v.getTag()) ? "✓" : "");
-            }
-        };
-        for (int i = 0; i < tabBox.getChildCount(); i++) {
-            final View v = tabBox.getChildAt(i);
-            v.setOnClickListener(x -> {
-                tab[0] = (String) v.getTag();
-                refresh.run();
-            });
-        }
-        for (int i = 0; i < modeBox.getChildCount(); i++) {
-            final View v = modeBox.getChildAt(i);
-            v.setOnClickListener(x -> {
-                mode[0] = (String) v.getTag();
-                refresh.run();
-            });
-        }
-        refresh.run();
-
-        JinInfoDialog.show(this, card,
-                new JinInfoDialog.Action("取消", null),
-                new JinInfoDialog.Action("确定", () -> {
-                    FreezeListStore.add(this, pkg, tab[0]);
-                    if ("pause".equals(mode[0])) {
-                        FreezeStyle.set(this, pkg, FreezeStyle.PAUSE);
-                    } else {
-                        FreezeStyle.set(this, pkg, FreezeStyle.FREEZE);
-                    }
-                    JinToast.show(this, "已加入冻结列表 · " + modeName(mode[0]));
-                }, true));
+    private void confirmStop(final Bill b, android.app.Dialog detail) {
+        JinCompactDialog.show(this, detail, b.pkg, b.label, "强制停止",
+                "会立刻结束它的后台进程，正在进行的下载、保存可能中断。",
+                null,
+                new String[]{"返回", "强制停止"},
+                new Runnable[]{null, () -> forceStop(b.pkg)});
     }
 
-    private String modeName(String id) {
-        return "pause".equals(id) ? "暂停" : "冻结";
+    /** 移出冻结列表前的确认：与强制停止同款，只留一张居中卡，关掉后回到应用详情。 */
+    private void confirmRemove(final Bill b, android.app.Dialog detail, Runnable onRemoved) {
+        JinCompactDialog.show(this, detail, b.pkg, b.label, "移出冻结列表",
+                "将不再受凚管理，之后可以照常自启。",
+                null,
+                new String[]{"返回", "移出"},
+                new Runnable[]{null, () -> {
+                    FreezeListStore.remove(this, b.pkg);
+                    JinToast.show(this, "已移出冻结列表");
+                    if (onRemoved != null) {
+                        onRemoved.run();
+                    }
+                }});
     }
 
     /** 一行可勾选的选项：左侧文字，右侧勾选标记（带 check tag）。 */
-    private LinearLayout choiceRow(String text, TextView check, Runnable ignored) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Ui.dp(this, 10), Ui.dp(this, 7), Ui.dp(this, 10), Ui.dp(this, 7));
-        row.setBackgroundResource(R.drawable.bg_menu_item);
-        row.addView(Ui.text(this, text, 12, Ui.TEXT_PRIMARY, false),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        check.setTag("check");
-        row.addView(check, new LinearLayout.LayoutParams(
-                Ui.dp(this, 20), ViewGroup.LayoutParams.WRAP_CONTENT));
-        return row;
-    }
 
     /** 关于凚同款：整行居中，可带上下外边距。 */
     private LinearLayout.LayoutParams centeredLp(int topDp, int bottomDp) {
@@ -1185,11 +1059,6 @@ public class PowerAuditActivity extends JinPanelActivity {
         return t;
     }
 
-    private View sectionLabel(String s) {
-        TextView t = Ui.text(this, s, 12, Ui.BLUE, true);
-        t.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
-        return t;
-    }
 
     private View alarmRow(AlarmRow a) {
         LinearLayout box = new LinearLayout(this);
