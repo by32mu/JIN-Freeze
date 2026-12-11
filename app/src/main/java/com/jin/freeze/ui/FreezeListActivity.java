@@ -69,6 +69,7 @@ import com.jin.freeze.core.HideSupport;
 import com.jin.freeze.core.LaunchTarget;
 import com.jin.freeze.core.Pinyin;
 import com.jin.freeze.core.PrivRequest;
+import com.jin.freeze.core.PrivacyGate;
 import com.jin.freeze.core.AuthMode;
 import com.jin.freeze.core.PrivShell;
 import com.jin.freeze.core.ShizukuGate;
@@ -8108,7 +8109,7 @@ public class FreezeListActivity extends BaseActivity {
         row.setPadding(Ui.dp(this, leftPadDp), 0, 0, Ui.dp(this, 4));
 
         final TextView label = new TextView(this);
-        label.setTextSize(11);
+        label.setTextSize(10);
         label.setTextColor(getColor(R.color.text_secondary));
         label.setText("└ " + title);
 
@@ -8118,7 +8119,7 @@ public class FreezeListActivity extends BaseActivity {
         bar.setProgress(allowNever && current < 0 ? bar.getMax() : current);
 
         final TextView value = new TextView(this);
-        value.setTextSize(11);
+        value.setTextSize(10);
         value.setTextColor(getColor(R.color.text_secondary));
         value.setGravity(android.view.Gravity.END);
 
@@ -14126,6 +14127,11 @@ public class FreezeListActivity extends BaseActivity {
         return keepLauncherIcon ? "暂停保护" : "冻结保护";
     }
 
+    /** 隐私模式滑块右端的档位文案：跟 LSPosed 那行同款括号写法「（立即）」「（5 分钟）」。 */
+    private static String privacyValueText(int sec) {
+        return "（" + PrivacyGate.timeoutLabel(sec) + "）";
+    }
+
     /** 冻结保护的跳过统计：充电 / 有通知各多少个，按原因拼提示。 */
     private static final class ProtectSkip {
         int charging;
@@ -19197,7 +19203,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             spBody.addView(layoutKeepIconEntry);
             final LinearLayout[] execAuthRow = new LinearLayout[1];
-            execAuthRow[0] = okRow(R.drawable.ic_shell, "当前权限：", null,
+            execAuthRow[0] = okRow(R.drawable.ic_shell, "当前权限", null,
                     okValue(privilegeValue()), null, v -> showAuthModePicker(() -> {
                         okSetValue(execAuthRow[0], privilegeValue());
                         if (privTitleRefresh != null) {
@@ -19664,6 +19670,129 @@ public class FreezeListActivity extends BaseActivity {
                 fpTitle.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
                 final LinearLayout fpBody = new LinearLayout(this);
                 fpBody.setOrientation(LinearLayout.VERTICAL);
+                    // 隐私模式（2026-12-11 用户口径）：放在「冻结保护」组里，排在「充电时不冻结」上面。
+                    // 与下面两条同属「这一次冻结/进入要不要放行」的门槛，放一起更好找。
+                // 没设锁屏时点开关只提示、不写偏好 —— 否则一开就把自己锁在门外。
+                final boolean[] privacyOn = {prefs().getBoolean(PrivacyGate.KEY_ENABLED, false)};
+                // 滑块行要在开关回调里显隐，先留个引用位（回调创建时它还没建出来）
+                final LinearLayout[] privacyBarRef = new LinearLayout[1];
+                LinearLayout privacyRow = okRow(R.drawable.ic_privacy_lock,
+                        "隐私模式",
+                        PrivacyGate.deviceSecure(this)
+                                ? "打开凚前先验证锁屏" : "手机未设锁屏，请先设密码或图案",
+                        privacyOn[0] ? "已开启" : "已关闭",
+                        privacyOn[0] ? getColor(R.color.blue) : null, v -> {
+                            boolean next = !prefs().getBoolean(PrivacyGate.KEY_ENABLED, false);
+                            if (next && !PrivacyGate.deviceSecure(this)) {
+                                toast("请先给手机设置锁屏密码或图案");
+                                return;
+                            }
+                            if (!next) {
+                                // 关掉不需要再确认，直接生效
+                                PrivacyGate.setEnabled(this, false);
+                                okSetValue(v, "已关闭", null);
+                                if (privacyBarRef[0] != null) {
+                                    privacyBarRef[0].setVisibility(View.GONE);
+                                }
+                                return;
+                            }
+                            // 开启前先讲清楚代价：与「全局美化同步」同一套说明卡片
+                            // （不再提醒 / 确认 / 返回），点外面或返回键 = 不开启
+                            // 说明卡片：只有这一处标题要「加黑」（主色、加粗），
+                            // 正文仍是通用的灰字，所以走富文本版而不是 showEnableHint
+                            String hintText = "「隐私模式」\n"
+                                    + "隐私模式：每次进入凚都需要验证，与系统锁屏验证一致；"
+                                    + "可设置再次验证时长 0-5 分钟；点击凚创建的快捷方式无需验证；";
+                            android.text.SpannableString hint =
+                                    new android.text.SpannableString(hintText);
+                            int titleEnd = "「隐私模式」".length();
+                            hint.setSpan(new android.text.style.StyleSpan(
+                                            android.graphics.Typeface.BOLD),
+                                    0, titleEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            hint.setSpan(new android.text.style.ForegroundColorSpan(
+                                            getColor(R.color.text_primary)),
+                                    0, titleEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            // 正文开头的「隐私模式：」也加黑（与标题同色同字重）。
+                            // 用户口径：这段是个小标题性质的引子，跟着整段灰字走会被当成正文一部分。
+                            int bodyHead = hintText.indexOf("隐私模式：", titleEnd);
+                            if (bodyHead >= 0) {
+                                int bodyHeadEnd = bodyHead + "隐私模式：".length();
+                                hint.setSpan(new android.text.style.StyleSpan(
+                                                android.graphics.Typeface.BOLD),
+                                        bodyHead, bodyHeadEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                hint.setSpan(new android.text.style.ForegroundColorSpan(
+                                                getColor(R.color.text_primary)),
+                                        bodyHead, bodyHeadEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            }
+                            showEnableHintRich("privacy_mode", hint,
+                                    () -> {
+                                        PrivacyGate.setEnabled(this, true);
+                                        okSetValue(v, "已开启", null);
+                                        if (privacyBarRef[0] != null) {
+                                            privacyBarRef[0].setVisibility(View.VISIBLE);
+                                        }
+                                    }, null);
+                        });
+                fpBody.addView(privacyRow);
+
+                // 「重新验证」滑块：立即（0）~ 5 分钟（300 秒），15 秒一档。
+                // 左边缘与组内正文行同一个 42dp（30dp 图标位 + 12dp 间距）。
+                LinearLayout privacyBarRow = new LinearLayout(this);
+                privacyBarRow.setOrientation(LinearLayout.HORIZONTAL);
+                privacyBarRow.setGravity(Gravity.CENTER_VERTICAL);
+                privacyBarRow.setPadding(Ui.dp(this, 42), 0, 0, Ui.dp(this, 8));
+                // 打 ok_raw 标记：设置页会给正文子项再补一次 42dp 缩进（见 okDotRowsIn），
+                // 这一行自己已经缩进过了，不跳过就成 84dp —— 表现就是「滑块没对齐标题」。
+                privacyBarRow.setTag("ok_raw");
+                // 子行排版照 LSPosed 那一档：「└ 重新验证 ——[滑块]—— （5 分钟）」
+                TextView privacyBranch = Ui.text(this, "└", 10, Ui.TEXT_SECONDARY, false);
+                // 引导线比正文再淡一点，只当缩进记号，不抢文字
+                privacyBranch.setAlpha(0.55f);
+                LinearLayout.LayoutParams privacyBranchLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                privacyBranchLp.rightMargin = Ui.dp(this, 5);
+                privacyBarRow.addView(privacyBranch, privacyBranchLp);
+                TextView privacyBarLabel = Ui.text(this, "重新验证", 10, Ui.TEXT_SECONDARY, false);
+                final TextView privacyBarValue = Ui.text(this,
+                        privacyValueText(PrivacyGate.timeoutSec(this)),
+                        10, Ui.TEXT_SECONDARY, false);
+                privacyBarValue.setGravity(Gravity.END);
+                // 固定最小宽度：档位文字长短变化时滑块不被推着抖
+                privacyBarValue.setMinWidth(Ui.dp(this, 72));
+                final SeekBar privacyBar = new SeekBar(this);
+                int privacyThumbPad = Ui.dp(this, 12);
+                privacyBar.setPadding(privacyThumbPad, privacyBar.getPaddingTop(),
+                        privacyThumbPad, privacyBar.getPaddingBottom());
+                privacyBar.setMax(PrivacyGate.MAX_TIMEOUT_SEC / PrivacyGate.STEP_SEC);
+                privacyBar.setProgress(PrivacyGate.secToProgress(PrivacyGate.timeoutSec(this)));
+                privacyBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                        int sec = PrivacyGate.progressToSec(p);
+                        privacyBarValue.setText(privacyValueText(sec));
+                        if (fromUser) {
+                            PrivacyGate.setTimeoutSec(FreezeListActivity.this, sec);
+                        }
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(SeekBar sb) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(SeekBar sb) {
+                    }
+                });
+                LinearLayout.LayoutParams privacyBarLp = new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                privacyBarLp.leftMargin = Ui.dp(this, 10);
+                privacyBarLp.rightMargin = Ui.dp(this, 8);
+                privacyBarRow.addView(privacyBarLabel);
+                privacyBarRow.addView(privacyBar, privacyBarLp);
+                privacyBarRow.addView(privacyBarValue);
+                privacyBarRow.setVisibility(privacyOn[0] ? View.VISIBLE : View.GONE);
+                privacyBarRef[0] = privacyBarRow;
+                fpBody.addView(privacyBarRow);
                 final boolean[] charging = {FreezeProtect.chargingEnabled(this)};
                 LinearLayout chargingRow = okRow(R.drawable.ic_freeze_small,
                         "充电时不冻结", "充电中所有冻结都不执行",

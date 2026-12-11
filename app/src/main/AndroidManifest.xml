@@ -46,11 +46,13 @@
         <!-- 模块声明只用 META-INF/xposed（module.prop + java_init.list + scope.list，静态作用域），
              不写旧 API 的 xposedmodule meta-data，与 hyper2B 的接入方式一致 -->
 
-        <!-- 桌面图标入口：按「全屏打开模式」分流，本身不显示界面 -->
+        <!-- 桌面图标入口：按「全屏打开模式」分流，本身不显示界面。
+             开了隐私模式时这里先弹系统验证，所以不能再用 noHistory（弹验证期间会被回收，
+             onActivityResult 收不到，验证通过后进不去）；自己在每个出口手动 finish，
+             且 excludeFromRecents 保证它不会留在最近任务里。 -->
         <activity
             android:name=".ui.LaunchActivity"
             android:exported="true"
-            android:noHistory="true"
             android:excludeFromRecents="true"
             android:taskAffinity="com.jin.freeze.entry"
             android:theme="@style/Theme.Jin.Entry">
@@ -62,6 +64,14 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- 隐私模式补验页：已进入凚、超时后从最近任务切回时盖在最上面弹一次验证。
+             不能 noHistory（弹验证时它就不在栈顶了，会被立刻回收、拿不到结果） -->
+        <activity
+            android:name=".ui.PrivacyCoverActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Jin.Entry" />
 
         <!-- LSPosed 模块列表里的「打开」入口 -->
         <activity

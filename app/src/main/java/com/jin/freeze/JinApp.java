@@ -1,9 +1,13 @@
 package com.jin.freeze;
 
+import android.app.Activity;
 import android.app.Application;
+import android.content.Intent;
+import android.os.Bundle;
 
 import com.jin.freeze.core.AuthMode;
 import com.jin.freeze.core.PrivShell;
+import com.jin.freeze.core.PrivacyGate;
 import com.jin.freeze.core.ShortcutSync;
 import com.jin.freeze.ui.LiquidClock;
 import com.jin.freeze.ui.ThemeMode;
@@ -66,6 +70,68 @@ public class JinApp extends Application {
             IO.execute(() -> PrivShell.exec("appops set " + getPackageName()
                     + " 10017 allow", 8));
         }
+        watchPrivacyForeground();
+    }
+
+    /**
+     * 隐私模式的第二层：凚已经在后台、超时后从最近任务切回来时补一次验证。
+     *
+     * <p>只认「进程从后台回到前台」这一刻（started 计数 0 → 1），页面之间来回跳不打扰。
+     * {@link com.jin.freeze.ui.LaunchActivity} 自己会验证、{@link com.jin.freeze.ui.PrivacyCoverActivity}
+     * 就是验证页本身，两者都跳过，避免一次进门弹两个验证框。
+     */
+    private void watchPrivacyForeground() {
+        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
+            private int started;
+
+            @Override
+            public void onActivityStarted(Activity a) {
+                // 隐私模式只守「能看到冻结列表的页面」：FreezeListActivity 及其三个变体
+                // （全屏 / 全屏隐藏后台 / 半屏 / 半屏隐藏后台）都是它的子类。
+                // 快捷方式、静默启动、正在运行 / 耗电审计这类子页一律不拦 ——
+                // 它们不露列表，或者本来就是在已经验证过的列表之上打开的。
+                if (started == 0
+                        && a instanceof com.jin.freeze.ui.FreezeListActivity
+                        && !PrivacyGate.justVerified(JinApp.this)
+                        && PrivacyGate.needVerify(JinApp.this)) {
+                    try {
+                        a.startActivity(new Intent(a, com.jin.freeze.ui.PrivacyCoverActivity.class)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    } catch (Throwable ignored) {
+                        // 起不来就算了：宁可少拦一次，也不能让用户卡在黑屏
+                    }
+                }
+                started++;
+            }
+
+            @Override
+            public void onActivityStopped(Activity a) {
+                started--;
+                if (started < 0) {
+                    started = 0;
+                }
+            }
+
+            @Override
+            public void onActivityCreated(Activity a, Bundle b) {
+            }
+
+            @Override
+            public void onActivityResumed(Activity a) {
+            }
+
+            @Override
+            public void onActivityPaused(Activity a) {
+            }
+
+            @Override
+            public void onActivitySaveInstanceState(Activity a, Bundle b) {
+            }
+
+            @Override
+            public void onActivityDestroyed(Activity a) {
+            }
+        });
     }
 
     /** 历史调试版留在 freeze_list 偏好里的键；只清这些，避免误删用户数据。 */
