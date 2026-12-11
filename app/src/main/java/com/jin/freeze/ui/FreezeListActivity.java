@@ -3773,6 +3773,12 @@ public class FreezeListActivity extends BaseActivity {
         // 触摸区固定 44dp，靠 padding 把绘制区收到 QP_ICON_DP：用 px 取整可落到奇数尺寸
         int padPx = Math.max(0, Math.round((Ui.dp(this, 44) - Ui.dp(this, QP_ICON_DP)) / 2f));
         qp.setPadding(padPx, padPx, padPx, padPx);
+        // 2026-12-11 用户要求「去掉点击右上角快面板的阴影」：
+        // 该按钮 style(PageHeaderActionIcon) 带 bg_header_ripple 点击灰影 + 默认按压抬升 animator，
+        // 与半屏底栏按钮同口径一并去掉。本方法是 simple/典藏/切回三条路径的公共收口，
+        // 放在这里可覆盖 3877 处 setBackgroundResource 与 restore 处 setBackground 的回填。
+        qp.setBackground(null);
+        qp.setStateListAnimator(null);
     }
 
     // 18:15 用户「右上角去掉背景色」：液态玻璃圆底整个撤掉，按钮常态全透明，
@@ -24647,9 +24653,9 @@ public class FreezeListActivity extends BaseActivity {
                 qpShowHeightRow.run();
             }
         });
-        qpToggleRow.setOnClickListener(v -> {
-            qpExpanded[0] = !qpExpanded[0];
-            quickPanelExpandedNow = qpExpanded[0];
+        // 按 qpExpanded[0] 当前值把窗口高度/位置、箭头、底栏一次性刷到对应态。
+        // 点箭头与「首帧自适应展开」共用这一段，保证两条路径外观完全一致。
+        final Runnable qpApplyFrame = () -> {
             qpSizeToggle.setImageResource(qpExpanded[0]
                     ? R.drawable.ic_chevron_up : R.drawable.ic_chevron_down);
             qpRowHidden[0] = false;
@@ -24681,22 +24687,65 @@ public class FreezeListActivity extends BaseActivity {
             }
             applyQuickPanelFrame(dialog, desired, targetY, qpShadowPad);
             applyQuickPanelSurfaceAlpha(root);
+        };
+        qpToggleRow.setOnClickListener(v -> {
+            qpExpanded[0] = !qpExpanded[0];
+            quickPanelExpandedNow = qpExpanded[0];
+            qpApplyFrame.run();
         });
         // 液态皮肤：窗口底透明，面板卡片自己带流动色光（玻璃只留薄雾）
         Ui.attachLiquidBg(dialog);
+        // 内容先构建好：自适应展开必须在 show 之前量高度，先有内容才能量。
+        rebuildQuickPanelContent();
+        // 首帧就决定展开态（2026-12-11 用户口径「内容大于未折叠区域，直接展开」）：
+        // 旧的写法是 show 出折叠态后 postDelayed 280/1100ms 再 performClick，用户必然先看到
+        // 一下未折叠再弹开。现在在首帧绘制前离屏量一次内容高度，超出未展开可视区就直接按
+        // 展开高度落地，全程不出现折叠态那一帧。
+        boolean qpOpenExpanded = false;
+        if (expandOnOpen && !panelMode) {
+            qpOpenExpanded = true; // 长按入口同样首帧落地，不再 show 后再补一次点击
+        } else if (!panelMode) {
+            int panelW = homeSearchCardWidth();
+            int availW = Math.max(1, panelW - Ui.dp(this, 16) * 2);
+            quickPanelContent.measure(
+                    View.MeasureSpec.makeMeasureSpec(availW, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            // CPU / 运存 / 电量 / 审计是异步数据：首帧只有一行「读取中…」，回填后最多 6 行。
+            // 这里按满行预估，避免首帧量矮了不展开、1 秒后数据回来又弹开的跳变。
+            int asyncFullH = Ui.dp(this, 6 * 24 + 8);
+            int contentH = 0;
+            boolean emptyState = quickPanelContent.getChildCount() == 1
+                    && "qp_empty".equals(quickPanelContent.getChildAt(0).getTag());
+            for (int i = 0; i < quickPanelContent.getChildCount(); i++) {
+                View child = quickPanelContent.getChildAt(i);
+                int h = child.getMeasuredHeight();
+                if ("qp_async_card".equals(child.getTag())) {
+                    h = Math.max(h, asyncFullH);
+                }
+                contentH += h;
+            }
+            // 未展开时滚动区可视高度 = 窗口内容高 - 标题行 - 底栏 - 分割线 - 内边距
+            int chrome = Ui.dp(this, 4 + 4 + 28 + 6 + 1 + 32)
+                    + (qpHeightRow.getParent() != null ? Ui.dp(this, 36) : 0);
+            int viewH = openDialogHeightPx() - chrome;
+            qpOpenExpanded = !emptyState && viewH > 0
+                    && contentH - viewH > Ui.dp(this, 4);
+        }
+        if (qpOpenExpanded) {
+            qpExpanded[0] = true;
+            quickPanelExpandedNow = true;
+            qpAutoExpandDone[0] = true;
+            qpSizeToggle.setImageResource(R.drawable.ic_chevron_up);
+            qpHeightRow.setVisibility(View.GONE);
+        }
         // 压暗在 show 前一瞬挂上：Activity 层 scrim 管背景压暗 + 状态栏图标，替代窗口 dim
         showPanelScrim();
         dialog.show();
         // 显示位置完全按设置页那套规则：半屏贴半屏上沿、全屏用设置页的记忆偏移
         applyQuickPanelGeometry(dialog, root);
-        // 长按入口：布局落地后替用户点一次底部箭头，直接以展开高度出现
-        if (expandOnOpen && !panelMode) {
-            qpAutoExpandDone[0] = true;
-            qpToggleRow.post(() -> {
-                if (quickPanelDialog != null && !qpExpanded[0]) {
-                    qpToggleRow.performClick();
-                }
-            });
+        if (qpOpenExpanded) {
+            // 首帧直接切到展开高度/位置（与点箭头同一套定位），不经过 performClick
+            qpApplyFrame.run();
         }
         // 布局落地后重新算「不侵入半屏」的最大值：半屏直接按最大值显示
         qpOpenBar.post(() -> {
@@ -24722,11 +24771,9 @@ public class FreezeListActivity extends BaseActivity {
             applyQuickPanelSurfaceAlpha(root);
             applyQuickPanelSurfaceAlpha(dialog);
         });
-        rebuildQuickPanelContent();
-        // 打开时自适应展开：首帧量一次（静态条目已经落地），一秒后再量一次
-        //（CPU / 运存 / 电量这些异步数据补齐后卡片会长高）。两次都装得下就保持用户设定的未展开高度。
-        if (!panelMode) {
-            qpToggleRow.postDelayed(qpAutoExpandIfClipped, 280);
+        // 兜底仅在首帧判定为「装得下」时保留：异步卡预估万一偏小、数据回来仍超出时补一次。
+        // 首帧已展开的不再挂，避免重复 performClick 造成二次跳变。
+        if (!panelMode && !qpOpenExpanded) {
             qpToggleRow.postDelayed(qpAutoExpandIfClipped, 1100);
         }
     }
@@ -25110,6 +25157,7 @@ public class FreezeListActivity extends BaseActivity {
                 dismissQuickPanel();
                 startActivity(new android.content.Intent(this, RunningAppsActivity.class));
             });
+            wrap.setTag("qp_async_card");
             wrap.addView(row);
             return wrap;
         }
@@ -25121,6 +25169,7 @@ public class FreezeListActivity extends BaseActivity {
             name.setLayoutParams(nlp);
             row.addView(QuickPanelCards.battery(this), new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            wrap.setTag("qp_async_card");
             wrap.addView(row);
             return wrap;
         }
@@ -25138,6 +25187,7 @@ public class FreezeListActivity extends BaseActivity {
                 dismissQuickPanel();
                 startActivity(new android.content.Intent(this, PowerAuditActivity.class));
             });
+            wrap.setTag("qp_async_card");
             wrap.addView(row);
             return wrap;
         }
