@@ -16085,6 +16085,10 @@ public class FreezeListActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        // 更新下载的悬挂胶囊若还在，Activity 销毁时兜底摘掉，避免 DecorView 泄漏窗口
+        if (activeUpdateUI != null) {
+            activeUpdateUI.close();
+        }
         // 压暗/状态栏图标那几张静态弱表里，value（lambda、decor 引用）会反向指回本页，
         // 弱引用表就钉不住 key 了：必须主动摘干净，否则每次进出列表都留一个 Activity 漏着。
         Ui.unregisterPanelBarRestorer(this);
@@ -27298,6 +27302,407 @@ public class FreezeListActivity extends BaseActivity {
     /** 检查更新的应用内下载：同一时间只允许一次，取消时线程自会退出。 */
     private Thread updateDownloadThread;
     private volatile boolean updateDownloadCancelled;
+    /** 当前下载进度 UI（模态卡片 ↔ 可拖动悬挂胶囊），Activity 销毁时兜底清理胶囊。 */
+    private volatile UpdateDownloadUI activeUpdateUI;
+
+    /**
+     * 更新下载的进度载体：模态卡片（标题右上角「最小化」图标）↔ 屏幕内可拖动悬挂胶囊。
+     * 两种载体共享同一份进度状态；最小化只 dismiss 对话框、把胶囊挂到 DecorView，
+     * 下载仍在后台线程继续，不阻塞列表操作。仅凚界面内悬挂，不申请悬浮窗权限。
+     */
+    private final class UpdateDownloadUI {
+        private final String version;
+        private AlertDialog dialog;
+        private android.widget.ProgressBar cardBar;
+        private TextView cardPct;
+        private android.app.Dialog capsuleDlg; // 独立悬浮 Dialog 承载的悬挂胶囊
+        private View capsuleView;
+        private android.widget.ProgressBar capBar;
+        private TextView capPct;
+        private boolean minimized;
+        private boolean closed;
+        private int lastP = 0;                // 0..1000
+        private String lastLabel = "0%";
+
+        UpdateDownloadUI(String url, String expectSha, String version) {
+            this.version = version;
+            activeUpdateUI = this;
+        }
+
+        /** 显示模态下载卡片（标题右侧带最小化图标）。 */
+        void showCard() {
+            LinearLayout card = new LinearLayout(FreezeListActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setTag("compact_card");
+            Ui.applyDialogBg(card);
+            int pad = Ui.dp(FreezeListActivity.this, 16);
+            card.setPadding(pad, Ui.dp(FreezeListActivity.this, 14), pad, Ui.dp(FreezeListActivity.this, 8));
+
+            // 标题行：左标题 + 右上角「最小化」图标（ic_download_minimize，按用户原图绘制）
+            LinearLayout titleRow = new LinearLayout(FreezeListActivity.this);
+            titleRow.setOrientation(LinearLayout.HORIZONTAL);
+            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView titleView = Ui.text(FreezeListActivity.this, "正在下载 " + version,
+                    15, Ui.TEXT_PRIMARY, true);
+            titleView.setTag("compact_title");
+            titleRow.addView(titleView, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            android.widget.ImageView mini = new android.widget.ImageView(FreezeListActivity.this);
+            // 加粗 + 更黑：只给卡片右上角用，胶囊里另用 ic_download_capsule_pip（用户 22:50 / 22:54 口径）
+            mini.setImageResource(R.drawable.ic_download_minimize_bold);
+            boolean miniNight = (getResources().getConfiguration().uiMode
+                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                    == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+            mini.setImageTintList(android.content.res.ColorStateList.valueOf(
+                    miniNight ? getColor(R.color.text_primary) : 0xFF000000));
+            mini.setBackground(null);
+            mini.setStateListAnimator(null);
+            mini.setContentDescription("最小化下载");
+            int mi = Ui.dp(FreezeListActivity.this, 16);
+            mini.setOnClickListener(v -> minimize());
+            // 右缘对齐下方「取消」的「消」字：取消按钮左右留白 12dp，图标同量内收
+            LinearLayout.LayoutParams miniLp = new LinearLayout.LayoutParams(mi, mi);
+            miniLp.rightMargin = Ui.dp(FreezeListActivity.this, 12);
+            titleRow.addView(mini, miniLp);
+            card.addView(titleRow);
+
+            TextView desc = Ui.text(FreezeListActivity.this,
+                    "下载完成后会打开系统安装界面，安装包约 2 MB\n"
+                            + "如果下载进度条不动，请去酷安@大火动态下载最新版，"
+                            + "或者使用科学工具后再进行更新。",
+                    11, Ui.TEXT_SECONDARY, false);
+            desc.setTag("compact_desc");
+            card.addView(desc, topMargin(6));
+
+            LinearLayout box = new LinearLayout(FreezeListActivity.this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            cardBar = new android.widget.ProgressBar(FreezeListActivity.this, null,
+                    android.R.attr.progressBarStyleHorizontal);
+            cardBar.setMax(1000);
+            cardBar.setProgress(lastP > 0 ? lastP : 0);
+            box.addView(cardBar, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(FreezeListActivity.this, 4)));
+            cardPct = Ui.text(FreezeListActivity.this, lastLabel, 11, Ui.TEXT_SECONDARY, false);
+            cardPct.setPadding(0, Ui.dp(FreezeListActivity.this, 8), 0, 0);
+            box.addView(cardPct);
+            card.addView(box, topMargin(10));
+
+            LinearLayout row = new LinearLayout(FreezeListActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            card.addView(row, topMargin(8));
+            TextView gh = cardButton("去 GitHub 更新", 12);
+            TextView coolapk = cardButton("去酷安更新", 12);
+            row.addView(gh, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(FreezeListActivity.this, 30)));
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(FreezeListActivity.this, 30));
+            cl.leftMargin = Ui.dp(FreezeListActivity.this, 4);
+            row.addView(coolapk, cl);
+            row.addView(new View(FreezeListActivity.this), new LinearLayout.LayoutParams(0, 1, 1f));
+            TextView cancel = cardButton("取消", 12);
+            row.addView(cancel, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(FreezeListActivity.this, 30)));
+            gh.setOnClickListener(v -> {
+                updateDownloadCancelled = true;
+                openExternal(RELEASE_PAGE_URL);
+                close();
+            });
+            coolapk.setOnClickListener(v -> {
+                updateDownloadCancelled = true;
+                openExternal(COOLAPK_USER_URL);
+                close();
+            });
+            cancel.setOnClickListener(v -> {
+                updateDownloadCancelled = true;
+                close();
+            });
+
+            dialog = new AlertDialog.Builder(FreezeListActivity.this).setView(card).create();
+            disableDialogWindowAnimation(dialog);
+            dialog.show();
+            applySettingsSurfaceAlpha(dialog);
+            android.view.Window w = dialog.getWindow();
+            if (w != null) {
+                Ui.attachLiquidBg(dialog);
+                applySettingsWidthCentered(dialog);
+            }
+            minimized = false;
+        }
+
+        /** 进度回调（主线程）；两种载体共享同一份状态。 */
+        void onProgress(int p, String label) {
+            if (closed) {
+                return;
+            }
+            lastP = p;
+            lastLabel = label;
+            if (!minimized) {
+                if (cardBar != null && p >= 0) {
+                    cardBar.setProgress(p);
+                }
+                if (cardPct != null) {
+                    cardPct.setText(label);
+                }
+            } else {
+                if (capBar != null && p >= 0) {
+                    capBar.setProgress(p);
+                }
+                if (capPct != null) {
+                    capPct.setText(label);
+                }
+            }
+        }
+
+        /**
+         * 最小化：收起对话框、顺手把设置页收掉回到首页，再挂出可拖动悬挂胶囊；下载不中断。
+         * （用户 22:53「点挂小窗后，直接回到首页，而不是设置页」）
+         */
+        void minimize() {
+            if (closed || minimized) {
+                return;
+            }
+            minimized = true;
+            if (dialog != null) {
+                dialog.dismiss();
+                dialog = null;
+                cardBar = null;
+                cardPct = null;
+            }
+            Ui.dismissSettingsHost();
+            if (settingsDialog != null) {
+                android.app.Dialog sd = settingsDialog;
+                settingsDialog = null;
+                try {
+                    sd.dismiss();
+                } catch (Exception ignored) {
+                }
+            }
+            attachCapsule();
+        }
+
+        /** 展开：移除胶囊，重新弹出模态卡片。 */
+        void expand() {
+            if (closed || !minimized) {
+                return;
+            }
+            removeCapsule();
+            showCard();
+        }
+
+        /** 下载结束（完成/失败/取消）：移除所有载体。 */
+        void close() {
+            closed = true;
+            if (dialog != null) {
+                try {
+                    dialog.dismiss();
+                } catch (Exception ignored) {
+                }
+                dialog = null;
+            }
+            cardBar = null;
+            cardPct = null;
+            removeCapsule();
+            if (activeUpdateUI == this) {
+                activeUpdateUI = null;
+            }
+        }
+
+        /**
+         * 挂胶囊：用独立的非模态悬浮 Dialog 承载，浮在设置面板等一切页面之上。
+         * FLAG_NOT_FOCUSABLE 不抢焦点、FLAG_NOT_TOUCH_MODAL 让窗外触摸穿透到底层页面，
+         * 所以下载时照常可以滚列表 / 点设置，完全不影响操作。无系统悬浮窗权限，仅凚进程内。
+         */
+        private void attachCapsule() {
+            if (capsuleDlg != null || closed) {
+                return;
+            }
+            LinearLayout box = new LinearLayout(FreezeListActivity.this);
+            box.setOrientation(LinearLayout.HORIZONTAL);
+            box.setGravity(Gravity.CENTER_VERTICAL);
+            // 左右内边距；背景画在外壳上，这里不画
+            int ph = Ui.dp(FreezeListActivity.this, 9);
+            box.setPadding(ph, 0, ph, 0);
+
+            // 胶囊图标：用户 23:17 给的图（14dp，tint 跟随主题文字色）
+            android.widget.ImageView ic = new android.widget.ImageView(FreezeListActivity.this);
+            ic.setImageResource(R.drawable.ic_download_capsule_pip);
+            ic.setImageTintList(android.content.res.ColorStateList.valueOf(
+                    getColor(R.color.text_primary)));
+            int ico = Ui.dp(FreezeListActivity.this, 14);
+            ic.setOnClickListener(v -> expand());
+            // 图标垂直居中于「数字 + 进度条」两行的总高度（HORIZONTAL LinearLayout 默认是顶部对齐，
+            // 不显式给 layout_gravity 会贴着上边，看起来偏上）
+            LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(ico, ico);
+            icLp.gravity = Gravity.CENTER_VERTICAL;
+            box.addView(ic, icLp);
+
+            LinearLayout col = new LinearLayout(FreezeListActivity.this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            capPct = Ui.text(FreezeListActivity.this, lastLabel, 10, Ui.TEXT_PRIMARY, true);
+            // 去掉字体上下额外留白，col 高度就是「字高 + 条高」，居中才准
+            capPct.setIncludeFontPadding(false);
+            col.addView(capPct);
+            capBar = new android.widget.ProgressBar(FreezeListActivity.this, null,
+                    android.R.attr.progressBarStyleHorizontal);
+            capBar.setMax(1000);
+            capBar.setProgress(lastP > 0 ? lastP : 0);
+            // 条宽按参考图逐像素量：785..994 = 210px / 2.75 ≈ 76dp，左端与百分比文字左对齐
+            col.addView(capBar, new LinearLayout.LayoutParams(
+                    Ui.dp(FreezeListActivity.this, 76), Ui.dp(FreezeListActivity.this, 2)));
+            LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            colLp.leftMargin = Ui.dp(FreezeListActivity.this, 6);
+            box.addView(col, colLp);
+            // 「数字 + 条」整体上移 1.2dp，图标保持不动（用平移，不改布局高度，避免把图标带偏）
+            col.setTranslationY(-Ui.dp(FreezeListActivity.this, 1)
+                    - getResources().getDisplayMetrics().density * 0.2f);
+
+            // 外壳尺寸写死（114 × 30dp ≈ 参考图 316 × 83px），背景圆角画在壳上；
+            // 内容块用 WRAP_CONTENT + CENTER_VERTICAL 放进去，才是「内容在胶囊正中」
+            android.widget.FrameLayout host = new android.widget.FrameLayout(FreezeListActivity.this);
+            Ui.applyDialogBg(host);
+            host.setMinimumWidth(Ui.dp(FreezeListActivity.this, 114));
+            host.setMinimumHeight(Ui.dp(FreezeListActivity.this, 30));
+            android.widget.FrameLayout.LayoutParams blp =
+                    new android.widget.FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.gravity = Gravity.CENTER_VERTICAL | Gravity.START;
+            host.addView(box, blp);
+            capsuleView = host;
+            // 落点校准完再淡入，避免首帧先在错误位置闪一下
+            host.setAlpha(0f);
+            final android.app.Dialog d = new android.app.Dialog(FreezeListActivity.this);
+            d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+            d.setContentView(host);
+            d.setCancelable(false);
+            android.view.Window w = d.getWindow();
+            if (w != null) {
+                w.setBackgroundDrawable(new ColorDrawable(android.graphics.Color.TRANSPARENT));
+                // 关键：不抢焦点（不打断输入/动画）+ 窗外触摸穿透（不挡操作）+ 系统栏之外独立浮层
+                w.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+                w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                android.view.WindowManager.LayoutParams lp = w.getAttributes();
+                lp.gravity = Gravity.TOP | Gravity.START;
+                // 窗口尺寸写死：content 会被 MATCH_PARENT 撑满，只有锁窗口才能真固定胶囊大小
+                lp.width = Ui.dp(FreezeListActivity.this, 114);
+                lp.height = Ui.dp(FreezeListActivity.this, 30);
+                // 先摆到 0,0（此时整体 alpha=0 看不见），show 之后统一按锚点校准落位
+                lp.x = 0;
+                lp.y = 0;
+                w.setAttributes(lp);
+            }
+            d.show();
+            capsuleDlg = d;
+            // 胶囊位置固定，只响应点击展开，不响应拖动（用户 23:42 明确要求禁止移动）
+            host.setOnClickListener(v -> expand());
+            host.post(() -> placeCapsule(host, w));
+        }
+
+        /** 窗口坐标系 → 屏幕坐标系 的常量偏移（挂出后实测一次，兼容各 ROM 的状态栏让位）。 */
+        private int winOffX, winOffY;
+        private boolean capsuleCalibrated;
+
+        /**
+         * 胶囊默认落点（屏幕坐标），按用户参考图 mmexport1797000487872 实测（1080×2400）：
+         * 胶囊 (712,242)-(1027,305)，副标题「已压制 …」纵向 260-289、中心 274.5，
+         * 即与副标题行竖直居中，右缘距屏幕右边 53px ≈ 19dp。副标题取不到时才退到快面板按钮左侧。
+         */
+        private int[] capsuleAnchor(int ww, int hh) {
+            android.graphics.Point size = new android.graphics.Point();
+            getWindowManager().getDefaultDisplay().getSize(size);
+            int right = size.x - Ui.dp(FreezeListActivity.this, 22);
+            TextView subTop = findViewById(R.id.dianzang_subtitle);
+            if (subTop != null && subTop.getVisibility() == View.VISIBLE && subTop.getWidth() > 0) {
+                int[] loc = new int[2];
+                subTop.getLocationOnScreen(loc);
+                // 参考图里胶囊中心比副标题中心低约 9px(3dp)
+                return new int[]{right - ww,
+                        loc[1] + (subTop.getHeight() - hh) / 2 + Ui.dp(FreezeListActivity.this, 3)};
+            }
+            View qp = findViewById(R.id.btn_quick_panel_full);
+            if (qp != null && qp.getVisibility() == View.VISIBLE && qp.getWidth() > 0) {
+                int[] loc = new int[2];
+                qp.getLocationOnScreen(loc);
+                return new int[]{loc[0] - Ui.dp(FreezeListActivity.this, 8) - ww,
+                        loc[1] + (qp.getHeight() - hh) / 2};
+            }
+            return new int[]{right - ww,
+                    statusBarHeightPx() + Ui.dp(FreezeListActivity.this, 52)};
+        }
+
+        /** 按屏幕坐标摆放胶囊：换算成窗口坐标后夹在屏幕内。 */
+        private void moveCapsule(android.view.Window w, int sx, int sy) {
+            if (w == null) {
+                return;
+            }
+            android.view.WindowManager.LayoutParams lp = w.getAttributes();
+            android.graphics.Point size = new android.graphics.Point();
+            getWindowManager().getDefaultDisplay().getSize(size);
+            int margin = Ui.dp(FreezeListActivity.this, 8);
+            int ww = capsuleView != null && capsuleView.getWidth() > 0
+                    ? capsuleView.getWidth() : Ui.dp(FreezeListActivity.this, 130);
+            int hh = capsuleView != null && capsuleView.getHeight() > 0
+                    ? capsuleView.getHeight() : Ui.dp(FreezeListActivity.this, 32);
+            sx = Math.max(margin, Math.min(size.x - ww - margin, sx));
+            sy = Math.max(statusBarHeightPx() + margin, Math.min(size.y - hh - margin, sy));
+            lp.x = sx - winOffX;
+            lp.y = sy - winOffY;
+            w.setAttributes(lp);
+        }
+
+        /** 挂出后落到默认位置：反复「测量→校正」直到误差 ≤1px 再淡入，避免首帧错位/残留偏差。 */
+        private void placeCapsule(final View v, final android.view.Window w) {
+            if (w == null) {
+                v.setAlpha(1f);
+                return;
+            }
+            int ww = v.getWidth() > 0 ? v.getWidth() : Ui.dp(FreezeListActivity.this, 130);
+            int hh = v.getHeight() > 0 ? v.getHeight() : Ui.dp(FreezeListActivity.this, 32);
+            settleCapsule(v, w, capsuleAnchor(ww, hh), 0);
+        }
+
+        private void settleCapsule(final View v, final android.view.Window w,
+                                   final int[] target, final int round) {
+            v.post(() -> {
+                int[] loc = new int[2];
+                v.getLocationOnScreen(loc);
+                android.view.WindowManager.LayoutParams lp = w.getAttributes();
+                // 实测屏幕坐标 - 当前设定的窗口坐标 = 两条坐标系的常量差（每轮重测，抗布局抖动）
+                winOffX = loc[0] - lp.x;
+                winOffY = loc[1] - lp.y;
+                boolean ok = Math.abs(loc[0] - target[0]) <= 1 && Math.abs(loc[1] - target[1]) <= 1;
+                capsuleCalibrated = true;
+                moveCapsule(w, target[0], target[1]);
+                if (ok || round >= 3) {
+                    if (v.getAlpha() < 1f) {
+                        v.animate().alpha(1f).setDuration(120).start();
+                    }
+                } else {
+                    settleCapsule(v, w, target, round + 1);
+                }
+            });
+        }
+
+        private void removeCapsule() {
+            if (capsuleDlg != null) {
+                try {
+                    capsuleDlg.dismiss();
+                } catch (Exception ignored) {
+                }
+                capsuleDlg = null;
+            }
+            capsuleView = null;
+            capBar = null;
+            capPct = null;
+            // 下次最小化重新校准一次，避免窗口来源变化后偏移失准
+            capsuleCalibrated = false;
+            winOffX = 0;
+            winOffY = 0;
+        }
+    }
 
     /**
      * 应用内下载更新包：下到 cache/update，按 Release 的 digest 校验 SHA-256，
@@ -27323,36 +27728,10 @@ public class FreezeListActivity extends BaseActivity {
             //noinspection ResultOfMethodCallIgnored
             out.delete();
         }
-        // 进度卡片：与检查更新同款 compactCard
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        final android.widget.ProgressBar bar = new android.widget.ProgressBar(
-                this, null, android.R.attr.progressBarStyleHorizontal);
-        bar.setMax(1000);
-        bar.setProgress(0);
-        box.addView(bar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 4)));
-        final TextView pct = Ui.text(this, "0%", 11, Ui.TEXT_SECONDARY, false);
-        pct.setPadding(0, Ui.dp(this, 8), 0, 0);
-        box.addView(pct);
         updateDownloadCancelled = false;
-        // 左下角留「去 GitHub 更新」：网络卡住时直接跳发布页自己下，同时放弃本次下载
-        final AlertDialog dlg = compactCardLefts("正在下载 " + version,
-                "下载完成后会打开系统安装界面，安装包约 2 MB\n"
-                        + "如果下载进度条不动，请去酷安@大火动态下载最新版，"
-                        + "或者使用科学工具后再进行更新。", box,
-                new String[]{"去 GitHub 更新", "去酷安更新"},
-                new Runnable[]{
-                        () -> {
-                            updateDownloadCancelled = true;
-                            openExternal(RELEASE_PAGE_URL);
-                        },
-                        () -> {
-                            updateDownloadCancelled = true;
-                            openExternal(COOLAPK_USER_URL);
-                        }},
-                10,
-                new String[]{"取消"}, new Runnable[]{() -> updateDownloadCancelled = true});
+        // 下载进度 UI：模态卡片（右上角「最小化」）↔ 可拖动悬挂胶囊，共享同一份进度
+        final UpdateDownloadUI ui = new UpdateDownloadUI(url, expectSha, version);
+        ui.showCard();
 
         updateDownloadThread = new Thread(() -> {
             java.net.HttpURLConnection c = null;
@@ -27407,14 +27786,8 @@ public class FreezeListActivity extends BaseActivity {
                         lastPush = now;
                         final long g = got;
                         final int p = total > 0 ? (int) (g * 1000 / total) : -1;
-                        runOnUiThread(() -> {
-                            if (p >= 0) {
-                                bar.setProgress(p);
-                                pct.setText((p / 10) + "%");
-                            } else {
-                                pct.setText((g / 1024) + " KB");
-                            }
-                        });
+                        final String label = p >= 0 ? (p / 10) + "%" : (g / 1024) + " KB";
+                        runOnUiThread(() -> ui.onProgress(p, label));
                     }
                 }
                 os.flush();
@@ -27428,7 +27801,7 @@ public class FreezeListActivity extends BaseActivity {
                     // 用户已改走去 GitHub 手动下载，不再弹系统安装界面
                     //noinspection ResultOfMethodCallIgnored
                     out.delete();
-                    runOnUiThread(dlg::dismiss);
+                    runOnUiThread(ui::close);
                     return;
                 }
                 String sha = sha256OfFile(out.getAbsolutePath());
@@ -27437,13 +27810,13 @@ public class FreezeListActivity extends BaseActivity {
                     //noinspection ResultOfMethodCallIgnored
                     out.delete();
                     runOnUiThread(() -> {
-                        dlg.dismiss();
+                        ui.close();
                         showUpdateDownloadFailed(url, expectSha, version);
                     });
                     return;
                 }
                 runOnUiThread(() -> {
-                    dlg.dismiss();
+                    ui.close();
                     installUpdateApk(out);
                 });
             } catch (Exception e) {
@@ -27465,11 +27838,11 @@ public class FreezeListActivity extends BaseActivity {
                 //noinspection ResultOfMethodCallIgnored
                 out.delete();
                 if (updateDownloadCancelled || e instanceof InterruptedException) {
-                    runOnUiThread(dlg::dismiss);
+                    runOnUiThread(ui::close);
                     return;
                 }
                 runOnUiThread(() -> {
-                    dlg.dismiss();
+                    ui.close();
                     showUpdateDownloadFailed(url, expectSha, version);
                 });
             }
@@ -30424,11 +30797,15 @@ public class FreezeListActivity extends BaseActivity {
     /** 设置面板卡片的真实宽度（px）：二级弹窗直接复用它，保证肉眼宽度完全一致。 */
     private int settingsPanelCardWidth = -1;
 
-    /** 设置页及其二级弹窗的统一宽度：半屏与长按图标弹窗同宽，全屏优先用实测的面板宽度。 */
+    /**
+     * 设置页及其二级弹窗的统一宽度：半屏与长按图标弹窗同宽，全屏优先用实测的面板宽度。
+     *
+     * <p>二级弹窗（功能模式 / 当前方式 / 当前权限等）**不再区分半屏/全屏**：两种形态一律用
+     * 全屏那套 {@link #defaultDialogWidth()}（屏宽 - 104dp、上限 304dp）。原来半屏走
+     * {@link #panelSheetWidth()}（屏宽 - 52dp）比全屏宽 52dp，同一张「功能模式」卡在半屏里
+     * 明显更胖（用户 2026-12-12 00:10 指图要求对齐全屏）。
+     */
     private int settingsDialogWidth() {
-        if (panelMode) {
-            return panelSheetWidth();
-        }
         return settingsPanelCardWidth > 0 ? settingsPanelCardWidth : defaultDialogWidth();
     }
 

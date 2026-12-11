@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 更新下载「最小化」图标的加粗版：只给下载进度卡片右上角用（用户 22:50 要求），
+     胶囊里仍用常规版 ic_download_minimize。描边加粗 3 → 4.6，几何完全不变。
+     描边纯黑，调用处 setImageTintList 跟随主题文字色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- 大窗口：上边 + 右上圆角 + 右边缘上半（右下让位给小窗） -->
+    <path
+        android:pathData="M13,4 H33 A7,7 0 0 1 40,11 V23"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="4.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="@android:color/transparent" />
+    <!-- 大窗口：左边 + 左下圆角 + 底边左半 -->
+    <path
+        android:pathData="M23,40 H13 A7,7 0 0 1 6,33 V11 A7,7 0 0 1 13,4"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="4.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="@android:color/transparent" />
+    <!-- 下载箭头：斜线 + 竖线 + 底线 -->
+    <path
+        android:pathData="M12,12 L20,20 M20,11 V20 M11,21 H21"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="4.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="@android:color/transparent" />
+    <!-- 右下角小窗 -->
+    <path
+        android:pathData="M30,26 H38 A5,5 0 0 1 43,31 V38 A5,5 0 0 1 38,43 H30 A5,5 0 0 1 25,38 V31 A5,5 0 0 1 30,26 Z"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="4.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="@android:color/transparent" />
+</vector>
