@@ -6849,14 +6849,27 @@ public class FreezeListActivity extends BaseActivity {
         return row;
     }
 
-    /** 一级菜单的分区小标题：小字浅灰，与 OK 菜单的「主页与外观」同款。 */
+    /** 一级菜单的分区小标题：小字浅灰，外面裹一枚胶囊（走下载小窗胶囊那套面板底色）。 */
     private TextView okSectionLabel(String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextSize(12);
         tv.setTextColor(getColor(R.color.text_secondary));
-        // 缩进与参照图「主页与外观」一致：比栏目图标再右一点，不贴着图标左边
-        tv.setPadding(Ui.dp(this, 8), Ui.dp(this, 2), 0, Ui.dp(this, 2));
+        tv.setIncludeFontPadding(false);
+        // 只留一点点内边距，胶囊宽度就贴着文字走（用户 2026-12-12「刚好包住字体」）
+        tv.setPadding(Ui.dp(this, 7), Ui.dp(this, 2), Ui.dp(this, 7), Ui.dp(this, 2));
+        // 胶囊用回 LSPosed 未激活胶囊那一套：7dp 圆角 + 1dp TipStyle 淡描边，
+        // 底色透明（用户 2026-12-12 口径「胶囊底色透明」），只留一个框
+        android.graphics.drawable.GradientDrawable pill =
+                new android.graphics.drawable.GradientDrawable();
+        pill.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        pill.setColor(android.graphics.Color.TRANSPARENT);
+        pill.setCornerRadius(Ui.dp(this, 7));
+        pill.setStroke(Ui.dp(this, 1), TipStyle.edge(this));
+        tv.setBackground(pill);
+        // 分区标题一律按内容撑开，不被父容器拉成整行
+        tv.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return tv;
     }
 
@@ -7288,10 +7301,13 @@ public class FreezeListActivity extends BaseActivity {
             }
         }
         if (box.getChildCount() > 0) {
-            // 「个性化」与上方未展开滑块行保持同一段行距，其余分区标题不跟着变
+            // 「个性化」与上方未展开滑块行保持同一段行距；行距放到外边距，
+            // 不能写进胶囊内边距（写进去会把字压在胶囊底边，胶囊看着就不贴字了）
             TextView firstSection = okSectionLabel("个性化");
-            firstSection.setPadding(Ui.dp(this, 8), Ui.dp(this, 12), 0, Ui.dp(this, 2));
-            box.addView(firstSection, 0);
+            LinearLayout.LayoutParams firstLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            firstLp.topMargin = Ui.dp(this, 12);
+            box.addView(firstSection, 0, firstLp);
         }
         if (otherAnchor != null) {
             int at = box.indexOfChild(otherAnchor);
@@ -9310,6 +9326,232 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
+    /** 拖动预览：被临时隐藏的兄弟视图，松手逐个复原。 */
+    private final java.util.List<View> sliderPreviewHidden = new java.util.ArrayList<>();
+    /** 拖动预览：设置页卡片原背景（去掉后才透出首页）。 */
+    private android.graphics.drawable.Drawable sliderPreviewBg;
+    private boolean sliderPreviewBgSaved;
+    /** 拖动预览：卡片原来的圆角 outline（阴影跟着它走，不清掉边缘会留一圈）。 */
+    private android.view.ViewOutlineProvider sliderPreviewOutline;
+    private boolean sliderPreviewOutlineSaved;
+    /** 拖动预览：卡片原来的 elevation（-1 表示没改过）。 */
+    private float sliderPreviewElevation = -1f;
+    /** 拖动预览：透出时临时撤掉了页面级遮罩，松手要挂回去。 */
+    private boolean sliderPreviewScrimHidden;
+    /** 拖动预览：原来的压暗值（-1 表示没改过）。 */
+    private float sliderPreviewDim = -1f;
+    /** 拖动预览：浮在滑块上方的数值气泡（整页都隐掉了，数值得看得见）。 */
+    private TextView sliderPreviewValueChip;
+    /** 拖动预览：数值气泡跟着哪条小字走（滑块的标签，标签文本已带数值）。 */
+    private TextView sliderPreviewValueSource;
+
+    /**
+     * 给设置页滑块挂「拖动即预览」（用户 2026-12-12 口径）：
+     * 按下时把设置页整页隐掉、只剩这一条滑块原地保留，首页实时可见；
+     * 松手立刻复原设置页。滑块本身的布局位置不动，所以拖动不会跳。
+     */
+    private void attachSliderPreview(SeekBar bar) {
+        bar.setOnTouchListener((v, e) -> {
+            int action = e.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                beginSliderPreview((SeekBar) v);
+            } else if (action == android.view.MotionEvent.ACTION_UP
+                    || action == android.view.MotionEvent.ACTION_CANCEL) {
+                endSliderPreview();
+            } else {
+                // 拖动过程里数值气泡跟着标签文本走：本条事件先到，SeekBar 还没算进度，
+                // 所以 post 到下一拍再取，拿到的是刚更新过的文本
+                refreshSliderPreviewValue();
+            }
+            return false;
+        });
+    }
+
+    private void beginSliderPreview(SeekBar bar) {
+        if (settingsSurfaceRoot == null || !sliderPreviewHidden.isEmpty() || sliderPreviewBgSaved) {
+            return;
+        }
+        // 沿祖先链向上，逐层把「不包含这个滑块」的兄弟设为 INVISIBLE（保留占位，滑块不跳位）
+        View cur = bar;
+        while (cur != null && cur != settingsSurfaceRoot) {
+            android.view.ViewParent parent = cur.getParent();
+            if (!(parent instanceof ViewGroup)) {
+                break;
+            }
+            ViewGroup group = (ViewGroup) parent;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View child = group.getChildAt(i);
+                if (child == cur || child.getVisibility() != View.VISIBLE) {
+                    continue;
+                }
+                sliderPreviewHidden.add(child);
+                child.setVisibility(View.INVISIBLE);
+            }
+            cur = group;
+        }
+        // 卡片背景临时摘掉，首页从这块区域透出来
+        sliderPreviewBg = settingsSurfaceRoot.getBackground();
+        sliderPreviewBgSaved = true;
+        settingsSurfaceRoot.setBackground(null);
+        // 只摘背景不够：applyDialogBg 给卡片设了圆角 outline，elevation 阴影还照着这块圆角画，
+        // 于是页面已经透了、四边却残留一圈灰边。这里把 outline 一起清掉，阴影随之消失。
+        sliderPreviewOutline = settingsSurfaceRoot.getOutlineProvider();
+        sliderPreviewOutlineSaved = true;
+        settingsSurfaceRoot.setOutlineProvider(null);
+        // 再把 elevation 也归零：设置页那圈阴影是 elevation 画的，透出首页时不该留着
+        sliderPreviewElevation = settingsSurfaceRoot.getElevation();
+        settingsSurfaceRoot.setElevation(0f);
+        // 遮罩压暗归零，首页才是原色；只改 dimAmount，不动 FLAG_DIM_BEHIND
+        if (settingsDialog != null && settingsDialog.getWindow() != null) {
+            android.view.Window w = settingsDialog.getWindow();
+            android.view.WindowManager.LayoutParams lp = w.getAttributes();
+            sliderPreviewDim = lp.dimAmount;
+            lp.dimAmount = 0f;
+            w.setAttributes(lp);
+        }
+        // 设置页的压暗不是窗口 dim，而是宿主 Activity 上那层页面 scrim：只清 dimAmount 清不掉它，
+        // 透出时首页整片发灰，看着就像「阴影还在」。这里把页面 scrim 一并撤掉，松手再挂回来。
+        if (!panelMode) {
+            hidePanelScrim();
+            sliderPreviewScrimHidden = true;
+        }
+        // 整页隐掉后只剩这条滑块，数值靠一个小气泡显示
+        showSliderPreviewValue(bar);
+    }
+
+    /** 拖动预览的数值气泡：贴在滑块上方，文本直接跟滑块标签同步（标签写法已带数值）。 */
+    private void showSliderPreviewValue(SeekBar bar) {
+        if (settingsSurfaceRoot == null || bar == null) {
+            return;
+        }
+        android.view.ViewParent pp = settingsSurfaceRoot.getParent();
+        if (!(pp instanceof ViewGroup)) {
+            return;
+        }
+        ViewGroup host = (ViewGroup) pp;
+        sliderPreviewValueSource = findSliderValueSource(bar);
+        if (sliderPreviewValueSource == null) {
+            return;
+        }
+        TextView chip = new TextView(this);
+        chip.setText(sliderPreviewValueSource.getText());
+        chip.setTextSize(12);
+        // 与「LSPosed 未激活」胶囊同一套：TipStyle 打底 + 1dp 淡描边 + 灰字，宽度随文字自适应
+        chip.setTextColor(getColor(R.color.text_secondary));
+        chip.setIncludeFontPadding(false);
+        int padH = Ui.dp(this, 9);
+        int padV = Ui.dp(this, 3);
+        chip.setPadding(padH, padV, padH, padV);
+        chip.setSingleLine(true);
+        android.graphics.drawable.GradientDrawable bubble =
+                new android.graphics.drawable.GradientDrawable();
+        bubble.setColor(TipStyle.bg(this));
+        bubble.setCornerRadius(Ui.dp(this, 11));
+        bubble.setStroke(Ui.dp(this, 1), TipStyle.edge(this));
+        chip.setBackground(bubble);
+        chip.setClickable(false);
+        chip.setFocusable(false);
+        int[] barLoc = new int[2];
+        bar.getLocationOnScreen(barLoc);
+        int[] hostLoc = new int[2];
+        host.getLocationOnScreen(hostLoc);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        // 子视图坐标从内边距之内算起，外壳还留着 12dp 阴影空间，这里扣掉
+        lp.leftMargin = Math.max(0, barLoc[0] - hostLoc[0] - host.getPaddingLeft());
+        int above = barLoc[1] - hostLoc[1] - host.getPaddingTop() - Ui.dp(this, 26);
+        // 默认贴在滑块上沿外侧；滑块贴屏幕顶时改放下沿，别压住滑块
+        lp.topMargin = above >= 0 ? above
+                : barLoc[1] - hostLoc[1] - host.getPaddingTop() + bar.getHeight() + Ui.dp(this, 4);
+        host.addView(chip, lp);
+        sliderPreviewValueChip = chip;
+    }
+
+    /** 气泡文本跟着滑块标签刷新；post 一拍，等 SeekBar 把新进度算完、标签写完再取。 */
+    private void refreshSliderPreviewValue() {
+        if (sliderPreviewValueChip == null || sliderPreviewValueSource == null) {
+            return;
+        }
+        sliderPreviewValueChip.post(() -> {
+            if (sliderPreviewValueChip != null && sliderPreviewValueSource != null) {
+                sliderPreviewValueChip.setText(sliderPreviewValueSource.getText());
+            }
+        });
+    }
+
+    private void hideSliderPreviewValue() {
+        if (sliderPreviewValueChip != null) {
+            android.view.ViewParent p = sliderPreviewValueChip.getParent();
+            if (p instanceof ViewGroup) {
+                ((ViewGroup) p).removeView(sliderPreviewValueChip);
+            }
+            sliderPreviewValueChip = null;
+        }
+        sliderPreviewValueSource = null;
+    }
+
+    /** 滑块旁边那行带数值的小字：取同级里排在滑块前面的第一个 TextView。 */
+    private TextView findSliderValueSource(SeekBar bar) {
+        android.view.ViewParent p = bar.getParent();
+        if (!(p instanceof ViewGroup)) {
+            return null;
+        }
+        ViewGroup group = (ViewGroup) p;
+        int idx = group.indexOfChild(bar);
+        for (int i = idx - 1; i >= 0; i--) {
+            View child = group.getChildAt(i);
+            if (child instanceof TextView) {
+                return (TextView) child;
+            }
+        }
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof TextView) {
+                return (TextView) child;
+            }
+        }
+        return null;
+    }
+
+    private void endSliderPreview() {
+        hideSliderPreviewValue();
+        if (!sliderPreviewHidden.isEmpty()) {
+            for (View v : sliderPreviewHidden) {
+                v.setVisibility(View.VISIBLE);
+            }
+            sliderPreviewHidden.clear();
+        }
+        if (sliderPreviewBgSaved) {
+            if (settingsSurfaceRoot != null) {
+                if (sliderPreviewOutlineSaved) {
+                    settingsSurfaceRoot.setOutlineProvider(sliderPreviewOutline);
+                    sliderPreviewOutlineSaved = false;
+                }
+                if (sliderPreviewElevation >= 0f) {
+                    settingsSurfaceRoot.setElevation(sliderPreviewElevation);
+                    sliderPreviewElevation = -1f;
+                }
+                settingsSurfaceRoot.setBackground(sliderPreviewBg);
+                applySettingsSurfaceAlpha(settingsSurfaceRoot);
+            }
+            sliderPreviewBg = null;
+            sliderPreviewBgSaved = false;
+        }
+        if (sliderPreviewDim >= 0f) {
+            if (settingsDialog != null && settingsDialog.getWindow() != null) {
+                android.view.Window w = settingsDialog.getWindow();
+                android.view.WindowManager.LayoutParams lp = w.getAttributes();
+                lp.dimAmount = sliderPreviewDim;
+                w.setAttributes(lp);
+            }
+            sliderPreviewDim = -1f;
+        }
+        if (sliderPreviewScrimHidden) {
+            showPanelScrim();
+            sliderPreviewScrimHidden = false;
+        }
+    }
+
     /** 勾选全局美化同步时的说明卡片：确认才打开，取消保持未勾选；「不再提醒」以后直接点复选框生效。 */
     private void showGlobalBeautyHint(Runnable onConfirm, Runnable onCancel) {
         int padH = Ui.dp(this, 18);
@@ -9527,6 +9769,18 @@ public class FreezeListActivity extends BaseActivity {
         applyListTitle();
         // 底部按钮的图标也跟着「当前方式」换：暂停 → 双杠，冻结 → 雪花
         updateFabIcon();
+        // 设置页里「底部冻结按钮 / 底部暂停按钮」「冻结保护 / 暂停保护」这些小标题是建页时定下的，
+        // 切完方式不重建就一直是旧字样（2026-12-12 用户反馈）；与授权方式切换同一套做法：重建一次
+        if (settingsDialog != null && settingsDialog.isShowing()) {
+            android.app.Dialog old = settingsDialog;
+            settingsDialog = null;
+            old.dismiss();
+            main.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed() && settingsDialog == null) {
+                    showLayoutDialog();
+                }
+            }, 120);
+        }
     }
 
     /** 底部冻结按钮的图标跟随「当前方式」：保留桌面图标＝暂停用双杠，否则用雪花。 */
@@ -18129,6 +18383,7 @@ public class FreezeListActivity extends BaseActivity {
         sizeLabel.setTextColor(getColor(R.color.text_secondary));
 
         final SeekBar sizeBar = new SeekBar(this);
+        attachSliderPreview(sizeBar);
         sizeBar.setMax(Math.max(1, iconSizeMaxDp() - iconSizeMinDp()));
         sizeBar.setProgress(Math.max(0, Math.min(sizeBar.getMax(),
                 currentIconDp() - iconSizeMinDp())));
@@ -18281,7 +18536,8 @@ public class FreezeListActivity extends BaseActivity {
         final int maxLiftDp = Math.max(0, Math.round(fabMaxLiftPx() / density));
 
         TextView fabTitle = new TextView(this);
-        fabTitle.setText("底部冻结按钮");
+        // 暂停模式（保留桌面图标）下这块调的是暂停按钮，标题与图标一起换（2026-12-12 用户口径）
+        fabTitle.setText(keepLauncherIcon ? "底部暂停按钮" : "底部冻结按钮");
         fabTitle.setTextSize(12);
         fabTitle.setTextColor(getColor(R.color.text_primary));
         fabTitle.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
@@ -18296,6 +18552,7 @@ public class FreezeListActivity extends BaseActivity {
         sizeValue.setText("按钮大小：" + fabSizeDp + "dp");
 
         SeekBar fabSizeBar = new SeekBar(this);
+        attachSliderPreview(fabSizeBar);
         fabSizeBar.setMax(FAB_SIZE_MAX - FAB_SIZE_MIN);
         fabSizeBar.setProgress(fabSizeDp - FAB_SIZE_MIN);
         fabSizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -18335,6 +18592,7 @@ public class FreezeListActivity extends BaseActivity {
         };
 
         SeekBar xBar = new SeekBar(this);
+        attachSliderPreview(xBar);
         xBar.setMax(Math.max(0, xMaxDp - xMinDp));
         xBar.setProgress(Math.max(0, Math.min(xMaxDp, fabDx) - xMinDp));
         xBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -18362,6 +18620,7 @@ public class FreezeListActivity extends BaseActivity {
         });
 
         SeekBar yBar = new SeekBar(this);
+        attachSliderPreview(yBar);
         yBar.setMax(Math.max(0, maxLiftDp));
         yBar.setProgress(Math.max(0, Math.min(maxLiftDp, fabDy)));
         yBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -18974,7 +19233,8 @@ public class FreezeListActivity extends BaseActivity {
         fabBody.addView(yValue);
         fabBody.addView(yBar);
         final LinearLayout fabHead = collapsibleHead(fabTitle, fabBody,
-                KEY_SETTINGS_FAB_COLLAPSED, null, null, R.drawable.ic_sc_fab_freeze,
+                KEY_SETTINGS_FAB_COLLAPSED, null, null,
+                keepLauncherIcon ? R.drawable.ic_sc_fab_pause : R.drawable.ic_sc_fab_freeze,
                 "按钮大小与位置");
         box.addView(fabHead);
         box.addView(fabBody);
@@ -18986,6 +19246,7 @@ public class FreezeListActivity extends BaseActivity {
         // 行距统一成「按钮大小 / 左右偏移」那一档：小字不再额外加上间距
 
         final SeekBar fabAlphaBar = new SeekBar(this);
+        attachSliderPreview(fabAlphaBar);
         fabAlphaBar.setMax(100);
         int fabAlphaStored = Math.max(0, Math.min(100,
                 prefs().getInt(panelMode ? lk(KEY_FAB_SURFACE) : KEY_FULL_FAB_SURFACE,
@@ -19332,6 +19593,46 @@ public class FreezeListActivity extends BaseActivity {
         iconBody.addView(colsEntry);
         iconBody.addView(sizeLabel);
         iconBody.addView(sizeBar);
+
+        // 图标透明度（原「界面调节」里的「列表图标透明度」，2026-12-12 移到图标大小下面）：
+        // 0 不透明，越大越透明；只影响列表格子里的应用图标
+        final TextView iconAlphaLabel = new TextView(this);
+        iconAlphaLabel.setTextSize(11);
+        iconAlphaLabel.setTextColor(getColor(R.color.text_secondary));
+        iconAlphaLabel.setText(iconAlphaText(iconAlpha));
+        final SeekBar iconAlphaBar = new SeekBar(this);
+        attachSliderPreview(iconAlphaBar);
+        iconAlphaBar.setMax(100);
+        iconAlphaBar.setProgress(iconAlpha);
+        iconAlphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (!fromUser) {
+                    return;
+                }
+                iconAlpha = clampInt(p, 0, 100);
+                prefs().edit().putInt(lk(KEY_ICON_ALPHA), iconAlpha).apply();
+                if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                    prefs().edit().putInt(otherKey(KEY_ICON_ALPHA), iconAlpha).apply();
+                }
+                iconAlphaLabel.setText(iconAlphaText(iconAlpha));
+                // 可见格子与滑出屏幕的缓存格子都要重绑，否则滚回来还是旧透明度
+                rebindCells();
+                if (gridAdapter != null) {
+                    gridAdapter.rebindAllCached();
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar sb) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) {
+            }
+        });
+        iconBody.addView(iconAlphaLabel);
+        iconBody.addView(iconAlphaBar);
         box.addView(ias, Math.max(0, box.indexOfChild(fabHead)));
         // 执行模式：功能模式（原独立栏目，2026-12-09 并入）、当前方式、当前权限合成一栏。
         // 按当前权限显示：Root/Shizuku 冻结/暂停都能选；Dhizuku 只有暂停，
@@ -20194,42 +20495,6 @@ public class FreezeListActivity extends BaseActivity {
         final java.util.LinkedHashMap<String, View[]> opacityRows = new java.util.LinkedHashMap<>();
         opacityRows.put("settings", new View[]{settingsLabel, settingsBar});
 
-        // 列表图标透明度：0 不透明，越大越透明；只影响列表格子里的应用图标
-        final TextView iconAlphaLabel = new TextView(this);
-        iconAlphaLabel.setTextSize(11);
-        iconAlphaLabel.setTextColor(getColor(R.color.text_secondary));
-        iconAlphaLabel.setText(iconAlphaText(iconAlpha));
-        final SeekBar iconAlphaBar = new SeekBar(this);
-        iconAlphaBar.setMax(100);
-        iconAlphaBar.setProgress(iconAlpha);
-        iconAlphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
-                if (!fromUser) {
-                    return;
-                }
-                iconAlpha = clampInt(p, 0, 100);
-                prefs().edit().putInt(lk(KEY_ICON_ALPHA), iconAlpha).apply();
-                if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
-                    prefs().edit().putInt(otherKey(KEY_ICON_ALPHA), iconAlpha).apply();
-                }
-                iconAlphaLabel.setText(iconAlphaText(iconAlpha));
-                // 可见格子与滑出屏幕的缓存格子都要重绑，否则滚回来还是旧透明度
-                rebindCells();
-                if (gridAdapter != null) {
-                    gridAdapter.rebindAllCached();
-                }
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar sb) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar sb) {
-            }
-        });
-        opacityRows.put("icon", new View[]{iconAlphaLabel, iconAlphaBar});
 
         if (panelMode) {
             // 半屏外侧（上方遮罩）透明度：越大越透明，背后页面看得越清
@@ -20237,6 +20502,7 @@ public class FreezeListActivity extends BaseActivity {
             outerLabel.setTextSize(11);
             outerLabel.setTextColor(getColor(R.color.text_secondary));
             final SeekBar outerBar = new SeekBar(this);
+            attachSliderPreview(outerBar);
             outerBar.setMax(100);
             int outerStart = 100 - Math.max(0, Math.min(100,
                     prefs().getInt(lk(KEY_BLUR), 20)));
@@ -20268,6 +20534,7 @@ public class FreezeListActivity extends BaseActivity {
             innerLabel.setTextSize(11);
             innerLabel.setTextColor(getColor(R.color.text_secondary));
             final SeekBar innerBar = new SeekBar(this);
+            attachSliderPreview(innerBar);
             innerBar.setMax(100);
             int innerStart = 100 - Math.max(0, Math.min(100,
                     prefs().getInt(lk(KEY_SURFACE), SURFACE_SOLID)));
@@ -20334,6 +20601,7 @@ public class FreezeListActivity extends BaseActivity {
             bgLabel.setTextSize(11);
             bgLabel.setTextColor(getColor(R.color.text_secondary));
             final SeekBar bgBar = new SeekBar(this);
+            attachSliderPreview(bgBar);
             bgBar.setMax(100);
             int bgStart = 100 - Math.max(0, Math.min(100,
                     prefs().getInt(KEY_FULL_SURFACE, SURFACE_SOLID)));
@@ -20407,6 +20675,7 @@ public class FreezeListActivity extends BaseActivity {
             searchLabel.setTextColor(getColor(R.color.text_secondary));
 
             final SeekBar searchBar = new SeekBar(this);
+            attachSliderPreview(searchBar);
             searchBar.setMax(100);
             int searchStart = 100 - searchPct();
             searchBar.setProgress(searchStart);
@@ -20438,6 +20707,7 @@ public class FreezeListActivity extends BaseActivity {
             blurLabel.setTextSize(11);
             blurLabel.setTextColor(getColor(R.color.text_secondary));
             final SeekBar blurBar = new SeekBar(this);
+            attachSliderPreview(blurBar);
             blurBar.setMax(100);
             int blurStart = fullBlurPct();
             blurBar.setProgress(blurStart);
@@ -20503,11 +20773,12 @@ public class FreezeListActivity extends BaseActivity {
         });
         opacityRows.put("font", new View[]{fontLabel, fontBar});
         // 统一按最终顺序铺进组体：
-        // 全屏：横幅、搜索、列表图标、全屏背景、全屏外模糊、设置页与快面板透明度、设置页与快面板字体
-        // 半屏：列表图标、半屏面板、半屏外侧、设置页与快面板透明度、设置页与快面板字体
+        // 全屏：横幅、搜索、全屏背景、全屏外模糊、设置页与快面板透明度、设置页与快面板字体
+        // 半屏：半屏面板、半屏外侧、设置页与快面板透明度、设置页与快面板字体
+        // 列表图标透明度已移到「列表图标 - 图标大小」下面，不再占这里的位置
         String[] opacityOrder = panelMode
-                ? new String[]{"icon", "inner", "radius", "outer", "settings", "font"}
-                : new String[]{"header", "search", "icon", "bg", "blur", "settings", "font"};
+                ? new String[]{"inner", "radius", "outer", "settings", "font"}
+                : new String[]{"header", "search", "bg", "blur", "settings", "font"};
         for (String key : opacityOrder) {
             View[] row = opacityRows.get(key);
             if (row != null) {
@@ -21500,7 +21771,22 @@ public class FreezeListActivity extends BaseActivity {
             if (label != null && sliderNumberBound.get(bar) == null
                     && sliderNumberBound.get(label) == null) {
                 final TextView target = label;
-                target.setOnClickListener(view -> showSliderNumberDialog(bar, target));
+                // 数值编辑改成长按：单击不再弹输入框（2026-12-12 用户要求）；
+                // 且只有长按在「数字那一段」上才生效，长按前面的标题文字不弹（同日后补口径）
+                final float[] downX = {-1f};
+                target.setOnTouchListener((view, e) -> {
+                    if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                        downX[0] = e.getX();
+                    }
+                    return false;
+                });
+                target.setOnLongClickListener(view -> {
+                    if (!sliderPressOnNumber(target, downX[0])) {
+                        return false;
+                    }
+                    showSliderNumberDialog(bar, target);
+                    return true;
+                });
                 sliderNumberBound.put(bar, Boolean.TRUE);
                 sliderNumberBound.put(label, Boolean.TRUE);
             }
@@ -21513,6 +21799,48 @@ public class FreezeListActivity extends BaseActivity {
                 bindSliderNumberWalk(g.getChildAt(i), lastValue);
             }
         }
+    }
+
+    /**
+     * 长按落在数值那一段（「48dp」「85%」「1分05秒」）才算数：
+     * 按文字排版量出数字（含单位）的左右边界，落在标题文字上就不弹输入框。
+     */
+    private boolean sliderPressOnNumber(TextView tv, float x) {
+        CharSequence cs = tv == null ? null : tv.getText();
+        if (cs == null || x < 0f) {
+            return true;
+        }
+        String s = cs.toString();
+        int start = -1;
+        for (int i = 0; i < s.length(); i++) {
+            if (Character.isDigit(s.charAt(i))) {
+                start = i;
+                break;
+            }
+        }
+        if (start < 0) {
+            return true;
+        }
+        int end = start;
+        while (end < s.length()) {
+            char ch = s.charAt(end);
+            if (Character.isDigit(ch) || ch == '.' || ch == '+' || ch == '-'
+                    || ch == '%' || ch == '秒' || ch == '分' || ch == 'd' || ch == 'p') {
+                end++;
+            } else {
+                break;
+            }
+        }
+        android.text.Layout lay = tv.getLayout();
+        if (lay == null || lay.getLineCount() > 1) {
+            return true;
+        }
+        float padLeft = tv.getTotalPaddingLeft();
+        float left = lay.getPrimaryHorizontal(start) + padLeft;
+        float right = lay.getPrimaryHorizontal(end) + padLeft;
+        // 两侧各放宽 2dp：手指很难压在像素级边界上
+        float slop = Ui.dp(this, 2);
+        return x >= left - slop && x <= right + slop;
     }
 
     private static boolean sliderNumberLike(CharSequence cs) {
@@ -30994,7 +31322,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     private String iconAlphaText(int p) {
-        return "列表图标透明度：" + p + "%";
+        return "图标透明度：" + p + "%";
     }
 
     /** 设置页字体缩放百分比（80–200），默认 100。 */
