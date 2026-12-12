@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 耗电审计（快面板）：电池轮廓 + 向下箭头。
+<!-- 耗电审计（设置页入口 + 快面板共用同一张图，2026-12-12 统一）：电池轮廓 + 向下箭头。
      按用户 2026-12-11 口径：中间不要闪电，用一支下降箭头更好认；
      颜色不写死，显示时由 ImageView tint 统一上成面板次级色。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -20,17 +20,20 @@
         android:pathData="M7.1,5.3H16.9A2.3,2.3 0 0 1 19.2,7.6V18.6A2.3,2.3 0 0 1 16.9,20.9H7.1A2.3,2.3 0 0 1 4.8,18.6V7.6A2.3,2.3 0 0 1 7.1,5.3Z"
         android:strokeColor="@color/text_primary"
         android:strokeWidth="1.7" />
-    <!-- 下降箭头：竖杆 -->
+    <!-- 下降箭头：竖杆。
+         2026-12-12 用户口径：箭头不要贴着上面，要在电池内部垂直居中。
+         电池内壁 y=6.15~20.05（中心 13.10），箭头笔画含 1.9 描边后占 7.80~18.40，
+         上下各留 1.65，与外壳同心。 -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M12,8.1V16.6"
+        android:pathData="M12,8.75V17.25"
         android:strokeColor="@color/text_primary"
         android:strokeLineCap="round"
         android:strokeWidth="1.9" />
     <!-- 下降箭头：箭头 -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M9,13.6L12,16.8L15,13.6"
+        android:pathData="M9,14.25L12,17.45L15,14.25"
         android:strokeColor="@color/text_primary"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"

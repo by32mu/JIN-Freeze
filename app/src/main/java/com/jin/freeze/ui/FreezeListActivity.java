@@ -1735,6 +1735,10 @@ public class FreezeListActivity extends BaseActivity {
             keepLauncherIcon = true;
             prefs().edit().putBoolean(KEY_KEEP_LAUNCHER_ICON, true).apply();
         }
+        // 标题必须等 keepLauncherIcon 读出来之后再算一次：上面 onCreate 前半段的 applyListTitle()
+        // 跑在字段还是默认值 false 的时候，会把「当前方式=暂停」的标题错渲染成「冻结列表」，
+        // 于是每次重进凚标题都退回冻结列表（2026-12-12 用户反馈的 bug）。
+        applyListTitle();
         geekMode = prefs().getBoolean(KEY_GEEK_MODE, true);
         tombModeLabel = SwipeFreeze.tombMode(this);
         // 隐藏应用模式改为默认开启：老版本手动关过的一次性拉回开启（磁贴临时关闭仍以磁贴为准）
@@ -19912,7 +19916,8 @@ public class FreezeListActivity extends BaseActivity {
                 // 放一起更好找。Root / Shizuku 都能读数，Dhizuku 无 shell 才不显示入口；
                 // 2026-12-09 用户口径：耗电审计属于极客模式，普通模式整条不出现
                 if (geekMode && procStatsAvailable()) {
-                    LinearLayout auditEntry = okRow(R.drawable.ic_power_audit, "耗电审计",
+                    // 2026-12-12 用户口径：设置页入口必须和快面板同一张图，不再用「电池+心电折线」
+                    LinearLayout auditEntry = okRow(R.drawable.ic_power_audit_flash, "耗电审计",
                             null, null, null,
                             v -> openPanelPage(PowerAuditActivity.class));
                     okKeepArrow(auditEntry);
