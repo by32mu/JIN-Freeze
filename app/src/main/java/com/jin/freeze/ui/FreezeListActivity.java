@@ -784,6 +784,14 @@ public class FreezeListActivity extends BaseActivity {
         working = false;
         batchDoneStamp = android.os.SystemClock.uptimeMillis();
         batchProgressText = null;
+        // 解冻结束后把主按钮的开锁标换回雪花/双杠（用户 2026-12-12：解冻完成，解冻标识消失）
+        unlockAnimActive = false;
+        updateFabIcon();
+        // 换回的同时把透明度也拉回常态：否则会先闪一帧「进行中」的 40% 淡色，
+        // 等 reload() 触发 updateCount() 才变不透明（用户 2026-12-12：解冻完成后直接显示不透明）
+        if (freezeBtn != null) {
+            freezeBtn.setAlpha(1f);
+        }
     }
     /** 诊断包生成中：连续点按 logo 只跑一次，避免生成多份重复 zip。 */
     private boolean diagExporting;
@@ -1739,6 +1747,10 @@ public class FreezeListActivity extends BaseActivity {
         // 跑在字段还是默认值 false 的时候，会把「当前方式=暂停」的标题错渲染成「冻结列表」，
         // 于是每次重进凚标题都退回冻结列表（2026-12-12 用户反馈的 bug）。
         applyListTitle();
+        // 两个 FAB 的图标同样要等 keepLauncherIcon 读出来之后再定：底部按钮（雪花/双杠）
+        // 与长按浮出的解冻（开锁里装雪花/双杠）。setupUnfreezeFab() 在 1727 行就绑好了，
+        // 但那时字段还是默认 false，所以这里补一次。
+        updateFabIcon();
         geekMode = prefs().getBoolean(KEY_GEEK_MODE, true);
         tombModeLabel = SwipeFreeze.tombMode(this);
         // 隐藏应用模式改为默认开启：老版本手动关过的一次性拉回开启（磁贴临时关闭仍以磁贴为准）
@@ -8054,6 +8066,21 @@ public class FreezeListActivity extends BaseActivity {
         return keepLauncherIcon ? "暂停" : "冻结";
     }
 
+    /** 「一键冻结后收起列表」标题：跟随当前方式（2026-12-12 用户口径）。 */
+    private String dismissRowLabel() {
+        return "一键" + channelWord() + "后收起列表";
+    }
+
+    /** 同上，副标题。 */
+    private String dismissRowSub() {
+        return "一键" + channelWord() + "完成后自动收起列表";
+    }
+
+    /** 「底部按钮仅冻/解当前列表」标题：暂停方式下用「仅暂/解」。 */
+    private String batchTabOnlyLabel() {
+        return "底部按钮仅" + (keepLauncherIcon ? "暂" : "冻") + "/解当前列表";
+    }
+
     private String lspSwipeHint() {
         String w = channelWord();
         return lspFeatureHint(lspChannelName("划卡"),
@@ -9504,11 +9531,41 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 底部冻结按钮的图标跟随「当前方式」：保留桌面图标＝暂停用双杠，否则用雪花。 */
     private void updateFabIcon() {
+        if (freezeBtn instanceof android.widget.ImageButton) {
+            // 解冻开锁动画期间不刷主按钮，避免被列表刷新（updateCount）换回雪花
+            if (!unlockAnimActive) {
+                ((android.widget.ImageButton) freezeBtn).setImageResource(keepLauncherIcon
+                        ? R.drawable.ic_sc_fab_pause : R.drawable.ic_sc_fab_freeze);
+            }
+        }
+        // 长按浮出的一键解冻：开锁里装当前方式的标识（暂停双杠 / 冻结雪花）
+        if (unfreezeFab instanceof android.widget.ImageButton) {
+            ((android.widget.ImageButton) unfreezeFab).setImageResource(keepLauncherIcon
+                    ? R.drawable.ic_sc_unlock_pause : R.drawable.ic_sc_unlock_snow);
+        }
+    }
+
+    /** 解冻开锁动画显示中：此期间 updateFabIcon() 不覆盖主按钮图标。 */
+    private boolean unlockAnimActive;
+
+    /**
+     * 点解冻：主按钮原地换成开锁标（方案 2，2026-12-12 用户确认）。
+     * 锁弓绕左腿根部逆时针转开 28°，300ms 播完停住，等解冻跑完由 updateFabIcon() 换回雪花/双杠。
+     */
+    private void showUnlockAnim() {
         if (!(freezeBtn instanceof android.widget.ImageButton)) {
             return;
         }
-        ((android.widget.ImageButton) freezeBtn).setImageResource(keepLauncherIcon
-                ? R.drawable.ic_sc_fab_pause : R.drawable.ic_sc_fab_freeze);
+        unlockAnimActive = true;
+        android.widget.ImageButton btn = (android.widget.ImageButton) freezeBtn;
+        // 开锁标同样按「进行中」的 40% 淡色显示（用户 2026-12-12）
+        btn.setAlpha(0.4f);
+        btn.setImageResource(keepLauncherIcon
+                ? R.drawable.ic_sc_unlock_pause_anim : R.drawable.ic_sc_unlock_snow_anim);
+        android.graphics.drawable.Drawable d = btn.getDrawable();
+        if (d instanceof android.graphics.drawable.AnimatedVectorDrawable) {
+            ((android.graphics.drawable.AnimatedVectorDrawable) d).start();
+        }
     }
 
     /**
@@ -10635,7 +10692,9 @@ public class FreezeListActivity extends BaseActivity {
             count.setText(hint == null ? "" : hint);
             count.setVisibility(hint == null ? View.GONE : View.VISIBLE);
         }
-        freezeBtn.setAlpha(empty || working ? 0.4f : 1f);
+        // 只有「进行中」才压到 40%；解冻完成/空列表都保持不透明（用户 2026-12-12：
+        // 解冻完成后直接显示不透明的冻结标识，不要先淡一下再亮）
+        freezeBtn.setAlpha(working ? 0.4f : 1f);
         // 图标跟随当前方式：暂停 → 双杠，冻结 → 雪花
         updateFabIcon();
         // 空列表也保持可用：长按仍要能触发一键解冻图标，点击在监听里拦掉
@@ -16017,7 +16076,8 @@ public class FreezeListActivity extends BaseActivity {
         }
         unfreezeFab.setVisibility(View.GONE);
         unfreezeFab.setOnClickListener(v -> {
-            collapseUnfreezeFab();
+            // 点解冻 → 立刻收回、露出主按钮，不留淡出（用户 2026-12-12 口径）
+            collapseUnfreezeFab(true);
             if (!working) {
                 // 与底部一键冻结同一范围：勾了「底部按钮仅冻/解当前列表」就只处理当前标签
                 List<Item> targets = batchTargets();
@@ -16099,13 +16159,30 @@ public class FreezeListActivity extends BaseActivity {
         fabHandler.postDelayed(fabCollapseRunnable, 3000);
     }
 
-    private void collapseUnfreezeFab() {
+    /**
+     * 收回一键解冻钮。
+     *
+     * @param immediate true = 立即消失、不播淡出缩小。点解冻后要求「点完就恢复主按钮」
+     *                  （2026-12-12 用户口径：这颗钮尺寸底色与主按钮一致，淡出那 120ms
+     *                  看着像主按钮还在「换标」，所以点击路径直接收）。
+     */
+    private void collapseUnfreezeFab(boolean immediate) {
         fabHandler.removeCallbacks(fabCollapseRunnable);
         if (!fabExpanded || unfreezeFab == null
                 || unfreezeFab.getVisibility() != View.VISIBLE) {
             return;
         }
         fabExpanded = false;
+        // 展开动画可能还在跑（140ms 淡入放大）：先掐掉，否则 GONE 之后它还会把 alpha 拉回 1
+        unfreezeFab.animate().cancel();
+        if (immediate) {
+            // 复位到展开前的初始值，下次 expand 重新从 0/0.7 起算
+            unfreezeFab.setAlpha(1f);
+            unfreezeFab.setScaleX(1f);
+            unfreezeFab.setScaleY(1f);
+            unfreezeFab.setVisibility(View.GONE);
+            return;
+        }
         unfreezeFab.animate().alpha(0f).scaleX(0.7f).scaleY(0.7f).setDuration(120)
                 .withEndAction(() -> {
                     // 期间若又展开，就不要收回
@@ -16113,6 +16190,10 @@ public class FreezeListActivity extends BaseActivity {
                         unfreezeFab.setVisibility(View.GONE);
                     }
                 }).start();
+    }
+
+    private void collapseUnfreezeFab() {
+        collapseUnfreezeFab(false);
     }
 
     /** 把解冻小图标贴到冻结按钮正上方（含偏移与面板位移），避免压住列表和底栏。 */
@@ -18106,7 +18187,7 @@ public class FreezeListActivity extends BaseActivity {
         // 底部按钮仅冻/解当前列表：标签栏可见时长按标签就能切换，设置里不显示；
         // 勾选「隐藏标签页文字」收起标签行、或没有可见标签时才露出，并随勾选实时变化
         LinearLayout tabOnlyRow = okRow(R.drawable.ic_qp_crosshair,
-                "底部按钮仅冻/解当前列表", "标签栏可见时长按标签也能切换",
+                batchTabOnlyLabel(), "标签栏可见时长按标签也能切换",
                 batchCurrentTabOnly ? "已开启" : "已关闭",
                 batchCurrentTabOnly ? getColor(R.color.blue) : null, v -> {
                     batchCurrentTabOnly = !batchCurrentTabOnly;
@@ -18117,8 +18198,8 @@ public class FreezeListActivity extends BaseActivity {
         tabOnlyRow.setVisibility(View.VISIBLE);
 
         // 半屏专属：顶部小白条是否允许拖动改高度（开关与高度值分开存）
-        LinearLayout dismissRow = okRow(R.drawable.ic_qp_collapse, "一键冻结后收起列表",
-                "一键冻结完成后自动收起列表", panelDismissAfterFreeze ? "已开启" : "已关闭",
+        LinearLayout dismissRow = okRow(R.drawable.ic_qp_collapse, dismissRowLabel(),
+                dismissRowSub(), panelDismissAfterFreeze ? "已开启" : "已关闭",
                 panelDismissAfterFreeze ? getColor(R.color.blue) : null, v -> {
                     panelDismissAfterFreeze = !panelDismissAfterFreeze;
                     prefs().edit().putBoolean(KEY_PANEL_DISMISS,
@@ -22769,11 +22850,11 @@ public class FreezeListActivity extends BaseActivity {
             case "hide_toasts":
                 return "去掉 toast 提示";
             case "dismiss":
-                return "一键冻结后收起列表";
+                return dismissRowLabel();
             case "hide_tab_row":
                 return hideTabRowLabel();
             case "batch_tab_only":
-                return "底部按钮仅冻/解当前列表";
+                return batchTabOnlyLabel();
             case "panel_handle":
                 return "半屏高度小白条调节";
             case "hide_status_bar":
@@ -28102,7 +28183,8 @@ public class FreezeListActivity extends BaseActivity {
                 + "【冻结操作】\n"
                 + "· 一键冻结：底部按钮冻住全部列表；\n"
                 + "· 一键解冻：长按底部冻结按钮，弹出解冻选项；\n"
-                + "· 底部按钮仅冻/解当前列表：一键冻结与长按解冻只处理当前列表，默认开启项；\n"
+                + "· " + batchTabOnlyLabel() + "：一键" + channelWord()
+                        + "与长按解冻只处理当前列表，默认开启项；\n"
                 + "· 冻结保护：充电时不冻结、有通知不冻结；\n"
                 + "· 关联应用：打开主应用可静默解冻副应用，冻结主应用也冻结副应用，可关联多个副应用；\n"
                 + "【Shizuku特权】\n"
@@ -34517,6 +34599,9 @@ public class FreezeListActivity extends BaseActivity {
         }
         if (freeze) {
             startFreezeSpin();
+        } else {
+            // 解冻：主按钮原地换成开锁标，锁弓 300ms 转开后停住，等跑完再换回（用户 2026-12-12 方案 2）
+            showUnlockAnim();
         }
         render();
         if (count != null) {

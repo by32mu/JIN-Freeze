@@ -463,8 +463,10 @@ public final class AppActionSheet {
         int freezeIcon;
         String freezeText;
         if (frozen) {
-            // 2026-12-12 用户口径：解冻与取消暂停共用同一枚解冻标，口径统一
-            freezeIcon = R.drawable.ic_sc_unfreeze;
+            // 2026-12-12 用户口径：解冻与取消暂停各用各的开锁标 —— 解冻是开锁里装雪花，
+            // 取消暂停是开锁里装暂停双杠，与底部按钮长按浮出的那枚是同一套图
+            freezeIcon = suspended
+                    ? R.drawable.ic_sc_unlock_pause : R.drawable.ic_sc_unlock_snow;
             freezeText = suspended ? "取消暂停" : "解冻";
         } else if (actions.pauseFreeze()) {
             freezeIcon = R.drawable.ic_action_pause;
@@ -511,7 +513,7 @@ public final class AppActionSheet {
                 // 暂停 / 取消暂停 按该应用当前是否暂停出文案，只这一项
                 boolean paused = actions.suspended();
                 addItem(c, rowBox, sheet,
-                        paused ? R.drawable.ic_sc_unfreeze : R.drawable.ic_action_pause,
+                        paused ? R.drawable.ic_sc_unlock_pause : R.drawable.ic_action_pause,
                         paused ? "取消暂停" : "暂停",
                         actions::togglePauseAction, fg, iconFg);
             }

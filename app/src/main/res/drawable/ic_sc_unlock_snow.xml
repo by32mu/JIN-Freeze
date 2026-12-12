@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 长按底栏按钮 →「解冻」：开锁，锁肚里放的是底部冻结按钮那枚雪花本体。
+     雪花几何直接取自 ic_sc_fab_freeze.xml 的 12 段描边（原坐标中心 215,40、
+     端点到中心 10.8333），等比 0.3392 换算到锁肚中心 (12,15.75)，外径 8.3；
+     描边由等比的 0.735 抬到 0.95 —— 实际只在 18dp 渲染，等比线太淡看不见。
+     锁弓按用户 2026-12-12 给的参考图（右开口挂锁）重画：左腿笔直、末端收在锁体上边线
+     中心 9.55（圆头正好铺满锁体的上沿描边，不侵入锁肚），大拱半径 3.9 绕到右上，
+     右端只走到圆心上方 5°（15.89,6.56）就收成圆头 —— 那就是开口，缝 1.09。
+     拱顶外沿 2.05、外缘 7.15–16.84，相对锁体 5–19 左右各留 2.15，水平居中。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 锁弓：左腿插进锁体，大拱绕到右上，右端悬空收口（开口在右） -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.9"
+        android:pathData="M8.1,9.55 L8.1,6.9 A3.9,3.9 0 0 1 15.89,6.56" />
+
+    <!-- 锁体 -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.9"
+        android:pathData="M7.8,9.55 H16.2 A2.8,2.8 0 0 1 19,12.35 V19.15 A2.8,2.8 0 0 1 16.2,21.95 H7.8 A2.8,2.8 0 0 1 5,19.15 V12.35 A2.8,2.8 0 0 1 7.8,9.55 Z" />
+
+    <!-- 雪花：ic_sc_fab_freeze 的 12 段，等比换算 -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.95"
+        android:pathData="M11.26,18.69 L10.81,17.77 L9.79,17.96" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.95"
+        android:pathData="M11.26,12.81 L10.81,13.73 L9.79,13.54" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.95"
+        android:pathData="M12.74,18.69 L13.19,17.77 L14.21,17.96" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.95"
+        android:pathData="M12.74,12.81 L13.19,13.73 L14.21,13.54" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.95"
+        android:pathData="M13.84,19.06 L12.74,16.85 L11.26,16.85" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.95"
+        android:pathData="M13.84,12.44 L12.74,14.65 L13.29,15.75" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.95"
+        android:pathData="M8.33,15.75 L10.71,15.75 L11.26,14.65" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.95"
+        android:pathData="M14.94,15.01 L14.39,15.75 L14.94,16.48" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.95"
+        android:pathData="M15.67,15.75 L13.29,15.75 L12.74,16.85" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.95"
+        android:pathData="M9.06,15.01 L9.61,15.75 L9.06,16.48" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.95"
+        android:pathData="M10.16,19.06 L11.26,16.85 L10.71,15.75" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="0.95"
+        android:pathData="M10.16,12.44 L11.26,14.65 L12.74,14.65" />
+</vector>

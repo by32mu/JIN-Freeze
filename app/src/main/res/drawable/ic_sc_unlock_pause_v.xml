@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 开锁标（暂停态）的可动画底图：锁弓单独放进 name="shackle" 的 group，
+     供 ic_sc_unlock_pause_anim.xml 里的 AnimatedVectorDrawable 转动。
+     几何与 ic_sc_unlock_pause.xml 完全一致，只是锁弓多包了一层 group。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 锁弓：绕左腿根部 (8.1,9.55) 转动，pivot 就设在那里 -->
+    <group
+        android:name="shackle"
+        android:pivotX="8.1"
+        android:pivotY="9.55">
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="@color/fab_snowflake"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="1.9"
+            android:pathData="M8.1,9.55 L8.1,6.9 A3.9,3.9 0 0 1 15.89,6.56" />
+    </group>
+
+    <!-- 锁体 -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.9"
+        android:pathData="M7.8,9.55 H16.2 A2.8,2.8 0 0 1 19,12.35 V19.15 A2.8,2.8 0 0 1 16.2,21.95 H7.8 A2.8,2.8 0 0 1 5,19.15 V12.35 A2.8,2.8 0 0 1 7.8,9.55 Z" />
+
+    <!-- 暂停双杠：ic_sc_fab_pause 的 F 斜切，等比收到锁肚 -->
+    <path
+        android:fillColor="@color/fab_snowflake"
+        android:pathData="M8.00,11.75 L11.22,12.86 L11.22,18.64 L8.00,19.75 Z" />
+    <path
+        android:fillColor="@color/fab_snowflake"
+        android:pathData="M16.00,11.75 L12.78,12.86 L12.78,18.64 L16.00,19.75 Z" />
+</vector>

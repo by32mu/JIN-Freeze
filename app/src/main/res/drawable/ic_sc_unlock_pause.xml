@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 长按底栏按钮 →「解冻」：开锁，锁肚里放的是底部暂停按钮那枚 F 斜切双杠。
+     双杠几何取自 ic_sc_fab_pause.xml（24 网格内 y 4.8–19.2，中心 12,12），
+     等比 0.5556 收到高 8.0、中心移到锁肚 (12,15.75)，斜切角与中缝比例原样保留。
+     锁弓与锁体与 ic_sc_unlock_snow 完全同一份坐标，只有肚里内容不同；
+     锁弓同样是参考图那种右开口：左腿插进锁体，大拱绕到右上，右端悬空收口。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 锁弓：左腿插进锁体，大拱绕到右上，右端悬空收口（开口在右） -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.9"
+        android:pathData="M8.1,9.55 L8.1,6.9 A3.9,3.9 0 0 1 15.89,6.56" />
+
+    <!-- 锁体 -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="@color/fab_snowflake"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.9"
+        android:pathData="M7.8,9.55 H16.2 A2.8,2.8 0 0 1 19,12.35 V19.15 A2.8,2.8 0 0 1 16.2,21.95 H7.8 A2.8,2.8 0 0 1 5,19.15 V12.35 A2.8,2.8 0 0 1 7.8,9.55 Z" />
+
+    <!-- 暂停双杠：ic_sc_fab_pause 的 F 斜切，等比收到锁肚 -->
+    <path
+        android:fillColor="@color/fab_snowflake"
+        android:pathData="M8.00,11.75 L11.22,12.86 L11.22,18.64 L8.00,19.75 Z" />
+    <path
+        android:fillColor="@color/fab_snowflake"
+        android:pathData="M16.00,11.75 L12.78,12.86 L12.78,18.64 L16.00,19.75 Z" />
+</vector>

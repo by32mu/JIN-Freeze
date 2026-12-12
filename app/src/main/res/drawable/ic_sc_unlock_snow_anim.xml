@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 冻结态开锁动画：锁弓绕左腿根部逆时针转开 28°，300ms 播完停住，
+     等解冻跑完再由 updateFabIcon() 换回雪花。 -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_sc_unlock_snow_v">
+    <target
+        android:name="shackle"
+        android:animation="@animator/shackle_open" />
+</animated-vector>
