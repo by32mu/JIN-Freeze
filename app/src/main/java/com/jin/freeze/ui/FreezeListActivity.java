@@ -2935,17 +2935,8 @@ public class FreezeListActivity extends BaseActivity {
         }
         // -2 标记当前是玻璃底，切回默认时 applyFabBackdrop 会按主题底恢复
         fabPlateKey = -2;
-        // 半屏：只有流光不要那圈底/阴影、只留图标（与左下、右下两个纯图标按钮一致，
-        // 2026-12-10 口径）。默认/玻璃家族半屏必须保留玻璃底——一起摘掉就成
-        // 「只有标识、没有背景」（2026-12-12 用户反馈）。
-        if (panelMode && Skin.liquid(this)) {
-            fabGroup.setBackground(null);
-            fabGroup.setElevation(0f);
-            if (unfreezeFab != null) {
-                unfreezeFab.setBackground(null);
-                unfreezeFab.setElevation(0f);
-            }
-        }
+        // 半屏不再单独摘底/摘投影（2026-12-12 口径）：流光半屏那颗按钮要和全屏一致，
+        // 默认/玻璃家族半屏也要保留玻璃底——统一按全屏的外观走。
     }
 
     /**
