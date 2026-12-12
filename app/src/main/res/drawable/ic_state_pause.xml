@@ -1,16 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 列表名称左侧的暂停状态标：两根圆头竖杠，和雪花同一套配色。
-     2026-12-09 按用户给的图形改：不要圆圈，两根杠细长、两端全圆，
-     中间留一道明显缝隙，10dp 下也看得出是「暂停」而不是两个点 -->
+<!-- 列表名称左侧的暂停状态标：E 方案「矮杠」（2026-12-12 用户选定）。
+     E 的原始几何（24 格）：杠 x 9.2 / 14.8、y 7.6–16.4、描边 3.6、中缝 2.0、整体高 12.4。
+     这里等比放大到整体高 15（10dp 状态下才看得清、又不至于比左侧雪花标更高）：
+     描边 4.36、x 8.61 / 15.39、y 6.68–17.32，中缝 2.42，水平居中。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:pathData="M7.6,4.4 L7.6,19.6 M16.4,4.4 L16.4,19.6"
+        android:pathData="M8.61,6.68 L8.61,17.32 M15.39,6.68 L15.39,17.32"
         android:fillColor="@android:color/transparent"
         android:strokeColor="@color/fab_snowflake"
         android:strokeLineCap="round"
-        android:strokeWidth="4.2" />
+        android:strokeWidth="4.36" />
 </vector>

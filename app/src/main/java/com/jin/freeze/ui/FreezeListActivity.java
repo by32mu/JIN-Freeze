@@ -1729,6 +1729,12 @@ public class FreezeListActivity extends BaseActivity {
         panelDismissAfterFreeze = prefs().getBoolean(KEY_PANEL_DISMISS, false);
         panelHideRecents = prefs().getBoolean(KEY_PANEL_HIDE_RECENTS, false);
         keepLauncherIcon = prefs().getBoolean(KEY_KEEP_LAUNCHER_ICON, false);
+        // Dhizuku 只能暂停：命中这个通道时「当前方式」归位到暂停，避免出现「冻结」却只能暂停
+        if (!keepLauncherIcon && com.jin.freeze.core.AuthMode.DHIZUKU
+                .equals(com.jin.freeze.core.AuthMode.get(this))) {
+            keepLauncherIcon = true;
+            prefs().edit().putBoolean(KEY_KEEP_LAUNCHER_ICON, true).apply();
+        }
         geekMode = prefs().getBoolean(KEY_GEEK_MODE, true);
         tombModeLabel = SwipeFreeze.tombMode(this);
         // 隐藏应用模式改为默认开启：老版本手动关过的一次性拉回开启（磁贴临时关闭仍以磁贴为准）
@@ -1819,7 +1825,7 @@ public class FreezeListActivity extends BaseActivity {
                 FrozenTip.show(this, "冻结名单为空");
                 return;
             }
-            runBatch(true, targets);
+            runBatch(true, targets, batchCurrentTabOnly);
         });
 
         pendingAction = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_ACTION);
@@ -1994,7 +2000,8 @@ public class FreezeListActivity extends BaseActivity {
             PrivShell.reset();
             DhizukuGate.refresh(this);
         }
-        runBatch(false, quickItems(all, savedOrder(), customOrder()));
+        // 通道切换时这一步永远是「整份名单全部解冻」，与「仅当前列表」开关无关
+        runBatch(false, quickItems(all, savedOrder(), customOrder()), false);
     }
 
     /** 通道名转回授权方式；未激活或未知通道返回 null（按当前通道处理）。 */
@@ -9487,6 +9494,17 @@ public class FreezeListActivity extends BaseActivity {
         }
         // 方式切换后标题跟随刷新（默认名时变：暂停列表/冻结列表；用户自定义则不变）
         applyListTitle();
+        // 底部按钮的图标也跟着「当前方式」换：暂停 → 双杠，冻结 → 雪花
+        updateFabIcon();
+    }
+
+    /** 底部冻结按钮的图标跟随「当前方式」：保留桌面图标＝暂停用双杠，否则用雪花。 */
+    private void updateFabIcon() {
+        if (!(freezeBtn instanceof android.widget.ImageButton)) {
+            return;
+        }
+        ((android.widget.ImageButton) freezeBtn).setImageResource(keepLauncherIcon
+                ? R.drawable.ic_sc_fab_pause : R.drawable.ic_sc_fab_freeze);
     }
 
     /**
@@ -10099,7 +10117,7 @@ public class FreezeListActivity extends BaseActivity {
                 if (pendingAction != null) {
                     String act = pendingAction;
                     pendingAction = null;
-                    runBatch(ACTION_FREEZE.equals(act), batchTargets());
+                    runBatch(ACTION_FREEZE.equals(act), batchTargets(), batchCurrentTabOnly);
                 }
             });
         });
@@ -10614,6 +10632,8 @@ public class FreezeListActivity extends BaseActivity {
             count.setVisibility(hint == null ? View.GONE : View.VISIBLE);
         }
         freezeBtn.setAlpha(empty || working ? 0.4f : 1f);
+        // 图标跟随当前方式：暂停 → 双杠，冻结 → 雪花
+        updateFabIcon();
         // 空列表也保持可用：长按仍要能触发一键解冻图标，点击在监听里拦掉
         freezeBtn.setEnabled(!working);
         // 典藏副标题跟着列表数据实时刷新
@@ -14149,6 +14169,30 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
+     * 底部一键冻结/解冻的完成提示（用户 2026-12-12 定稿，共 12 条，不带数量）：
+     * 极客「已压制 / 已解禁」；普通暂停「已暂停 / 已取消暂停」；普通冻结「已冻结 / 已解冻」，
+     * 再按范围拼成「…此页」或「已全部…」。
+     */
+    private String batchDoneWord(boolean freeze, boolean thisPage, boolean pauseMode) {
+        if (geekMode) {
+            if (thisPage) {
+                return freeze ? "已压制此页" : "已解禁此页";
+            }
+            return freeze ? "已全部压制" : "已全部解禁";
+        }
+        if (pauseMode) {
+            if (thisPage) {
+                return freeze ? "已暂停此页" : "已取消暂停此页";
+            }
+            return freeze ? "已全部暂停" : "已全部取消暂停";
+        }
+        if (thisPage) {
+            return freeze ? "已冻结此页" : "已解冻此页";
+        }
+        return freeze ? "已全部冻结" : "已全部解冻";
+    }
+
+    /**
      * 设置页「冻结保护」组标题（2026-12-11 用户定稿）：不看极客/普通模式，只看当前执行方式。
      * 当前方式=暂停（保留桌面图标）→「暂停保护」；当前方式=冻结（图标消失）→「冻结保护」。
      * 与首页标题/「当前方式」同一口径：显示什么就叫什么，不掺「压制」。
@@ -15977,7 +16021,7 @@ public class FreezeListActivity extends BaseActivity {
                     FrozenTip.show(this, "冻结名单为空");
                     return;
                 }
-                runBatch(false, targets);
+                runBatch(false, targets, batchCurrentTabOnly);
             }
         });
         // 点击/按住解冻图标都算操作，重新计时
@@ -27589,10 +27633,14 @@ public class FreezeListActivity extends BaseActivity {
                 // 窗口尺寸写死：content 会被 MATCH_PARENT 撑满，只有锁窗口才能真固定胶囊大小
                 lp.width = Ui.dp(FreezeListActivity.this, 114);
                 lp.height = Ui.dp(FreezeListActivity.this, 30);
-                // 先摆到 0,0（此时整体 alpha=0 看不见），show 之后统一按锚点校准落位
-                lp.x = 0;
-                lp.y = 0;
+                // 窗口尺寸是写死的，落点在 show 之前就能算出来 —— 直接一次摆到位。
+                // 以前先摆 (0,0) 再 post 校准，最小化那一下会先在屏幕左上角闪出胶囊再跳到右上。
+                int[] pre = capsulePos(lp.width, lp.height);
+                lp.x = pre[0] - winOffX;
+                lp.y = pre[1] - winOffY;
                 w.setAttributes(lp);
+                // 关掉 Dialog 的窗口入场动画，否则即使 alpha=0，窗口也会先在起点“弹”一次
+                w.setWindowAnimations(0);
             }
             d.show();
             capsuleDlg = d;
@@ -27604,6 +27652,16 @@ public class FreezeListActivity extends BaseActivity {
         /** 窗口坐标系 → 屏幕坐标系 的常量偏移（挂出后实测一次，兼容各 ROM 的状态栏让位）。 */
         private int winOffX, winOffY;
         private boolean capsuleCalibrated;
+        /** 上一次校准好的落点（屏幕坐标）：再次挂出时 show 前先摆过去，首帧就不会从别处跳过来。 */
+        private int lastCapX = -1, lastCapY = -1;
+
+        /** 挂出前算落点：有上次的实测位置就复用，没有才回落到按当前页面锚点推算。 */
+        private int[] capsulePos(int ww, int hh) {
+            if (lastCapX >= 0 && lastCapY >= 0) {
+                return new int[]{lastCapX, lastCapY};
+            }
+            return capsuleAnchor(ww, hh);
+        }
 
         /**
          * 胶囊默认落点（屏幕坐标），按用户参考图 mmexport1797000487872 实测（1080×2400）：
@@ -27618,9 +27676,11 @@ public class FreezeListActivity extends BaseActivity {
             if (subTop != null && subTop.getVisibility() == View.VISIBLE && subTop.getWidth() > 0) {
                 int[] loc = new int[2];
                 subTop.getLocationOnScreen(loc);
-                // 参考图里胶囊中心比副标题中心低约 9px(3dp)
+                // 参考图里胶囊中心比副标题中心低约 9px(3dp)；用户 2026-12-12 10:11 再让下移 0.5dp
+                int down = Ui.dp(FreezeListActivity.this, 3)
+                        + Math.round(getResources().getDisplayMetrics().density * 0.5f);
                 return new int[]{right - ww,
-                        loc[1] + (subTop.getHeight() - hh) / 2 + Ui.dp(FreezeListActivity.this, 3)};
+                        loc[1] + (subTop.getHeight() - hh) / 2 + down};
             }
             View qp = findViewById(R.id.btn_quick_panel_full);
             if (qp != null && qp.getVisibility() == View.VISIBLE && qp.getWidth() > 0) {
@@ -27677,6 +27737,9 @@ public class FreezeListActivity extends BaseActivity {
                 capsuleCalibrated = true;
                 moveCapsule(w, target[0], target[1]);
                 if (ok || round >= 3) {
+                    // 记下落点，下次挂出时 show 之前直接摆过去（首帧不跳位）
+                    lastCapX = target[0];
+                    lastCapY = target[1];
                     if (v.getAlpha() < 1f) {
                         v.animate().alpha(1f).setDuration(120).start();
                     }
@@ -34021,17 +34084,31 @@ public class FreezeListActivity extends BaseActivity {
         AuthMode.set(this, mode);
         PrivShell.reset();
         DhizukuGate.refresh(this);
+        // Dhizuku 只能暂停：切到这个通道，「当前方式」当场落到暂停。
+        // 这里只改开关不迁存量——ChannelGuard 在通道变化时会先把旧通道的冻结整份解冻。
+        boolean forcedPause = AuthMode.DHIZUKU.equals(mode) && !keepLauncherIcon;
+        if (forcedPause) {
+            commitKeepLauncherIcon(true);
+        }
         if (d != null && d.isShowing()) {
             d.dismiss();
         }
         toast("已切换为" + (AuthMode.AUTO.equals(mode)
-                ? "自动授权" : "自选·" + AuthMode.label(mode)));
+                ? "自动授权" : "自选·" + AuthMode.label(mode))
+                + (forcedPause ? "（只能暂停，当前方式已改为暂停）" : ""));
         IO.execute(() -> {
             PrivShell.mode(true);
+            // 自动授权也可能落到 Dhizuku（没 root、Shizuku 没授权）：同样只能暂停
+            final boolean dhizukuOnly = AuthMode.AUTO.equals(mode)
+                    && DhizukuGate.only(this);
             main.post(() -> {
                 boolean fallback = AuthMode.consumeFallback();
                 if (refresh != null) {
                     refresh.run();
+                }
+                if (dhizukuOnly && !keepLauncherIcon) {
+                    commitKeepLauncherIcon(true);
+                    toast("Dhizuku 只能暂停，当前方式已改为暂停");
                 }
                 // 设置页与长按图标的选项都按新通道重算，不能只刷新标题
                 refreshAuthDependentUi();
@@ -34336,7 +34413,14 @@ public class FreezeListActivity extends BaseActivity {
         });
     }
 
-    private void runBatch(boolean freeze, List<Item> shown) {
+    /**
+     * 一键批量冻结/解冻（底部按钮、长按解冻、外部动作共用）。
+     *
+     * @param freeze         true=冻结，false=解冻
+     * @param shown          处理范围（batchTargets() 或整份名单）
+     * @param thisPageScope  本次范围是否「当前列表」：决定完成提示说「此页」还是「全部」
+     */
+    private void runBatch(boolean freeze, List<Item> shown, boolean thisPageScope) {
         if (working) {
             return;
         }
@@ -34791,14 +34875,14 @@ public class FreezeListActivity extends BaseActivity {
                             if (rehideN > 0) {
                                 FrozenTip.show(this, "已恢复隐藏 " + rehideN + " 个应用");
                             } else {
-                                // 极客「已压制」；普通显示图标「已暂停」、隐藏图标「已冻结」
-                                FrozenTip.show(this, freezeDoneWord()
-                                        + (skipped.total() > 0 ? skipped.text() : ""));
+                                // 用户 2026-12-12 定稿：极客/普通 × 暂停/冻结 × 此页/全部，共 12 条固定文案
+                                FrozenTip.show(this, batchDoneWord(true, thisPageScope,
+                                        keepLauncherIcon || dhizukuOnly));
                             }
                         }
                     } else if (!hideToasts) {
-                        // 通道切换迁移时实际是撤销暂停，沿用「取消暂停」；其余按模式走
-                        FrozenTip.show(this, pauseWord ? "取消暂停" : unfreezeDoneWord());
+                        FrozenTip.show(this, batchDoneWord(false, thisPageScope,
+                                pauseWord || dhizukuOnly || keepLauncherIcon));
                     }
                 }
                 // 冻结且没有失败项时，按设置在本轮刷新完成后收起列表

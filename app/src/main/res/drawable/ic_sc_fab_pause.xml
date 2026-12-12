@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 底部冻结悬浮按钮：当前方式为「暂停」（保留桌面图标）时的图标。
+     F 版「斜切端」· 2026-12-12 调整：外侧竖边保持 4.8 / 19.2（整体宽度不变），
+     内侧竖边由 11.4 / 12.6 让到 10.6 / 13.4 —— 杠变薄（6.6 → 5.8）、中缝变宽（1.2 → 2.8），
+     斜切随之由 2.2 收到 2.0，保持两个斜口的视觉角度不变。
+     配色沿用雪花那枚的 @color/fab_snowflake -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M4.8,4.8 L10.6,6.8 L10.6,17.2 L4.8,19.2 Z"
+        android:fillColor="@color/fab_snowflake" />
+    <path
+        android:pathData="M19.2,4.8 L13.4,6.8 L13.4,17.2 L19.2,19.2 Z"
+        android:fillColor="@color/fab_snowflake" />
+</vector>

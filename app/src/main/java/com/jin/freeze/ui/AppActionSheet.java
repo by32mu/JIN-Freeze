@@ -463,7 +463,8 @@ public final class AppActionSheet {
         int freezeIcon;
         String freezeText;
         if (frozen) {
-            freezeIcon = suspended ? R.drawable.ic_action_pause : R.drawable.ic_sc_unfreeze;
+            // 2026-12-12 用户口径：解冻与取消暂停共用同一枚解冻标，口径统一
+            freezeIcon = R.drawable.ic_sc_unfreeze;
             freezeText = suspended ? "取消暂停" : "解冻";
         } else if (actions.pauseFreeze()) {
             freezeIcon = R.drawable.ic_action_pause;
@@ -509,7 +510,8 @@ public final class AppActionSheet {
             if (actions.pauseActionEnabled()) {
                 // 暂停 / 取消暂停 按该应用当前是否暂停出文案，只这一项
                 boolean paused = actions.suspended();
-                addItem(c, rowBox, sheet, R.drawable.ic_action_pause,
+                addItem(c, rowBox, sheet,
+                        paused ? R.drawable.ic_sc_unfreeze : R.drawable.ic_action_pause,
                         paused ? "取消暂停" : "暂停",
                         actions::togglePauseAction, fg, iconFg);
             }
