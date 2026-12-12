@@ -27552,6 +27552,9 @@ public class FreezeListActivity extends BaseActivity {
             });
 
             dialog = new AlertDialog.Builder(FreezeListActivity.this).setView(card).create();
+            // 返回手势 / 点卡片外部：只收卡片、不收起当前页面，直接挂胶囊留在原页
+            // （用户 2026-12-12：点右上角小窗＝收起设置回首页；返回手势＝挂小窗、留在上一页）
+            dialog.setOnCancelListener(d -> minimizeByBack());
             disableDialogWindowAnimation(dialog);
             dialog.show();
             applySettingsSurfaceAlpha(dialog);
@@ -27608,6 +27611,29 @@ public class FreezeListActivity extends BaseActivity {
                 settingsDialog = null;
                 try {
                     sd.dismiss();
+                } catch (Exception ignored) {
+                }
+            }
+            attachCapsule();
+        }
+
+        /**
+         * 返回手势最小化：只收下载卡片，**不动当前页面**（设置页/二级页原样留着），
+         * 直接把胶囊挂出来，下载继续。
+         * （用户 2026-12-12：点小窗＝收起设置回首页；返回手势＝挂小窗、留在上一页）
+         */
+        void minimizeByBack() {
+            if (closed || minimized) {
+                return;
+            }
+            minimized = true;
+            if (dialog != null) {
+                android.app.Dialog d = dialog;
+                dialog = null;
+                cardBar = null;
+                cardPct = null;
+                try {
+                    d.dismiss();
                 } catch (Exception ignored) {
                 }
             }
