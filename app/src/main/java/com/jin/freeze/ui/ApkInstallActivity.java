@@ -1,8 +1,13 @@
 package com.jin.freeze.ui;
 
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
@@ -14,6 +19,7 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.content.pm.PackageInfoCompat;
 
@@ -42,8 +48,16 @@ public class ApkInstallActivity extends JinPanelActivity {
     public static final String EXTRA_SOURCE = "apk_source";
     /** 分享方给的原始 URI（content://...），用来在「文件路径」里原样展示来源。 */
     public static final String EXTRA_ORIGIN = "apk_origin";
+    /** 拆分包（.apks）的全部包体路径；单个 apk 分享时没有这项。 */
+    public static final String EXTRA_SPLITS = "apk_splits";
+    /** 拆分包原始 .apks 文件大小，用来显示「应用大小」。 */
+    public static final String EXTRA_BUNDLE_SIZE = "apk_bundle_size";
 
     private File apk;
+    /** 待装的全部包体（含主包）；单个 apk 时为空表。 */
+    private final List<File> splits = new ArrayList<>();
+    /** 系统安装用的回调接收器，装完/取消后注销。 */
+    private android.content.BroadcastReceiver pendingReceiver;
     /** 待装包的包名：静默安装成功后用它核对 lastUpdateTime 是否真的变了。 */
     private String pkg = "";
 
@@ -65,6 +79,23 @@ public class ApkInstallActivity extends JinPanelActivity {
         if (apk == null || !apk.exists()) {
             body.addView(hint("安装包已不存在，请重新分享一次"));
             return;
+        }
+        // .apks 拆分包：路由页已经把每个分片解到缓存里，这里按主包在前排好
+        String[] extraSplits = getIntent() == null ? null
+                : getIntent().getStringArrayExtra(EXTRA_SPLITS);
+        if (extraSplits != null) {
+            for (String s : extraSplits) {
+                if (TextUtils.isEmpty(s)) {
+                    continue;
+                }
+                File f = new File(s);
+                if (f.exists() && !f.getAbsolutePath().equals(apk.getAbsolutePath())) {
+                    splits.add(f);
+                }
+            }
+        }
+        if (!splits.isEmpty()) {
+            splits.add(0, apk);
         }
 
         PackageManager pm = getPackageManager();
@@ -97,7 +128,7 @@ public class ApkInstallActivity extends JinPanelActivity {
         body.addView(Ui.sectionTitle(this, "更新信息"));
         body.addView(row("版本代号", arrow(installed, archive, true)));
         body.addView(row("版本名称", arrow(installed, archive, false)));
-        List<String> abis = abis(apk);
+        List<String> abis = abis(allFiles());
         body.addView(row("支持的 Lib", abis.isEmpty() ? "—" : TextUtils.join(", ", abis), true));
         body.addView(row("应用位数", bitness(abis)));
 
@@ -108,7 +139,10 @@ public class ApkInstallActivity extends JinPanelActivity {
             body.addView(row("来源", source));
         }
         body.addView(row("文件路径", pathText(), true));
-        body.addView(row("应用大小", Formatter.formatShortFileSize(this, apk.length())));
+        if (!splits.isEmpty()) {
+            body.addView(row("拆分包", splits.size() + " 个"));
+        }
+        body.addView(row("应用大小", Formatter.formatShortFileSize(this, totalSize())));
 
         // LSPosed 插件 apk：新 API 读 META-INF/xposed/module.prop；
         // 老 API（NoActive 这类）只有清单里的 xposedmodule / xposedscope / xposeddescription，
@@ -175,22 +209,43 @@ public class ApkInstallActivity extends JinPanelActivity {
         return from + "→" + to;
     }
 
+    /** 待装的全部包体：单个 apk 就它自己，拆分包是主包 + 分片。 */
+    private List<File> allFiles() {
+        return splits.isEmpty() ? java.util.Collections.singletonList(apk) : splits;
+    }
+
+    /** 应用大小：拆分包用原始 .apks 的体积，单包用文件本身。 */
+    private long totalSize() {
+        long bundled = getIntent() == null ? 0
+                : getIntent().getLongExtra(EXTRA_BUNDLE_SIZE, 0);
+        if (bundled > 0) {
+            return bundled;
+        }
+        long sum = 0;
+        for (File f : allFiles()) {
+            sum += f.length();
+        }
+        return sum;
+    }
+
     /** 包内 lib/<abi>/ 目录，按常见顺序去重列出。 */
-    private static List<String> abis(File apk) {
+    private static List<String> abis(List<File> apks) {
         Set<String> found = new LinkedHashSet<>();
-        try (ZipFile z = new ZipFile(apk)) {
-            java.util.Enumeration<? extends ZipEntry> en = z.entries();
-            while (en.hasMoreElements()) {
-                String name = en.nextElement().getName();
-                if (!name.startsWith("lib/")) {
-                    continue;
+        for (File apk : apks) {
+            try (ZipFile z = new ZipFile(apk)) {
+                java.util.Enumeration<? extends ZipEntry> en = z.entries();
+                while (en.hasMoreElements()) {
+                    String name = en.nextElement().getName();
+                    if (!name.startsWith("lib/")) {
+                        continue;
+                    }
+                    int slash = name.indexOf('/', 4);
+                    if (slash > 4) {
+                        found.add(name.substring(4, slash));
+                    }
                 }
-                int slash = name.indexOf('/', 4);
-                if (slash > 4) {
-                    found.add(name.substring(4, slash));
-                }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
         }
         // 与搞机助手一致：按 ABI 名升序（arm64-v8a, armeabi-v7a, x86, x86_64）
         List<String> order = new ArrayList<>(found);
@@ -254,28 +309,48 @@ public class ApkInstallActivity extends JinPanelActivity {
         return ver.isEmpty() ? String.valueOf(api) : api + "（安卓 " + ver + "）";
     }
 
-    /** 静默安装：走 root / Shizuku 通道执行 pm install。pm 读不了 /sdcard，先落到 /data/local/tmp。 */
+    /** 静默安装：走 root / Shizuku 通道执行 pm install；拆分包走 pm install-multiple。 */
     private void silentInstall() {
-        File staged = new File(new File(getExternalCacheDir(), "install"),
-                "jin_" + System.nanoTime() + ".apk");
+        List<File> files = allFiles();
+        File stageDir = new File(new File(getExternalCacheDir(), "install"),
+                "jin_" + System.nanoTime());
+        String tmpDir = "/data/local/tmp/jin_" + System.nanoTime();
+        List<File> staged = new ArrayList<>();
+        List<String> remote = new ArrayList<>();
         try {
-            File dir = staged.getParentFile();
-            if (dir != null && !dir.exists() && !dir.mkdirs()) {
+            if (!stageDir.exists() && !stageDir.mkdirs()) {
                 throw new IllegalStateException("无法创建缓存目录");
             }
-            copy(apk, staged);
+            for (int i = 0; i < files.size(); i++) {
+                File dst = new File(stageDir, (i == 0 ? "base" : "split" + i) + ".apk");
+                copy(files.get(i), dst);
+                staged.add(dst);
+                remote.add(tmpDir + "/" + dst.getName());
+            }
         } catch (Exception e) {
             JinToast.show(this, "准备安装文件失败：" + e.getMessage());
             return;
         }
-        String tmp = "/data/local/tmp/jin_" + System.nanoTime() + ".apk";
-        String cmd = "cp " + quote(staged.getAbsolutePath()) + " " + tmp
-                + " && pm install -r -t " + tmp + "; r=$?; rm -f " + tmp + "; exit $r";
+        // pm 读不了 /sdcard，先整目录落到 /data/local/tmp 再装，装完删干净
+        StringBuilder cmd = new StringBuilder("mkdir -p " + quote(tmpDir) + " && ");
+        for (int i = 0; i < staged.size(); i++) {
+            cmd.append("cp ").append(quote(staged.get(i).getAbsolutePath()))
+                    .append(' ').append(quote(remote.get(i))).append(" && ");
+        }
+        // Android 14 起 install 直接收多个包（install-multiple 已被合并掉），更老的系统仍要 install-multiple
+        boolean legacySplits = files.size() > 1
+                && android.os.Build.VERSION.SDK_INT < 34;
+        cmd.append(legacySplits ? "pm install-multiple -r -t" : "pm install -r -t");
+        for (String p : remote) {
+            cmd.append(' ').append(quote(p));
+        }
+        cmd.append("; r=$?; rm -rf ").append(quote(tmpDir)).append("; exit $r");
+        String shell = cmd.toString();
         JinToast.show(this, "正在静默安装…");
         long before = updateTime(pkg);
         String pkgName = pkg;
         new Thread(() -> {
-            PrivShell.Result r = PrivShell.exec(cmd, 180);
+            PrivShell.Result r = PrivShell.exec(shell, 180);
             String out = r.out == null ? "" : r.out.trim();
             // 有的 ROM 把 pm 的输出本地化成「成功」，不认 Success 时再用安装时间兜底
             boolean ok = out.contains("Success") || out.contains("成功")
@@ -514,6 +589,11 @@ public class ApkInstallActivity extends JinPanelActivity {
                         Uri.parse("package:" + getPackageName())));
                 return;
             }
+            // 拆分包没法用 ACTION_VIEW 一次拉起，改走系统 PackageInstaller 会话（确认界面仍是系统的）
+            if (splits.size() > 1) {
+                sessionInstall();
+                return;
+            }
             Uri out = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", apk);
             Intent i = new Intent(Intent.ACTION_VIEW);
             i.setDataAndType(out, "application/vnd.android.package-archive");
@@ -523,6 +603,96 @@ public class ApkInstallActivity extends JinPanelActivity {
         } catch (Exception e) {
             JinToast.show(this, "打开安装界面失败：" + e.getMessage());
         }
+    }
+
+    /** 拆分包的系统安装：把每个分片写进同一个 PackageInstaller 会话，再交给系统确认。 */
+    private void sessionInstall() {
+        final String action = getPackageName() + ".INSTALL_COMMIT";
+        JinToast.show(this, "正在准备安装…");
+        pendingReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                dropReceiver();
+                int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS,
+                        PackageInstaller.STATUS_FAILURE);
+                String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                if (status == PackageInstaller.STATUS_SUCCESS) {
+                    JinToast.show(ApkInstallActivity.this, "安装完成");
+                    getWindow().getDecorView().postDelayed(ApkInstallActivity.this::finish, 1200);
+                } else if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    // 系统要用户点确认时，会把确认界面塞在 EXTRA_INTENT 里
+                    Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                    if (confirm != null) {
+                        startActivity(confirm);
+                    }
+                } else if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
+                    JinToast.show(ApkInstallActivity.this, "安装失败："
+                            + (TextUtils.isEmpty(msg) ? status : msg));
+                }
+            }
+        };
+        ContextCompat.registerReceiver(this, pendingReceiver,
+                new IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED);
+        final List<File> files = allFiles();
+        new Thread(() -> {
+            PackageInstaller installer = getPackageManager().getPackageInstaller();
+            int id = -1;
+            try {
+                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                        PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                id = installer.createSession(params);
+                try (PackageInstaller.Session session = installer.openSession(id)) {
+                    for (int i = 0; i < files.size(); i++) {
+                        File f = files.get(i);
+                        try (java.io.OutputStream out = session.openWrite("s" + i + ".apk", 0,
+                                f.length());
+                             java.io.InputStream in = new java.io.FileInputStream(f)) {
+                            byte[] buf = new byte[64 * 1024];
+                            int n;
+                            while ((n = in.read(buf)) > 0) {
+                                out.write(buf, 0, n);
+                            }
+                        }
+                    }
+                    Intent cb = new Intent(action).setPackage(getPackageName());
+                    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        flags |= PendingIntent.FLAG_MUTABLE;
+                    }
+                    session.commit(PendingIntent.getBroadcast(this, id, cb, flags)
+                            .getIntentSender());
+                }
+            } catch (Exception e) {
+                if (id >= 0) {
+                    try {
+                        installer.abandonSession(id);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                runOnUiThread(() -> {
+                    dropReceiver();
+                    JinToast.show(this, "打开安装界面失败：" + e.getMessage());
+                });
+            }
+        }, "jin-session-install").start();
+    }
+
+    /** 注销安装结果接收器；重复调用无副作用。 */
+    private void dropReceiver() {
+        if (pendingReceiver == null) {
+            return;
+        }
+        try {
+            unregisterReceiver(pendingReceiver);
+        } catch (Throwable ignored) {
+        }
+        pendingReceiver = null;
+    }
+
+    @Override
+    protected void onDestroy() {
+        dropReceiver();
+        super.onDestroy();
     }
 
     private void copy(File from, File to) throws Exception {

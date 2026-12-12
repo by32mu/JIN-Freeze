@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.widget.Toast;
@@ -49,20 +50,112 @@ public class OpenApkActivity extends Activity {
             }
             copy(uri, apk);
             PackageInfo info = getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), 0);
-            if (info == null) {
+            if (info != null) {
+                runOnUiThread(() -> openPage(apk, uri.toString(), null, 0));
+                return;
+            }
+            // 单个 apk 解不出来：可能是 .apks（App Bundle 拆分包），也可能是改了后缀的 .apk.1
+            SplitBundle bundle = unpack(apk);
+            long size = apk.length();
+            if (bundle == null) {
                 String why = rejectReason(apk);
                 apk.delete();
                 ui(() -> toast(why));
                 return;
             }
-            runOnUiThread(() -> openPage(apk, uri.toString()));
+            // 拆分包已解到自己的目录，原始 .apks 不再需要
+            apk.delete();
+            runOnUiThread(() -> openPage(bundle.base, uri.toString(), bundle.paths, size));
         } catch (Exception e) {
             apk.delete();
             ui(() -> toast("读取文件失败：" + e.getMessage()));
         }
     }
 
-    /** 不是安装包时说清是哪一类：拆分包 / 普通压缩包。 */
+    /** 解包结果：base 是主包（信息页读它），paths 是全部待装包（含 base）。 */
+    private static final class SplitBundle {
+        final File base;
+        final String[] paths;
+
+        SplitBundle(File base, String[] paths) {
+            this.base = base;
+            this.paths = paths;
+        }
+    }
+
+    /**
+     * .apks 解包：把 zip 里所有 *.apk 落到 cache/incoming/bundle_x/，再按
+     * 「applicationInfo.splitNames 为空」认主包。zip 里没有 apk 条目就返回 null。
+     */
+    private SplitBundle unpack(File apks) {
+        java.util.List<File> out = new java.util.ArrayList<>();
+        File dir = new File(new File(getCacheDir(), "incoming"), "bundle_" + System.nanoTime());
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(apks)) {
+            java.util.List<String> names = new java.util.ArrayList<>();
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> en = z.entries();
+            while (en.hasMoreElements()) {
+                java.util.zip.ZipEntry e = en.nextElement();
+                String n = e.getName().replace('\\', '/');
+                if (!e.isDirectory() && n.toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
+                    names.add(n);
+                }
+            }
+            if (names.isEmpty()) {
+                return null;
+            }
+            if (!dir.exists() && !dir.mkdirs()) {
+                return null;
+            }
+            for (int i = 0; i < names.size(); i++) {
+                String n = names.get(i);
+                // 不同子目录可能有同名包，统一按序号重命名，避免互相覆盖
+                File f = new File(dir, i + "_" + new File(n).getName());
+                try (InputStream in = z.getInputStream(z.getEntry(n));
+                     OutputStream os = new FileOutputStream(f)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int len;
+                    while ((len = in.read(buf)) > 0) {
+                        os.write(buf, 0, len);
+                    }
+                }
+                out.add(f);
+            }
+        } catch (Exception e) {
+            return null;
+        }
+        PackageManager pm = getPackageManager();
+        File base = null;
+        java.util.List<String> paths = new java.util.ArrayList<>();
+        for (File f : out) {
+            paths.add(f.getAbsolutePath());
+            if (base != null) {
+                continue;
+            }
+            PackageInfo pi = pm.getPackageArchiveInfo(f.getAbsolutePath(), 0);
+            if (pi == null || pi.applicationInfo == null) {
+                continue;
+            }
+            String[] split = pi.applicationInfo.splitNames;
+            if (split == null || split.length == 0) {
+                base = f;
+            }
+        }
+        if (base == null) {
+            // 少数包所有分片都解不出来，退回名字带 base 的；再不行就用第一个
+            for (File f : out) {
+                if (f.getName().toLowerCase(java.util.Locale.ROOT).contains("base")) {
+                    base = f;
+                    break;
+                }
+            }
+            if (base == null) {
+                base = out.get(0);
+            }
+        }
+        return new SplitBundle(base, paths.toArray(new String[0]));
+    }
+
+    /** 不是安装包时说清是哪一类：坏包 / 普通压缩包。 */
     private static String rejectReason(File file) {
         try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(file)) {
             boolean manifest = false;
@@ -74,7 +167,7 @@ public class OpenApkActivity extends Activity {
                 }
             }
             if (manifest) {
-                return "这是拆分包（非单个 apk），暂不支持";
+                return "这份安装包已损坏，读不出应用信息";
             }
         } catch (Exception ignored) {
             // 不是 zip 就落到下面这句
@@ -82,8 +175,8 @@ public class OpenApkActivity extends Activity {
         return "这不是安装包";
     }
 
-    /** 进凚自己的信息页：只收安装包（apk），zip 一律拒掉。 */
-    private void openPage(File apk, String origin) {
+    /** 进凚自己的信息页：单个 apk 或拆分包（splits 为 null 表示单包）。 */
+    private void openPage(File apk, String origin, String[] splits, long size) {
         try {
             String from = null;
             try {
@@ -91,12 +184,16 @@ public class OpenApkActivity extends Activity {
                 from = getLaunchedFromPackage();
             } catch (Throwable ignored) {
             }
-            startActivity(new Intent(this, ApkInstallActivity.class)
+            Intent i = new Intent(this, ApkInstallActivity.class)
                     .putExtra(ApkInstallActivity.EXTRA_PATH, apk.getAbsolutePath())
                     .putExtra(ApkInstallActivity.EXTRA_ORIGIN, origin)
-                    .putExtra(ApkInstallActivity.EXTRA_SOURCE, from));
+                    .putExtra(ApkInstallActivity.EXTRA_SOURCE, from);
+            if (splits != null && splits.length > 1) {
+                i.putExtra(ApkInstallActivity.EXTRA_SPLITS, splits)
+                        .putExtra(ApkInstallActivity.EXTRA_BUNDLE_SIZE, size);
+            }
+            startActivity(i);
         } catch (Exception e) {
-            apk.delete();
             toast("打开安装页失败：" + e.getMessage());
         }
         finish();
@@ -160,3 +257,4 @@ public class OpenApkActivity extends Activity {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
 }
+
