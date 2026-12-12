@@ -8653,7 +8653,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         compactCard("功能模式",
                 "极客模式：全部功能开启。\n"
-                        + "普通模式：精简以下功能:正在运行、快捷方式、耗电审计、LSPosed特权、Shizuku特权、关联应用。\n"
+                        + "普通模式：精简以下功能:正在运行、快捷方式、耗电审计、LSPosed特权、Shizuku特权、关联应用、冻结/暂停互转。\n"
                         + "提示：切到普通模式时会先让你统一选一种执行模式，"
                         + "选完立即把名单内应用全部转换；切回极客模式不改动应用状态。",
                 null,
@@ -8880,7 +8880,7 @@ public class FreezeListActivity extends BaseActivity {
         modeOnboardingUiOfferIcon = offerIconMode;
         AlertDialog d = compactOnboardingCard("选择功能模式",
                 "极客模式：全部功能开启。\n"
-                        + "普通模式：精简以下功能:正在运行、快捷方式、耗电审计、LSPosed特权、Shizuku特权、关联应用。\n"
+                        + "普通模式：精简以下功能:正在运行、快捷方式、耗电审计、LSPosed特权、Shizuku特权、关联应用、冻结/暂停互转。\n"
                         + "可在「设置-特殊功能-执行模式」切换",
                 new String[]{"普通模式", "极客模式"},
                 new Runnable[]{
@@ -12480,8 +12480,11 @@ public class FreezeListActivity extends BaseActivity {
 
             @Override
             public String freezeStyleSwapLabel() {
-                // 2026-12-09 用户：普通模式也放开冻结/暂停互转（原来只在极客模式给）
+                // 2026-12-12 用户：普通模式收掉冻结/暂停互转，只在极客模式给
                 // Dhizuku 只能暂停、无法停用冻结，保持当前方式不变，不给互换入口
+                if (!geekMode) {
+                    return null;
+                }
                 if (DhizukuGate.only(FreezeListActivity.this)
                         || AuthMode.isDhizuku(FreezeListActivity.this)) {
                     return null;
