@@ -1899,9 +1899,10 @@ public class AppFreezeActivity extends BaseActivity {
                 return;
             }
             String safe = a.label.replaceAll("[\\/:*?\"<>|]", "_");
-            java.io.File dir = new java.io.File(
+            // 提取的安装包统一放 Download/凚/提取安装包
+            java.io.File dir = new java.io.File(new java.io.File(
                     android.os.Environment.getExternalStoragePublicDirectory(
-                            android.os.Environment.DIRECTORY_DOWNLOADS), "凚");
+                            android.os.Environment.DIRECTORY_DOWNLOADS), "凚"), "提取安装包");
             final String dst = new java.io.File(dir, safe + ".apk").getAbsolutePath();
             PrivShell.Result cp = PrivShell.exec(
                     "mkdir -p '" + dir.getAbsolutePath() + "' && cp '" + src + "' '" + dst + "'", 30);

@@ -68,6 +68,45 @@
         <!-- 隐私模式补验页：已进入凚、超时后从最近任务切回时盖在最上面弹一次验证。
              不能 noHistory（弹验证时它就不在栈顶了，会被立刻回收、拿不到结果） -->
 
+        <!-- 外部入口：文件管理器/聊天应用「用其他应用打开」「分享」安装包给凚。
+             只做一次性转发到系统安装器，不常驻；只收安装包 MIME（apk 与 octet-stream——
+             微信/QQ 分享 apk 时常把这个后缀报成 octet-stream），模块 zip 不做 -->
+        <activity
+            android:name=".ui.OpenApkActivity"
+            android:label="凚·应用安装"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="application/vnd.android.package-archive" />
+                <data android:scheme="content" android:mimeType="application/octet-stream" />
+                <data android:scheme="content" android:mimeType="application/zip" />
+                <data android:scheme="content" android:mimeType="application/x-zip-compressed" />
+                <data android:scheme="file" android:mimeType="application/vnd.android.package-archive" />
+                <data android:scheme="file" android:mimeType="application/octet-stream" />
+                <data android:scheme="file" android:mimeType="application/zip" />
+                <data android:scheme="file" android:mimeType="application/x-zip-compressed" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.android.package-archive" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+            </intent-filter>
+        </activity>
+
+        <!-- 分享进来的安装包信息页：图标/名称/包名 + 版本、大小、来源、路径，
+             底部「静默安装」（root/Shizuku 通道）与「系统安装」（系统安装器） -->
+        <activity
+            android:name=".ui.ApkInstallActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.Panel" />
+
         <!-- LSPosed 模块列表里的「打开」入口 -->
         <activity
             android:name=".ui.ModuleEntryActivity"

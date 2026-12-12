@@ -58,11 +58,20 @@ public final class JinToast {
                 () -> showOnMain(app, text, Toast.LENGTH_SHORT));
     }
 
+    private static Toast showing;
+
     private static void showOnMain(Context app, CharSequence text, int duration) {
         Toast t = buildToast(app, text, duration);
-        if (t != null) {
-            t.show();
+        if (t == null) {
+            return;
         }
+        // 系统 Toast 是排队播放的：上一条「正在…」没走完，新的一条要等 2 秒才出来，
+        // 安装结束就关页时成功提示会被吃掉。这里直接取消上一条，保证伸手就见。
+        if (showing != null) {
+            showing.cancel();
+        }
+        showing = t;
+        t.show();
     }
 
     private static Toast buildToast(Context app, CharSequence text, int duration) {
