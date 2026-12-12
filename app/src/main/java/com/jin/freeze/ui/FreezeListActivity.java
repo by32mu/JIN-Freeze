@@ -11343,7 +11343,7 @@ public class FreezeListActivity extends BaseActivity {
     /** 页面背景上的分割线色：有壁纸时按壁纸明暗取，避免白线糊在白底、黑线糊在黑底。 */
     private int pageDividerColor() {
         return pageOnWallpaper() ? Ui.wallpaperDivider(wallpaperBitmap, 100)
-                : getColor(R.color.divider);
+                : getColor(R.color.divider_bar);
     }
 
     /** 最近图标表头：上面一行图标，下面一条分割线；整块占满一行。 */

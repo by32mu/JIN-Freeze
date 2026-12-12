@@ -25,6 +25,8 @@
     <!-- 启动/收起过渡的底色：系统启动窗口与 Splash 统一用深黑，避免闪白 -->
     <color name="launch_scrim">#111318</color>
     <color name="divider">#EDEFF3</color>
+    <!-- 底栏分割线 / 最近应用表头分割线：比 divider 深一档，默认皮肤浅底上才看得出来 -->
+    <color name="divider_bar">#D6DDE7</color>
     <color name="soft_bg">#EBF1FE</color>
     <!-- 冻结列表的选中框 / 搜索框：低饱和蓝灰，和页面中性底色更贴，避免高饱和蓝跳出来 -->
     <color name="accent_surface_bg">#E8EDF5</color>

@@ -236,7 +236,7 @@
                 android:layout_height="1px"
                 android:layout_gravity="bottom"
                 android:layout_marginBottom="54dp"
-                android:background="@color/divider" />
+                android:background="@color/divider_bar" />
         </FrameLayout>
 
         <!-- 「半屏式」全屏风格才显示的底栏：与半屏 panel_bottom_bar 同款，左边添加应用、右边布局设置 -->
@@ -244,7 +244,7 @@
             android:id="@+id/full_bar_divider"
             android:layout_width="match_parent"
             android:layout_height="1px"
-            android:background="@color/divider"
+            android:background="@color/divider_bar"
             android:visibility="gone" />
 
         <LinearLayout

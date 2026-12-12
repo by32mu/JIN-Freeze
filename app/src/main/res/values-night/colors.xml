@@ -18,6 +18,8 @@
     <color name="unlock_icon">#F2F3F5</color>
     <color name="panel_scrim">#66000000</color>
     <color name="divider">#2A2E35</color>
+    <!-- 底栏分割线 / 最近应用表头分割线：深色下比 divider 亮一档，深底上同样能分辨 -->
+    <color name="divider_bar">#3A4048</color>
     <color name="soft_bg">#232B3A</color>
     <!-- 冻结列表的选中框 / 搜索框：深色下同样的低饱和蓝灰，提亮到能看清 -->
     <color name="accent_surface_bg">#26303D</color>
