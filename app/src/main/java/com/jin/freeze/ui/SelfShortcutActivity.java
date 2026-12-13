@@ -16,6 +16,8 @@ import com.jin.freeze.core.SelfShortcutStore;
 import com.jin.freeze.core.ShortcutStore;
 import com.jin.freeze.core.ShortcutSync;
 import com.jin.freeze.core.TagIndex;
+import com.jin.freeze.core.TileStore;
+import com.jin.freeze.tile.PageTileService;
 
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -26,8 +28,8 @@ import java.util.Set;
 /**
  * 设置 → 快捷方式管理 →「添加凚自身快捷方式」。
  *
- * <p>八个动作：一键冻结 / 一键解冻（可按标签）、开/关隐藏应用、开/关白名单、
- * 冻结并锁屏 / 锁屏（后四个都是整机动作，不看标签）。
+ * <p>八个动作：一键压制 / 一键解禁（可按标签）、开/关隐藏应用、开/关白名单、
+ * 压制并锁屏 / 解禁并锁屏（后四个都是整机动作，不看标签）。
  * 建出来的桌面图标点一下就执行，执行时弹带凚图标的自绘提示（{@link FrozenTip}）。
  *
  * <p>名字和图标复用现成的 {@link ShortcutPrompt} 卡片（与「添加到桌面」同一个弹窗）；
@@ -36,20 +38,20 @@ import java.util.Set;
  *
  * <p>执行不在这里做：图标点开走 {@link QuickLaunchActivity}，冻结/解冻带标签 extra 复用整批通道，
  * 两个开关复用 {@link com.jin.freeze.core.SwitchActions}（与快捷设置磁贴同一份实现），
- * 锁屏 / 冻结并锁屏走 {@link com.jin.freeze.core.LockScreen}（与 Hail 一样注入电源键）。
+ * 压制并锁屏 / 解禁并锁屏都走 {@link com.jin.freeze.core.LockScreen}（与 Hail 一样注入电源键）。
  */
 public class SelfShortcutActivity extends JinPanelActivity {
 
     /** 动作 + 按钮文案，按两列四行摆。锁屏两条照 Hail 的 LOCK / LOCK_FREEZE。 */
     private static final String[][] ACTIONS = {
-            {SelfShortcutStore.ACT_FREEZE, "一键冻结"},
-            {SelfShortcutStore.ACT_UNFREEZE, "一键解冻"},
+            {SelfShortcutStore.ACT_FREEZE, "一键压制"},
+            {SelfShortcutStore.ACT_UNFREEZE, "一键解禁"},
             {SelfShortcutStore.ACT_HIDE_ON, "开启隐藏应用"},
             {SelfShortcutStore.ACT_HIDE_OFF, "关闭隐藏应用"},
             {SelfShortcutStore.ACT_WL_ON, "开启白名单"},
             {SelfShortcutStore.ACT_WL_OFF, "关闭白名单"},
-            {SelfShortcutStore.ACT_LOCK_FREEZE, "冻结并锁屏"},
-            {SelfShortcutStore.ACT_LOCK, "锁屏"},
+            {SelfShortcutStore.ACT_LOCK_FREEZE, "压制并锁屏"},
+            {SelfShortcutStore.ACT_LOCK, "解禁并锁屏"},
     };
 
     /** 当前选中的动作。 */
@@ -78,7 +80,7 @@ public class SelfShortcutActivity extends JinPanelActivity {
         setPanelTitle("添加凚自身快捷方式");
 
         TextView note = Ui.text(this,
-                "选一个动作，建一个桌面图标。冻结 / 解冻可按标签挑应用；隐藏、白名单、锁屏是整机动作。",
+                "选一个动作，建到桌面或磁贴。压制 / 解禁可按标签挑应用；隐藏、白名单、锁屏是整机动作。",
                 12, Ui.TEXT_SECONDARY, false);
         note.setLineSpacing(Ui.dp(this, 2), 1f);
         note.setPadding(Ui.dp(this, 4), 0, 0, 0);
@@ -134,21 +136,41 @@ public class SelfShortcutActivity extends JinPanelActivity {
         slp.topMargin = Ui.dp(this, 2);
         body.addView(tagScroll, slp);
 
-        tagNote = Ui.text(this, "一个都不勾 = 名单里全部应用", 10, Ui.TEXT_SECONDARY, false);
+        tagNote = Ui.text(this, "一个都不勾 = 整机生效；勾了只处理这些标签下的应用", 10,
+                Ui.TEXT_SECONDARY, false);
         tagNote.setPadding(Ui.dp(this, 4), 0, 0, 0);
-        body.addView(tagNote, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 与上面标签格拉开一点距离，不然贴着像标签的附属文字
+        LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        noteLp.topMargin = Ui.dp(this, 10);
+        body.addView(tagNote, noteLp);
 
-        // 3. 创建：点开现成的命名/换图卡片
+        // 3. 创建：桌面 / 磁贴两个按钮并排一行（用户 2026-12-13 要求一行）
+        LinearLayout createRow = new LinearLayout(this);
+        createRow.setOrientation(LinearLayout.HORIZONTAL);
         TextView create = Ui.text(this, "创建到桌面", 14, 0xFFFFFFFF, true);
         create.setGravity(Gravity.CENTER);
         create.setMinHeight(Ui.dp(this, 44));
         create.setBackgroundResource(R.drawable.bg_btn_blue);
         create.setOnClickListener(v -> promptCreate());
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        createRow.addView(create, lp1);
+
+        // 3.5 创建到磁贴：默认磁贴去掉之后，开关/一键冻结这些从这里占一个快捷设置槽位
+        TextView createTile = Ui.text(this, "创建到磁贴", 14, Ui.BLUE, true);
+        createTile.setGravity(Gravity.CENTER);
+        createTile.setMinHeight(Ui.dp(this, 44));
+        createTile.setBackgroundResource(R.drawable.bg_btn_blue_soft);
+        createTile.setOnClickListener(v -> promptTile());
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp2.leftMargin = Ui.dp(this, 8);
+        createRow.addView(createTile, lp2);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = Ui.dp(this, 18);
-        body.addView(create, clp);
+        rlp.topMargin = Ui.dp(this, 18);
+        body.addView(createRow, rlp);
 
         // 4. 已创建
         body.addView(section("已创建"));
@@ -293,6 +315,46 @@ public class SelfShortcutActivity extends JinPanelActivity {
                 "返回", () -> setPanelHiddenForDialog(false));
     }
 
+    /** 创建到磁贴：复用「创建快捷方式」的槽位弹窗，默认图用动作自带的图标（不再用槽位数字）。 */
+    private void promptTile() {
+        setPanelHiddenForDialog(true);
+        final String act = action;
+        int cur = TileStore.slotOf(this, TileStore.SELF_PKG, act);
+        prompt.showTile("创建到磁贴", defaultName(), "", defaultIconDrawable(),
+                TileStore.SELF_PKG, act, cur,
+                (name, iconPath, slot) -> bindTile(name, iconPath, slot),
+                "返回", () -> setPanelHiddenForDialog(false));
+    }
+
+    /**
+     * 绑到磁贴槽位：同一动作再绑一次是原地更新（名字 / 图标 / 标签跟着走）。
+     *
+     * <p>槽位里存 key = 标签表（逗号分隔，空 = 全部）、cls = 动作名，
+     * 点磁贴时 {@link PageTileService} 按这两个字段走 QuickLaunchActivity 的同一条执行链。
+     */
+    private void bindTile(String name, String iconPath, int wantedSlot) {
+        final String act = action;
+        final java.util.TreeSet<String> picked = new java.util.TreeSet<>();
+        if (SelfShortcutStore.usesTags(act)) {
+            picked.addAll(checked);
+        }
+        final String key = android.text.TextUtils.join(",", picked);
+        final String finalName = name == null || name.trim().isEmpty() ? defaultName() : name.trim();
+        final String finalIcon = iconPath == null ? "" : iconPath;
+        int slot = wantedSlot > 0
+                ? TileStore.bindForce(this, wantedSlot, key, finalName,
+                TileStore.SELF_PKG, act, finalIcon)
+                : TileStore.alloc(this, key, finalName, TileStore.SELF_PKG, act, finalIcon);
+        if (slot == 0) {
+            JinToast.show(this, "这个磁贴位置不可用，换一个试试");
+            return;
+        }
+        PageTileService.refreshSlots(this);
+        Bitmap bmp = PageTileService.boundBitmap(this, TileStore.slot(this, slot));
+        PageTileService.requestAdd(this, slot, finalName, bmp);
+        JinToast.show(this, "已绑定到磁贴 " + slot + "，确认后生效");
+    }
+
     /**
      * 建桌面图标。
      *
@@ -347,7 +409,7 @@ public class SelfShortcutActivity extends JinPanelActivity {
         listBox.removeAllViews();
         List<SelfShortcutStore.Rec> all = SelfShortcutStore.list(this);
         if (all.isEmpty()) {
-            TextView empty = Ui.text(this, "还没有创建过。上面选好动作，点「创建到桌面」就行。",
+            TextView empty = Ui.text(this, "还没有创建过。上面选好动作，点「创建到桌面」或「创建到磁贴」就行。",
                     12, Ui.TEXT_SECONDARY, false);
             empty.setLineSpacing(Ui.dp(this, 2), 1f);
             empty.setPadding(Ui.dp(this, 4), Ui.dp(this, 2), 0, Ui.dp(this, 6));

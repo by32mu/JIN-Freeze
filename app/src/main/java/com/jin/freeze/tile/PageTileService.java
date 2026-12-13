@@ -11,6 +11,7 @@ import android.service.quicksettings.TileService;
 import android.widget.Toast;
 
 import com.jin.freeze.core.LaunchTarget;
+import com.jin.freeze.core.SelfShortcutStore;
 import com.jin.freeze.core.TileStore;
 import com.jin.freeze.ui.QuickLaunchActivity;
 import com.jin.freeze.ui.ShortcutPin;
@@ -39,6 +40,22 @@ public abstract class PageTileService extends JinTileService {
             Toast.makeText(this, "这个磁贴还没绑定页面", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (TileStore.SELF_PKG.equals(s.pkg)) {
+            // 「添加凚自身快捷方式 → 创建到磁贴」占的槽位：cls 是动作名，key 是标签表（空 = 全部），
+            // 走 QuickLaunchActivity 的同一条执行链，和桌面快捷方式一个效果
+            java.util.Set<String> tags = new java.util.LinkedHashSet<>();
+            if (!s.key.isEmpty()) {
+                for (String t : s.key.split(",")) {
+                    if (!t.isEmpty()) {
+                        tags.add(t);
+                    }
+                }
+            }
+            Intent in = com.jin.freeze.core.SelfShortcutStore.buildIntent(s.cls, tags);
+            in.setClass(this, QuickLaunchActivity.class);
+            startQuickAction(in);
+            return;
+        }
         startQuickAction(new Intent(this, QuickLaunchActivity.class)
                 .setAction(ShortcutPin.ACTION_LAUNCH_PAGE)
                 .putExtra(QuickLaunchActivity.EXTRA_KEY, s.key));
@@ -57,7 +74,7 @@ public abstract class PageTileService extends JinTileService {
             // 状态靠副标题「未绑定」和点击后的提示表达，视觉上和别的槽位保持一致。
             tile.setState(Tile.STATE_INACTIVE);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                tile.setLabel("凚 · 页面磁贴 " + slot());
+                tile.setLabel("凚 · 页面磁贴 " + slotName(slot()));
                 tile.setSubtitle("未绑定");
                 android.graphics.Bitmap bmp = slotBitmap(slot());
                 if (bmp != null) {
@@ -96,11 +113,63 @@ public abstract class PageTileService extends JinTileService {
         }
         android.graphics.Bitmap custom =
                 mask(square(com.jin.freeze.core.IconPick.load(s.iconPath)));
-        android.graphics.Bitmap bmp = custom != null ? custom : slotBitmap(c, s.slot);
+        android.graphics.Bitmap bmp = custom;
+        if (bmp == null && TileStore.SELF_PKG.equals(s.pkg)) {
+            // 自身快捷方式的磁贴默认图：用这个动作自带的图标（雪花 / 眼睛 / 盾牌 / 锁头），
+            // 不借槽位数字——它本来就有图
+            bmp = actionIcon(c, s.cls);
+        }
+        if (bmp == null) {
+            bmp = slotBitmap(c, s.slot);
+        }
         if (bmp == null) {
             return null;
         }
         return Icon.createWithBitmap(bmp);
+    }
+
+    /** 自身动作的默认图标画成位图；白描边 + 透明底，系统涂白后图案还在。 */
+    private static android.graphics.Bitmap actionIcon(android.content.Context c, String act) {
+        try {
+            android.graphics.drawable.Drawable d = androidx.core.content.ContextCompat.getDrawable(
+                    c, tileGlyphRes(act));
+            if (d == null) {
+                return null;
+            }
+            int size = 144;
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(
+                    size, size, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas cv = new android.graphics.Canvas(b);
+            d.setBounds(0, 0, size, size);
+            d.draw(cv);
+            return b;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 磁贴用的默认图取自原来那四个磁贴的图标（ic_tile_*，24 网格白描边）：
+     * 解禁就是原来那个开锁标志，和别的磁贴摆在一起是一套。
+     * 锁屏两条当年没有磁贴版，退回快捷方式那张图。
+     */
+    private static int tileGlyphRes(String act) {
+        if (com.jin.freeze.core.SelfShortcutStore.ACT_UNFREEZE.equals(act)) {
+            return com.jin.freeze.R.drawable.ic_tile_unfreeze;
+        }
+        if (com.jin.freeze.core.SelfShortcutStore.ACT_HIDE_ON.equals(act)
+                || com.jin.freeze.core.SelfShortcutStore.ACT_HIDE_OFF.equals(act)) {
+            return com.jin.freeze.R.drawable.ic_tile_hide;
+        }
+        if (com.jin.freeze.core.SelfShortcutStore.ACT_WL_ON.equals(act)
+                || com.jin.freeze.core.SelfShortcutStore.ACT_WL_OFF.equals(act)) {
+            return com.jin.freeze.R.drawable.ic_tile_whitelist;
+        }
+        if (com.jin.freeze.core.SelfShortcutStore.ACT_LOCK.equals(act)
+                || com.jin.freeze.core.SelfShortcutStore.ACT_LOCK_FREEZE.equals(act)) {
+            return com.jin.freeze.core.SelfShortcutStore.iconResOf(act);
+        }
+        return com.jin.freeze.R.drawable.ic_tile_freeze;
     }
 
     /**
@@ -152,11 +221,11 @@ public abstract class PageTileService extends JinTileService {
     }
 
     /**
-     * 已绑定槽位该用的图标：用户上传的 > 槽位数字（一/二/三…）。
+     * 已绑定槽位该用的图标：用户上传的 > 凚自带的默认图（自身动作的雪花/眼睛/盾牌/开锁）> 槽位汉字。
      *
-     * <p>不拿页面/应用图标当默认：磁贴上摆一个方形应用图标，和旁边圆形的一键冻结/
-     * 解冻磁贴不是一套视觉，而且同一应用的不同页面会显示成同一张脸，分不清是第几号槽位。
-     * 默认就用槽位数字，想换成自己的图再上传即可。
+     * <p>页面快捷方式没有自带图：磁贴上摆一个方形应用图标，和旁边圆形的一键压制/
+     * 解禁磁贴不是一套视觉，而且同一应用的不同页面会显示成同一张脸，分不清是第几号槽位，
+     * 所以页面默认就用槽位汉字，想换成自己的图再上传即可。
      */
     public static android.graphics.Bitmap boundBitmap(android.content.Context c, TileStore.Slot s) {
         if (s == null) {
@@ -166,6 +235,12 @@ public abstract class PageTileService extends JinTileService {
                 square(com.jin.freeze.core.IconPick.load(s.iconPath));
         if (custom != null) {
             return custom;
+        }
+        if (TileStore.SELF_PKG.equals(s.pkg)) {
+            android.graphics.Bitmap self = actionIcon(c, s.cls);
+            if (self != null) {
+                return self;
+            }
         }
         return slotBitmap(c, s.slot);
     }
@@ -224,9 +299,23 @@ public abstract class PageTileService extends JinTileService {
                 return com.jin.freeze.R.drawable.ic_tile_slot_4;
             case 5:
                 return com.jin.freeze.R.drawable.ic_tile_slot_5;
-            default:
+            case 6:
                 return com.jin.freeze.R.drawable.ic_tile_slot_6;
+            case 7:
+                return com.jin.freeze.R.drawable.ic_tile_slot_7;
+            case 8:
+                return com.jin.freeze.R.drawable.ic_tile_slot_8;
+            case 9:
+                return com.jin.freeze.R.drawable.ic_tile_slot_9;
+            default:
+                return com.jin.freeze.R.drawable.ic_tile_slot_10;
         }
+    }
+
+    /** 槽位号的中文写法（一…十）：磁贴默认图与未绑定时的标题都用它。 */
+    public static String slotName(int slot) {
+        String[] names = {"一", "二", "三", "四", "五", "六", "七", "八", "九", "十"};
+        return slot >= 1 && slot <= names.length ? names[slot - 1] : String.valueOf(slot);
     }
 
     /**
@@ -284,6 +373,14 @@ public abstract class PageTileService extends JinTileService {
                 return PageTile5Service.class;
             case 6:
                 return PageTile6Service.class;
+            case 7:
+                return PageTile7Service.class;
+            case 8:
+                return PageTile8Service.class;
+            case 9:
+                return PageTile9Service.class;
+            case 10:
+                return PageTile10Service.class;
             default:
                 return null;
         }

@@ -269,7 +269,7 @@ public class FreezeListActivity extends BaseActivity {
     private static final int FAB_SIZE_MAX = 64;
     /** 半屏形态的一键冻结按钮出厂值：直径 39dp、离底 4dp、底板「透明度」0%（100 = 不透明）。 */
     private static final int PANEL_FAB_SIZE_DEFAULT = 39;
-    private static final int PANEL_FAB_DY_DEFAULT = 4;
+    private static final int PANEL_FAB_DY_DEFAULT = 3;
     /** 半屏冻结按钮出厂值从 38/5 调整为 39/4 的一次性迁移标记。 */
     private static final String KEY_PANEL_FAB_SEED_39 = "panel_fab_seed_39";
     /** 底板档位 100 = 不透明，即设置里「透明度 0%」（2.10.43 起出厂口径）。 */
@@ -279,7 +279,7 @@ public class FreezeListActivity extends BaseActivity {
     /** 底部冻结按钮「透明度」出厂改为 0% 的一次性迁移标记。 */
     private static final String KEY_FAB_SURFACE_SEED_SOLID = "fab_surface_seed_solid";
     /** 全屏形态「距底部」出厂值：与半屏一致，首次安装或恢复默认时取 4dp。 */
-    private static final int FAB_DY_DEFAULT = 4;
+    private static final int FAB_DY_DEFAULT = 3;
     /** 全屏悬浮冻结按钮出厂值（39dp / 距底 4dp / 透明度 15%）的一次性迁移标记。 */
     private static final String KEY_FULL_FAB_SEED = "full_fab_seed_39";
     /** 全屏底部按钮透明度默认 15% → 40% 的一次性迁移标记。 */
@@ -1720,6 +1720,7 @@ public class FreezeListActivity extends BaseActivity {
         seedHeaderSurface();
         seedFoldedSettingsDefaults();
         seedPanelRadius();
+        seedFabDy3();
         fabDx = prefs().getInt(lk(KEY_FAB_DX), 0);
         fabDy = Math.max(0, prefs().getInt(lk(KEY_FAB_DY),
                 panelMode ? PANEL_FAB_DY_DEFAULT : FAB_DY_DEFAULT));
@@ -2071,6 +2072,21 @@ public class FreezeListActivity extends BaseActivity {
             return "该暂停由 Root/Shizuku（shell 身份）建立，需切回 Root/Shizuku 才能取消暂停";
         }
         return "该暂停由 " + s + " 建立，当前通道无法取消";
+    }
+
+    /** 出厂距底 4 → 3（2026-12-13）：只替换仍是旧默认值的设备，用户自己调过的不动。 */
+    private void seedFabDy3() {
+        if (prefs().getBoolean("fab_dy_seed_3", false)) {
+            return;
+        }
+        SharedPreferences.Editor e = prefs().edit();
+        if (prefs().getInt(KEY_FAB_DY, FAB_DY_DEFAULT) == 4) {
+            e.putInt(KEY_FAB_DY, FAB_DY_DEFAULT);
+        }
+        if (prefs().getInt("panel_" + KEY_FAB_DY, PANEL_FAB_DY_DEFAULT) == 4) {
+            e.putInt("panel_" + KEY_FAB_DY, PANEL_FAB_DY_DEFAULT);
+        }
+        e.putBoolean("fab_dy_seed_3", true).apply();
     }
 
     /** 半屏出厂值升级：旧默认 38/5 → 39/4，只替换仍是旧默认值的设备，用户调过的不动。 */
@@ -28583,9 +28599,9 @@ public class FreezeListActivity extends BaseActivity {
                 + "· 列表应用图标：可选桌面当前图标、APK图标包；\n"
                 + "【其他】\n"
                 + "· 外部快捷1：长按凚图标可打开半屏/一键冻结/解冻；\n"
-                + "· 外部快捷2：在设置页-快捷方式管理-添加凚自身快捷方式添加一键冻结/解冻、白名单开关/隐藏应用开关/锁屏/冻结锁屏到桌面；\n"
+                + "· 外部快捷2：在设置页-快捷方式管理-添加凚自身快捷方式添加一键压制/解禁、白名单开关/隐藏应用开关/压制并锁屏/解禁并锁屏到桌面；\n"
                 + "· 外部快捷3：长按列表应用或选择应用（全部应用），为目标应用添加启动项到桌面；\n"
-                + "· 添加磁贴：一键冻结/解冻、白名单、隐藏应用，也可长按列表应用或选择应用（全部应用）为目标应用添加页面磁贴；\n"
+                + "· 添加磁贴：在「添加凚自身快捷方式」里点「创建到磁贴」，可把一键压制/解禁、白名单、隐藏应用放上快捷设置；也可长按列表应用或选择应用（全部应用）为目标应用添加页面磁贴；\n"
                 + "· 正在运行：可查看全部应用的运存 / CPU 占用情况；\n"
                 + "· 耗电审计：可查看本次开机至今应用的被唤醒次数，以及唤醒后又工作了多久等；\n"
                 + "· 设备电量数据：快面板可添加设备电量数据，可显示：电池温度、电压、功率、当前容量、满充估算、循环次数，(循环次数仅Root模式专属)；\n"

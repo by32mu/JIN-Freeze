@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 压制并锁屏：闭合的锁 + 锁体里一枚雪花（用户 2026-12-13 定的 B 方案） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M8,10 V7.5 A4,4 0 0 1 16,7.5 V10"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M6.5,10 H17.5 A2.5,2.5 0 0 1 20,12.5 V18.5 A2.5,2.5 0 0 1 17.5,21 H6.5 A2.5,2.5 0 0 1 4,18.5 V12.5 A2.5,2.5 0 0 1 6.5,10 Z"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,12.8 V18.2 M9.66,14.15 L14.34,16.85 M9.66,16.85 L14.34,14.15"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+</vector>

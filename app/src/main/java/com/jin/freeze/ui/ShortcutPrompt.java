@@ -23,7 +23,7 @@ import com.jin.freeze.core.TileStore;
  * 所以抽成一个可复用的弹窗：宿主 Activity 持一个实例，选中图片的结果回传给
  * {@link #onActivityResult}，确定后回调「名称 + 图标路径」。
  *
- * <p>「添加到磁贴」还要挑第几个槽位：卡片里带一排数字格（一…六），已被别的页面
+ * <p>「添加到磁贴」还要挑第几个槽位：卡片里带数字格（一…十，一行五个），已被别的页面
  * 占用的格子锁住，同一个页面换槽位会自动解掉旧的那一格。
  *
  * <p>面板 Activity 是透明主题，AlertDialog 自己带不出白底，卡片底色要手动补。
@@ -33,7 +33,11 @@ public final class ShortcutPrompt {
     /** 选图片的请求码：宿主在 onActivityResult 里原样转给 {@link #onActivityResult}。 */
     public static final int REQ_PICK_ICON = 4101;
 
-    private static final String[] SLOT_NAMES = {"一", "二", "三", "四", "五", "六"};
+    private static final String[] SLOT_NAMES =
+            {"一", "二", "三", "四", "五", "六", "七", "八", "九", "十"};
+
+    /** 槽位选择一行放几个（10 个槽位 = 两行）。 */
+    private static final int SLOT_PER_ROW = 5;
 
     /** 确定之后的回调：名称一定非空，图标路径为空表示用默认图标。 */
     public interface OnPicked {
@@ -249,9 +253,9 @@ public final class ShortcutPrompt {
     }
 
     /**
-     * 磁贴位置一行：一…六。
+     * 磁贴位置：一…十，一行五个。
      *
-     * <p>每个格子上排是数字、下排是这一格的状态：空格写「空」、自己占的写「当前」、
+     * <p>每个格子上排是汉字数字、下排是这一格的状态：空格写「空」、自己占的写「当前」、
      * 别人占的写占用者的名字（并且可以点——点中就是替换掉原来那个页面）。
      */
     private LinearLayout slotPicker(final String pkg, final String cls, final int[] chosen) {
@@ -263,10 +267,6 @@ public final class ShortcutPrompt {
         box.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout row = new LinearLayout(host);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 2));
-
         if (chosen[0] <= 0) {
             chosen[0] = TileStore.firstFree(host);
         }
@@ -274,8 +274,17 @@ public final class ShortcutPrompt {
         final TextView[] digits = new TextView[TileStore.SLOTS];
         final TextView[] hints = new TextView[TileStore.SLOTS];
         final boolean[] taken = new boolean[TileStore.SLOTS];
+        LinearLayout row = null;
         for (int i = 1; i <= TileStore.SLOTS; i++) {
             final int slot = i;
+            if ((slot - 1) % SLOT_PER_ROW == 0) {
+                row = new LinearLayout(host);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 2));
+                box.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
             TileStore.Slot occ = TileStore.slot(host, slot);
             boolean mine = occ != null && pkg != null && cls != null
                     && pkg.equals(occ.pkg) && cls.equals(occ.cls);
@@ -314,8 +323,6 @@ public final class ShortcutPrompt {
                 paintSlots(cells, digits, hints, taken, chosen[0]);
             });
         }
-        box.addView(row, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         boolean anyTaken = false;
         for (boolean t : taken) {

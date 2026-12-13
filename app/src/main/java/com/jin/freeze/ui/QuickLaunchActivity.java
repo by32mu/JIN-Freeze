@@ -508,20 +508,18 @@ public class QuickLaunchActivity extends Activity {
     }
 
     /**
-     * 锁屏两条：先（可选）整批冻结，再熄屏。
+     * 锁屏两条：压制并锁屏 = 先整批压制，解禁并锁屏 = 先整批解禁，然后熄屏。
      *
-     * <p>冻结是阻塞执行完才锁的：先锁屏的话进程会被立刻压到后台，
-     * pm 那一串还没跑完就断了，用户解锁回来发现一半应用没冻上。
-     * quitShell() 已在分发前收壳，冻结耗时不会拖住桌面动画。
+     * <p>批量处理是阻塞执行完才锁的：先锁屏的话进程会被立刻压到后台，
+     * pm 那一串还没跑完就断了，用户解锁回来发现一半应用没处理上。
+     * quitShell() 已在分发前收壳，耗时不会拖住桌面动画。
      */
     private void handleLockAction(final boolean freezeFirst) {
         // 与 Hail 的 lockScreen 一致：同步跑完，窗口不留帧、桌面不播打开动画。
-        if (freezeFirst) {
-            try {
-                setListFrozen(true);
-            } catch (Throwable ignored) {
-                // 冻结失败也照样锁屏，锁屏本身不该被前面的事拖住
-            }
+        try {
+            setListFrozen(freezeFirst);
+        } catch (Throwable ignored) {
+            // 批量失败也照样锁屏，锁屏本身不该被前面的事拖住
         }
         final boolean ok = com.jin.freeze.core.LockScreen.lock(this);
         if (!ok) {
@@ -537,16 +535,26 @@ public class QuickLaunchActivity extends Activity {
     private void handleSwitchAction(final String action) {
         final boolean hide = ACTION_HIDE_ON.equals(action) || ACTION_HIDE_OFF.equals(action);
         final boolean on = ACTION_HIDE_ON.equals(action) || ACTION_WL_ON.equals(action);
+        // 勾了标签就只处理这些标签下的应用（2026-12-13 用户口径）
+        String[] tagIds = getIntent() == null ? null
+                : getIntent().getStringArrayExtra(EXTRA_TAGS);
+        final Set<String> tags = new HashSet<>();
+        if (tagIds != null) {
+            java.util.Collections.addAll(tags, tagIds);
+        }
+        final boolean scoped = !tags.isEmpty();
         // 与 handleBatchAction 同口径：quitShell() 已先收壳，这里同步跑完只补提示。
         String text;
         try {
             if (hide) {
-                text = com.jin.freeze.core.SwitchActions.setHideMode(this, on)
-                        ? (on ? "已开启隐藏应用" : "已关闭隐藏应用")
+                text = com.jin.freeze.core.SwitchActions.setHideMode(this, on, tags)
+                        ? (on ? (scoped ? "已隐藏标签内应用" : "已开启隐藏应用")
+                        : (scoped ? "已恢复标签内应用" : "已关闭隐藏应用"))
                         : "当前权限不支持隐藏应用";
             } else {
-                com.jin.freeze.core.SwitchActions.setWhitelist(this, on);
-                text = on ? "已开启白名单" : "已关闭白名单";
+                com.jin.freeze.core.SwitchActions.setWhitelist(this, on, tags);
+                text = on ? (scoped ? "已加入白名单" : "已开启白名单")
+                        : (scoped ? "已移出白名单" : "已关闭白名单");
             }
         } catch (Throwable t) {
             text = hide ? "隐藏开关执行失败" : "白名单开关执行失败";

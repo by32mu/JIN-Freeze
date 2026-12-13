@@ -21,7 +21,13 @@ public final class TileStore {
     private static final String PREFS = "quick_launch";
     private static final String KEY_SLOTS = "tile_slots";
     /** 预置的槽位数，必须与 PageTileService 的子类数量一致。 */
-    public static final int SLOTS = 6;
+    public static final int SLOTS = 10;
+
+    /**
+     * 「凚自身快捷方式」占槽位时的假包名：那时 cls 存动作名（freeze / hide_on …），
+     * key 存标签表（逗号分隔，空串 = 全部应用），点磁贴由 PageTileService 还原成同一套动作。
+     */
+    public static final String SELF_PKG = "@self";
 
     /** 一个槽位上的绑定。 */
     public static final class Slot {

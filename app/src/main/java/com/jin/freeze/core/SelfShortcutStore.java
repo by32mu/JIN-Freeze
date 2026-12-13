@@ -76,8 +76,10 @@ public final class SelfShortcutStore {
     }
 
     /** 只有冻结 / 解冻看标签；隐藏、白名单、锁屏都是整机动作。 */
+    /** 八个动作都能勾标签（2026-12-13 用户口径）：冻结/解冻按标签筛应用，
+     *  隐藏/白名单按标签只处理这些应用，两个锁屏走整批时同样按标签筛。 */
     public static boolean usesTags(String action) {
-        return ACT_FREEZE.equals(action) || ACT_UNFREEZE.equals(action);
+        return true;
     }
 
     private SelfShortcutStore() {
@@ -90,7 +92,7 @@ public final class SelfShortcutStore {
     /** 动作的中文名：列表副标题、默认名都用它。 */
     public static String actionLabel(String action) {
         if (ACT_UNFREEZE.equals(action)) {
-            return "一键解冻";
+            return "一键解禁";
         }
         if (ACT_HIDE_ON.equals(action)) {
             return "开启隐藏应用";
@@ -105,12 +107,12 @@ public final class SelfShortcutStore {
             return "关闭白名单";
         }
         if (ACT_LOCK.equals(action)) {
-            return "锁屏";
+            return "解禁并锁屏";
         }
         if (ACT_LOCK_FREEZE.equals(action)) {
-            return "冻结并锁屏";
+            return "压制并锁屏";
         }
-        return "一键冻结";
+        return "一键压制";
     }
 
     /** 全部记录，最近创建的在前。 */
@@ -284,8 +286,11 @@ public final class SelfShortcutStore {
         if (ACT_WL_ON.equals(action) || ACT_WL_OFF.equals(action)) {
             return com.jin.freeze.R.drawable.ic_shortcut_whitelist;
         }
-        if (ACT_LOCK.equals(action) || ACT_LOCK_FREEZE.equals(action)) {
-            return com.jin.freeze.R.drawable.ic_shortcut_lock;
+        if (ACT_LOCK_FREEZE.equals(action)) {
+            return com.jin.freeze.R.drawable.ic_shortcut_freeze_lock;
+        }
+        if (ACT_LOCK.equals(action)) {
+            return com.jin.freeze.R.drawable.ic_shortcut_unfreeze_lock;
         }
         return com.jin.freeze.R.drawable.ic_shortcut_freeze;
     }

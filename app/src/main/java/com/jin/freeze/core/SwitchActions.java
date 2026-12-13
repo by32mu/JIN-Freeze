@@ -6,6 +6,7 @@ import android.content.Intent;
 import com.jin.freeze.ui.FreezeListActivity;
 
 import java.util.LinkedHashSet;
+import java.util.Set;
 
 /**
  * 「凚自身快捷方式」用的全局开关动作：开/关隐藏应用、开/关白名单。
@@ -53,6 +54,61 @@ public final class SwitchActions {
     /** 开关白名单保护：关闭后所有冻结通道都不再保护白名单里的应用。 */
     public static void setWhitelist(Context c, boolean on) {
         Whitelist.setEnabled(c, on);
+        SwipeFreeze.syncAsync(c);
+        notifyList(c);
+    }
+
+    /**
+     * 按标签开关隐藏应用（自身快捷方式用）：空标签 = 整机，原行为；
+     * 带标签 = 只隐藏 / 只恢复这些标签下的应用，总开关状态不动。
+     */
+    public static boolean setHideMode(Context c, boolean on, Set<String> tagIds) {
+        if (tagIds == null || tagIds.isEmpty()) {
+            return setHideMode(c, on);
+        }
+        if (on && !HideSupport.available(c)) {
+            return false;
+        }
+        Set<String> keys = new LinkedHashSet<>(TagIndex.keysInTags(c, tagIds));
+        if (on) {
+            // 隐藏总开关要打开，不然这批应用下次解冻/启动时又被放出来
+            HideSupport.setModeOn(c, true);
+        }
+        for (String key : keys) {
+            String pkg = HideSupport.pkgOf(key);
+            if (pkg == null || pkg.isEmpty()) {
+                continue;
+            }
+            int uid = HideSupport.userIdOf(key);
+            if (on) {
+                HideSupport.hide(c, pkg, uid);
+            } else {
+                HideSupport.unhideForLaunch(c, pkg, uid);
+                PrivShell.exec("pm enable --user " + uid + " " + pkg, 20);
+            }
+        }
+        SwipeFreeze.syncAsync(c);
+        notifyList(c);
+        return true;
+    }
+
+    /**
+     * 按标签改白名单（自身快捷方式用）：空标签 = 整机开关，原行为；
+     * 带标签 = 只把这些应用加入 / 移出白名单，总开关状态不动。
+     */
+    public static void setWhitelist(Context c, boolean on, Set<String> tagIds) {
+        if (tagIds == null || tagIds.isEmpty()) {
+            setWhitelist(c, on);
+            return;
+        }
+        Set<String> cur = Whitelist.keys(c);
+        Set<String> targets = new LinkedHashSet<>(TagIndex.keysInTags(c, tagIds));
+        if (on) {
+            cur.addAll(targets);
+        } else {
+            cur.removeAll(targets);
+        }
+        Whitelist.setKeys(c, cur);
         SwipeFreeze.syncAsync(c);
         notifyList(c);
     }

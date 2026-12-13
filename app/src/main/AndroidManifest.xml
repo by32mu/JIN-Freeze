@@ -263,50 +263,9 @@
             </intent-filter>
         </activity>
 
-        <!-- 快捷设置磁贴：开关类直接切换，冻结/解冻直接执行 -->
-        <service
-            android:name=".tile.WhitelistTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_tile_whitelist"
-            android:label="@string/tile_whitelist"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".tile.HideModeTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_tile_hide"
-            android:label="@string/tile_hide_mode"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".tile.FreezeAllTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_tile_freeze"
-            android:label="@string/tile_freeze_all"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".tile.UnfreezeAllTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_tile_unfreeze"
-            android:label="@string/tile_unfreeze_all"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
+        <!-- 默认磁贴（一键冻结 / 一键解冻 / 白名单 / 隐藏应用）已去掉：不在快捷设置里预置，
+             要的话走「设置 → 快捷方式管理 → 添加凚自身快捷方式 → 创建到磁贴」，
+             跟页面快捷方式共用下面这组槽位（TileStore.SELF_PKG 标记的绑定）。 -->
 
         <!-- 页面磁贴：创建快捷方式时可以给任意页面占一个槽位，绑哪个页面由 TileStore 决定。
              槽位数必须与 TileStore.SLOTS、PageTileService.classOf() 保持一致。 -->
@@ -314,7 +273,7 @@
             android:name=".tile.PageTile1Service"
             android:exported="true"
             android:icon="@drawable/ic_launcher"
-            android:label="凚 · 页面磁贴 1"
+            android:label="凚 · 页面磁贴 一"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -325,7 +284,7 @@
             android:name=".tile.PageTile2Service"
             android:exported="true"
             android:icon="@drawable/ic_launcher"
-            android:label="凚 · 页面磁贴 2"
+            android:label="凚 · 页面磁贴 二"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -336,7 +295,7 @@
             android:name=".tile.PageTile3Service"
             android:exported="true"
             android:icon="@drawable/ic_launcher"
-            android:label="凚 · 页面磁贴 3"
+            android:label="凚 · 页面磁贴 三"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -347,7 +306,7 @@
             android:name=".tile.PageTile4Service"
             android:exported="true"
             android:icon="@drawable/ic_launcher"
-            android:label="凚 · 页面磁贴 4"
+            android:label="凚 · 页面磁贴 四"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -358,7 +317,7 @@
             android:name=".tile.PageTile5Service"
             android:exported="true"
             android:icon="@drawable/ic_launcher"
-            android:label="凚 · 页面磁贴 5"
+            android:label="凚 · 页面磁贴 五"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -369,7 +328,50 @@
             android:name=".tile.PageTile6Service"
             android:exported="true"
             android:icon="@drawable/ic_launcher"
-            android:label="凚 · 页面磁贴 6"
+            android:label="凚 · 页面磁贴 六"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".tile.PageTile7Service"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="凚 · 页面磁贴 七"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".tile.PageTile8Service"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="凚 · 页面磁贴 八"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".tile.PageTile9Service"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="凚 · 页面磁贴 九"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".tile.PageTile10Service"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="凚 · 页面磁贴 十"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
