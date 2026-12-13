@@ -119,7 +119,7 @@ public class PermissionManageActivity extends JinPanelActivity {
             modes.clear();
             modes.putAll(now);
             status.setVisibility(View.VISIBLE);
-            status.setText("当前通道：" + channel + " · 写入后由系统保存，重启保留；每次进入都重新回读。");
+            status.setText("当前权限；" + channel + "\n写入后由系统保存，重启保留，每次进入都重新回读。");
             renderRows();
         });
     }
@@ -304,7 +304,9 @@ public class PermissionManageActivity extends JinPanelActivity {
 
     private TextView note(String text) {
         TextView t = Ui.text(this, text, 11, Ui.TEXT_SECONDARY, false);
-        t.setLineSpacing(Ui.dp(this, 2), 1f);
+        // 行距对齐组件页那两行灰字（「共 N 个组件」+「Root可操作…」）：
+        // 那两行中间是 2dp 下内边距 + 4dp 上内边距 = 6dp，这里单条折行的状态文字补同样的 6dp
+        t.setLineSpacing(Ui.dp(this, 6), 1f);
         t.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return t;
