@@ -1130,6 +1130,16 @@ public final class AppActionSheet {
     }
 
     /**
+     * BottomSheet 实际宽度：大屏（如平板）上 BottomSheetDialog 默认限宽 640dp，
+     * 不再等于屏幕宽。宫格列宽与右上角图标对齐都必须按这个宽度算，
+     * 否则平板上最后一列被挤压、右上角三个图标偏左，与手机不一致。
+     */
+    private static int sheetWidth(Context c) {
+        int screenW = c.getResources().getDisplayMetrics().widthPixels;
+        return Math.min(screenW, Ui.dp(c, 640));
+    }
+
+    /**
      * 标题行右内边距：让右上角宫格/列表按钮与下方最后一列方块**同心**。
      *
      * <p>宫格方块按 {@code renderTiles} 同一套口径排：卡片宽 cardW、左右各 padH、方块间距 gap，
@@ -1139,8 +1149,7 @@ public final class AppActionSheet {
     private static void alignToggleToLastColumn(Context c, LinearLayout header, int cols,
                                                 int padTopPx, int padBottomPx, View gridHost) {
         // 2.10.56 原版算法（2026-12-13 23:25 用户指定「按那个改」）
-        int screenW = c.getResources().getDisplayMetrics().widthPixels;
-        int cardW = screenW - Ui.dp(c, 52);
+        int cardW = sheetWidth(c) - Ui.dp(c, 52);
         int padH = Ui.dp(c, 8);
         int gap = Ui.dp(c, 4);
         int tile = Math.max(Ui.dp(c, 52), (cardW - padH * 2 - gap * (cols - 1)) / cols);
@@ -1153,8 +1162,7 @@ public final class AppActionSheet {
     private static void alignButtonToLastColumn(Context c, LinearLayout header, int cols,
                                                 int btnWidthDp, int padTopPx, int padBottomPx,
                                                 View gridHost) {
-        int screenW = c.getResources().getDisplayMetrics().widthPixels;
-        int cardW = screenW - Ui.dp(c, 52);
+        int cardW = sheetWidth(c) - Ui.dp(c, 52);
         int padH = Ui.dp(c, 8);
         int gap = Ui.dp(c, 4);
         int tile = Math.max(Ui.dp(c, 52), (cardW - padH * 2 - gap * (cols - 1)) / cols);
@@ -1222,8 +1230,7 @@ public final class AppActionSheet {
         }
         java.util.List<Object[]> list = rows.rows;
         // 2.10.56 原版列宽算法
-        int screenW = c.getResources().getDisplayMetrics().widthPixels;
-        int cardW = screenW - Ui.dp(c, 52);
+        int cardW = sheetWidth(c) - Ui.dp(c, 52);
         int padH = Ui.dp(c, 8);
         int gap = Ui.dp(c, 4);
         int tile = Math.max(Ui.dp(c, 52),
