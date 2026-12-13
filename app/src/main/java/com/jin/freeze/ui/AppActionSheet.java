@@ -540,7 +540,7 @@ public final class AppActionSheet {
         colsRef[0] = 5;
         final int cols = colsRef[0];
         // 右上角切换按钮与下方最后一列图标同心：按宫格同一套列宽算右内边距（见 alignToggleToLastColumn）
-        alignToggleToLastColumn(c, header, cols, Ui.dp(c, 9), Ui.dp(c, 7));
+        alignToggleToLastColumn(c, header, cols, Ui.dp(c, 9), Ui.dp(c, 7), content);
         if (flat) {
             // 选择应用页：不套「应用管理」那一层，顺序固定为
             // 运行 → 冻结 → 暂停 → 提取安装包 → 创建快捷方式（前两项已在上面加好）
@@ -884,7 +884,7 @@ public final class AppActionSheet {
         }
         if (showLayoutToggle) {
             // 与下方最后一列方块同心（列数可能是 4 或 5，按同一套列宽算）
-            alignToggleToLastColumn(c, header, cols, Ui.dp(c, 12), Ui.dp(c, 8));
+            alignToggleToLastColumn(c, header, cols, Ui.dp(c, 12), Ui.dp(c, 8), content);
             final ImageButton toggle = gridToggle(c, iconFg);
             LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
                     Ui.dp(c, 28), Ui.dp(c, 28));
@@ -906,7 +906,7 @@ public final class AppActionSheet {
             if (onBack != null) {
                 // 用户 15:04「右上角的标识对齐下面第一排最后一个」：返回箭头 24dp，
                 // 按宫格同一套列宽把它中心压到最后一列方块中心线上。
-                alignButtonToLastColumn(c, header, cols, 24, Ui.dp(c, 12), Ui.dp(c, 8));
+                alignButtonToLastColumn(c, header, cols, 24, Ui.dp(c, 12), Ui.dp(c, 8), content);
             }
             content.addView(header);
             divider(c, content, 18, lineColor);
@@ -1137,17 +1137,22 @@ public final class AppActionSheet {
      * 按钮宽 28dp，要让它的中心落在这条线上，右边距 = cardW - 该中心 - 14dp。
      */
     private static void alignToggleToLastColumn(Context c, LinearLayout header, int cols,
-                                                int padTopPx, int padBottomPx) {
-        alignButtonToLastColumn(c, header, cols, 28, padTopPx, padBottomPx);
+                                                int padTopPx, int padBottomPx, View gridHost) {
+        // 2.10.56 原版算法（2026-12-13 23:25 用户指定「按那个改」）
+        int screenW = c.getResources().getDisplayMetrics().widthPixels;
+        int cardW = screenW - Ui.dp(c, 52);
+        int padH = Ui.dp(c, 8);
+        int gap = Ui.dp(c, 4);
+        int tile = Math.max(Ui.dp(c, 52), (cardW - padH * 2 - gap * (cols - 1)) / cols);
+        int lastCenter = padH + (cols - 1) * (tile + gap) + tile / 2;
+        int right = Math.max(Ui.dp(c, 8), cardW - lastCenter - Ui.dp(c, 14));
+        header.setPadding(Ui.dp(c, 15), padTopPx, right, padBottomPx);
     }
 
-    /**
-     * 同上，但按钮宽度可指定：应用管理二级面板右上角是 24dp 的返回箭头（没有宫格切换按钮），
-     * 要让它的中心落在最后一列方块中心线上，右边距必须按 24dp 的半宽算，
-     * 否则会偏右 (28-24)/2 = 2dp。
-     */
+    /** 应用管理二级面板右上角 24dp 返回箭头：同一套公式，半宽按 24dp 算。 */
     private static void alignButtonToLastColumn(Context c, LinearLayout header, int cols,
-                                                int btnWidthDp, int padTopPx, int padBottomPx) {
+                                                int btnWidthDp, int padTopPx, int padBottomPx,
+                                                View gridHost) {
         int screenW = c.getResources().getDisplayMetrics().widthPixels;
         int cardW = screenW - Ui.dp(c, 52);
         int padH = Ui.dp(c, 8);
@@ -1216,6 +1221,7 @@ public final class AppActionSheet {
             return;
         }
         java.util.List<Object[]> list = rows.rows;
+        // 2.10.56 原版列宽算法
         int screenW = c.getResources().getDisplayMetrics().widthPixels;
         int cardW = screenW - Ui.dp(c, 52);
         int padH = Ui.dp(c, 8);
