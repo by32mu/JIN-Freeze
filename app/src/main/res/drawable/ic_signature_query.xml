@@ -1,28 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 签名查询：钥匙（签名/密钥寓意），线框风格，与归档 ic_action_* 统一 24dp/1.8 描边 -->
+<!-- 签名查询：认证徽章（2026-12-13 用户选的 D 方案）。
+     原来是斜放的细长钥匙，缩到 18dp 像一根针；改成圆章 + 勾 + 双飘带，
+     圆章 r5.4 居中偏上，飘带从 14.0 下垂到 20.6，24 网格 / 1.7 描边 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- 钥匙环 -->
+    <!-- 圆章 -->
     <path
         android:fillColor="#00000000"
+        android:pathData="M17.4,9.4a5.4,5.4 0 1,1 -10.8,0a5.4,5.4 0 1,1 10.8,0"
         android:strokeColor="#000000"
-        android:strokeWidth="1.8"
-        android:pathData="M4.6,16.6 a2.9,2.9 0 1 0 5.8,0 a2.9,2.9 0 1 0 -5.8,0" />
-    <!-- 钥匙杆 -->
+        android:strokeWidth="1.8" />
+    <!-- 勾 -->
     <path
         android:fillColor="#00000000"
+        android:pathData="M9.6,9.4 L11.3,11.1 L14.6,7.7"
         android:strokeColor="#000000"
-        android:strokeWidth="1.8"
         android:strokeLineCap="round"
-        android:pathData="M9.7,14.5 L19.3,4.9" />
-    <!-- 钥匙齿 -->
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.7" />
+    <!-- 双飘带 -->
     <path
         android:fillColor="#00000000"
+        android:pathData="M8.9,14.0 L7.8,20.6 L12,18.4 L16.2,20.6 L15.1,14.0"
         android:strokeColor="#000000"
-        android:strokeWidth="1.8"
         android:strokeLineCap="round"
-        android:pathData="M15.0,9.2 L16.6,10.8 M17.4,6.8 L19.0,8.4" />
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.7" />
 </vector>

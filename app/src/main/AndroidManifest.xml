@@ -217,6 +217,13 @@
             android:exported="false"
             android:theme="@style/Theme.Jin.Panel" />
 
+        <!-- 权限管理：长按图标 → 应用管理进；后台权限 + 电池优化白名单，
+             走 Root / Shizuku shell（PrivShell），纯免 root 与 Dhizuku 不支持 -->
+        <activity
+            android:name=".ui.PermissionManageActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.Panel" />
+
         <!-- 快捷方式落点：打开列表 / 一键冻解 / 隐藏与白名单开关 / 锁屏；动作在透明空壳里跑，保持前台让提示能上屏 -->
         <activity
             android:name=".ui.QuickLaunchActivity"

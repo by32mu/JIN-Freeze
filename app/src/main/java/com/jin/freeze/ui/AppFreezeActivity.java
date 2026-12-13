@@ -999,6 +999,15 @@ public class AppFreezeActivity extends BaseActivity {
                         : dhizuku
                         ? "已通过 Dhizuku 执行（仅暂停）：点击图标打开应用，长按冻结/解冻"
                         : "未获得 root、Shizuku 或 Dhizuku 权限：冻结/解冻不可用，请在半屏布局设置里授权");
+                // 选择页：说明文字左缘与标签「全部」的「全」字对齐（胶囊左内边距约 11dp），
+                // 只在这一页加缩进；主列表仍按 12dp 与其他内容齐左。
+                if (rootStateRow != null) {
+                    int hintStart = pickMode ? 23 : 12;
+                    rootStateRow.setPaddingRelative(Ui.dp(this, hintStart),
+                            rootStateRow.getPaddingTop(),
+                            rootStateRow.getPaddingEnd(),
+                            rootStateRow.getPaddingBottom());
+                }
                 applyPickHintVisibility();
                 all.clear();
                 all.addAll(shownApps);
@@ -1671,6 +1680,13 @@ public class AppFreezeActivity extends BaseActivity {
                 startActivity(new Intent(AppFreezeActivity.this, AppDetailActivity.class)
                         .putExtra(AppDetailActivity.EXTRA_PKG, a.pkg)
                         .putExtra(AppDetailActivity.EXTRA_LABEL, a.label));
+            }
+
+            @Override
+            public void permissionManage() {
+                startActivity(new Intent(AppFreezeActivity.this, PermissionManageActivity.class)
+                        .putExtra(PermissionManageActivity.EXTRA_PKG, a.pkg)
+                        .putExtra(PermissionManageActivity.EXTRA_LABEL, a.label));
             }
 
         });

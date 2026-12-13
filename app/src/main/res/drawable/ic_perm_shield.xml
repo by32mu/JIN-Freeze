@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 权限管理：盾牌 + 锁孔（2026-12-13 按用户选的 B 方案重画）。
+     原「盾中一把小锁」在 18dp 下缩成一团，改成只有一个圆孔加一道短柄，
+     层次更少、缩到 18dp 仍然认得出 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 盾牌轮廓 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,2.8L19,5.6V11.4C19,15.9 16.1,19.4 12,20.9C7.9,19.4 5,15.9 5,11.4V5.6Z"
+        android:strokeColor="#000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.7" />
+    <!-- 锁孔：圆 + 短柄 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M14,10.1a2,2 0 1,1 -4,0a2,2 0 1,1 4,0"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.7" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,12.1V15.4"
+        android:strokeColor="#000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.8" />
+</vector>

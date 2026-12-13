@@ -215,6 +215,11 @@ public final class AppActionSheet {
             // 默认空实现
         }
 
+        /** 应用管理 → 权限管理：后台权限与电池优化白名单（Root / Shizuku shell 可写）。 */
+        default void permissionManage() {
+            // 默认空实现
+        }
+
         /** 选择应用页：不要「应用管理」入口，把提取安装包 / 暂停 / 系统信息直接放主菜单。 */
         default boolean flatAppManage() {
             return false;
@@ -434,13 +439,43 @@ public final class AppActionSheet {
         }
         LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        nameLp.leftMargin = Ui.dp(c, 12);
+        // 图标与标题间距：15:19 用户「离太远了」12→8dp；15:21 试过 4dp，
+        // 15:22 用户要「恢复上一次修改的距离」，仍用 8dp。
+        nameLp.leftMargin = Ui.dp(c, 8);
         header.addView(nameBox, nameLp);
-        // 右上角：宫格 / 列表切换。点一下就地换排布，菜单保持打开
+        // 右上角：重命名 / 添加到桌面（只留图标）/ 宫格列表切换。
+        // 重命名、添加到桌面从「应用管理」二级面板提上来，只在这两个动作可用的页面显示
+        // （冻结/暂停列表 renameEnabled、pinHomeEnabled 为 true；选择应用页均为 false）。
+        // 三个按钮同一套尺寸，右端仍对齐下方最后一列方块（见 alignToggleToLastColumn）。
+        if (actions.renameEnabled()) {
+            ImageButton rename = headerIconButton(c, R.drawable.ic_action_edit,
+                    "重命名", iconFg);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    Ui.dp(c, 28), Ui.dp(c, 28));
+            rlp.leftMargin = Ui.dp(c, 2);
+            header.addView(rename, rlp);
+            rename.setOnClickListener(v -> {
+                sheet.dismiss();
+                actions.renameApp();
+            });
+        }
+        if (actions.pinHomeEnabled()) {
+            ImageButton pinHome = headerIconButton(c, R.drawable.ic_action_home,
+                    "添加到桌面", iconFg);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    Ui.dp(c, 28), Ui.dp(c, 28));
+            plp.leftMargin = Ui.dp(c, 2);
+            header.addView(pinHome, plp);
+            pinHome.setOnClickListener(v -> {
+                sheet.dismiss();
+                actions.pinHome();
+            });
+        }
+        // 宫格 / 列表切换。点一下就地换排布，菜单保持打开
         final ImageButton toggle = gridToggle(c, iconFg);
         LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
                 Ui.dp(c, 28), Ui.dp(c, 28));
-        toggleLp.leftMargin = Ui.dp(c, 6);
+        toggleLp.leftMargin = Ui.dp(c, 2);
         header.addView(toggle, toggleLp);
         content.addView(header);
         divider(c, content, 18, lineColor);
@@ -530,6 +565,9 @@ public final class AppActionSheet {
                     actions::dirLink, fg, iconFg);
             addItem(c, rowBox, sheet, R.drawable.ic_app_detail, "应用详情",
                     actions::appDetail, fg, iconFg);
+            // 权限管理：选择应用页没有「应用管理」那一层，按用户口径把同一入口平铺到这里
+            addItem(c, rowBox, sheet, R.drawable.ic_perm_shield, "权限管理",
+                    actions::permissionManage, fg, iconFg);
             // 系统管理（原系统信息，2026-12-10 用户定名 + 换问号圆圈标识）：跳系统「应用信息」页，
             // 与 列表长按 → 应用管理 → 系统管理 同一动作、同一图标，
             // 只是位置和分类不同（这里平铺在主菜单，列表那边收在「应用管理」里）
@@ -552,7 +590,7 @@ public final class AppActionSheet {
         }
         // 移动图标：紧跟在「更改标签页」下方
         if (actions.moveIconEnabled()) {
-            addItem(c, rowBox, sheet, R.drawable.ic_action_move, "移动图标",
+            addItem(c, rowBox, sheet, R.drawable.ic_move_arrows, "移动图标",
                     actions::startMoveMode, fg, iconFg);
         }
         // 即停Lite：未豁免时给「不执行即停机制」，已豁免时给「执行即停机制」，只显示适用的一项
@@ -627,21 +665,30 @@ public final class AppActionSheet {
         /** 状态为「关闭」时用次要色显示 trail，避免和已开启一样抢眼。 */
         final boolean trailOff;
         final Runnable action;
+        /** 图标染色覆盖：非 0 时用它替代统一 iconFg（如「设为默认」星标要跟设置页同色）。 */
+        final int iconTint;
 
         public TextItem(String text, String trail, Runnable action) {
             this(0, text, trail, false, action);
         }
 
         public TextItem(int iconRes, String text, String trail, Runnable action) {
-            this(iconRes, text, trail, false, action);
+            this(iconRes, text, trail, false, action, 0);
         }
 
         public TextItem(int iconRes, String text, String trail, boolean trailOff, Runnable action) {
+            this(iconRes, text, trail, trailOff, action, 0);
+        }
+
+        /** iconTint 传具体颜色值（已 resolve），用于需要单独配色的图标。 */
+        public TextItem(int iconRes, String text, String trail, boolean trailOff,
+                        Runnable action, int iconTint) {
             this.iconRes = iconRes;
             this.text = text;
             this.trail = trail;
             this.trailOff = trailOff;
             this.action = action;
+            this.iconTint = iconTint;
         }
     }
 
@@ -856,6 +903,11 @@ public final class AppActionSheet {
             });
         } else {
             // 不显示切换按钮，但排布仍跟随长按图标菜单当前形态（应用管理二级面板）
+            if (onBack != null) {
+                // 用户 15:04「右上角的标识对齐下面第一排最后一个」：返回箭头 24dp，
+                // 按宫格同一套列宽把它中心压到最后一列方块中心线上。
+                alignButtonToLastColumn(c, header, cols, 24, Ui.dp(c, 12), Ui.dp(c, 8));
+            }
             content.addView(header);
             divider(c, content, 18, lineColor);
             content.addView(rowBox);
@@ -864,7 +916,7 @@ public final class AppActionSheet {
 
         for (TextItem it : items) {
             addTextItem(c, rowBox, sheet, it.iconRes, it.text, it.trail, it.action,
-                    fg, iconFg, it.trailOff ? trailOffFg : trailFg, it.trailOff);
+                    fg, iconFg, it.trailOff ? trailOffFg : trailFg, it.trailOff, it.iconTint);
         }
         applyMenuLayout(c, content, rowBox, tileBox, sheet, gridOn(c), fg, iconFg, cols);
 
@@ -882,7 +934,7 @@ public final class AppActionSheet {
 
     private static void addTextItem(Context c, LinearLayout parent, final BottomSheetDialog sheet,
                                     int iconRes, String text, String trail, final Runnable action,
-                                    int fg, int iconFg, int trailFg, boolean trailOff) {
+                                    int fg, int iconFg, int trailFg, boolean trailOff, int iconTint) {
         LinearLayout row = new LinearLayout(c);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -892,7 +944,8 @@ public final class AppActionSheet {
         if (iconRes != 0) {
             ImageView ic = new ImageView(c);
             ic.setImageResource(iconRes);
-            ic.setImageTintList(ColorStateList.valueOf(iconFg));
+            // 星标等需单独配色的图标用 iconTint，其余沿用统一 iconFg
+            ic.setImageTintList(ColorStateList.valueOf(iconTint != 0 ? iconTint : iconFg));
             row.addView(ic, new LinearLayout.LayoutParams(Ui.dp(c, 18), Ui.dp(c, 18)));
         }
         TextView label = Ui.text(c, text, 13, fg, false);
@@ -923,8 +976,10 @@ public final class AppActionSheet {
         });
         parent.addView(row, rowLp(c));
         if (parent instanceof MenuStack) {
-            // 关态标记要原样带进宫格，否则切到宫格后「设为默认」会被当成开态染成蓝色
-            ((MenuStack) parent).rows.add(new Object[]{iconRes, text, trail, trailOff, action});
+            // 关态标记要原样带进宫格，否则切到宫格后「设为默认」会被当成开态染成蓝色；
+            // 第 6 位带图标染色（星标默认态要跟设置页同色）
+            ((MenuStack) parent).rows.add(
+                    new Object[]{iconRes, text, trail, trailOff, action, iconTint});
         }
     }
 
@@ -952,9 +1007,9 @@ public final class AppActionSheet {
     }
 
     /**
-     * 「应用管理」入口：提取安装包 / 创建快捷方式 / 签名查询 / 目录关联 / 应用详情 / 重命名 / 系统信息。
+     * 「应用管理」入口：提取安装包 / 创建快捷方式 / 签名查询 / 目录关联 / 应用详情 / 系统信息。
      * 列表模式点一下就地展开、再点收起（菜单不关）；宫格模式点进去开二级面板。
-     * 注意：「添加到桌面」已从这一层提到一级菜单，不要加回来。
+     * 注意：「重命名」「添加到桌面」已提到标题栏右上角（只留图标），不要加回这一层。
      */
     private static void addManageEntry(Context c, LinearLayout parent,
                                        final BottomSheetDialog sheet, final Actions actions,
@@ -977,14 +1032,14 @@ public final class AppActionSheet {
         // 组件：活动 / 服务 / 广播接收器 / 内容提供者 四组清单，同样不需要特权
         sub.addView(subRow(c, sheet, R.drawable.ic_components, "组件",
                 actions::components, fg, iconFg));
+        // 权限管理：后台权限 + 电池优化白名单，走 Root / Shizuku shell
+        sub.addView(subRow(c, sheet, R.drawable.ic_perm_shield, "权限管理",
+                actions::permissionManage, fg, iconFg));
         if (actions.extractApkEnabled()) {
             sub.addView(subRow(c, sheet, R.drawable.ic_android_robot, "提取安装包",
                     actions::extractApk, fg, iconFg));
         }
-        if (actions.renameEnabled()) {
-            sub.addView(subRow(c, sheet, R.drawable.ic_action_edit, "重命名",
-                    actions::renameApp, fg, iconFg));
-        }
+        // 重命名已提到标题栏右上角（纯图标），应用管理里不再重复出现
         sub.addView(subRow(c, sheet, R.drawable.ic_action_sys_manage, "系统管理",
                 actions::appSettings, fg, iconFg));
 
@@ -1083,14 +1138,37 @@ public final class AppActionSheet {
      */
     private static void alignToggleToLastColumn(Context c, LinearLayout header, int cols,
                                                 int padTopPx, int padBottomPx) {
+        alignButtonToLastColumn(c, header, cols, 28, padTopPx, padBottomPx);
+    }
+
+    /**
+     * 同上，但按钮宽度可指定：应用管理二级面板右上角是 24dp 的返回箭头（没有宫格切换按钮），
+     * 要让它的中心落在最后一列方块中心线上，右边距必须按 24dp 的半宽算，
+     * 否则会偏右 (28-24)/2 = 2dp。
+     */
+    private static void alignButtonToLastColumn(Context c, LinearLayout header, int cols,
+                                                int btnWidthDp, int padTopPx, int padBottomPx) {
         int screenW = c.getResources().getDisplayMetrics().widthPixels;
         int cardW = screenW - Ui.dp(c, 52);
         int padH = Ui.dp(c, 8);
         int gap = Ui.dp(c, 4);
         int tile = Math.max(Ui.dp(c, 52), (cardW - padH * 2 - gap * (cols - 1)) / cols);
         int lastCenter = padH + (cols - 1) * (tile + gap) + tile / 2;
-        int right = Math.max(Ui.dp(c, 8), cardW - lastCenter - Ui.dp(c, 14));
+        int right = Math.max(Ui.dp(c, 8),
+                cardW - lastCenter - Ui.dp(c, btnWidthDp / 2));
         header.setPadding(Ui.dp(c, 15), padTopPx, right, padBottomPx);
+    }
+
+    /** 标题栏右上角的纯图标动作按钮（重命名 / 添加到桌面）：与宫格切换同一套尺寸与配色。 */
+    private static ImageButton headerIconButton(Context c, int iconRes, String desc, int iconFg) {
+        ImageButton btn = new ImageButton(c);
+        btn.setImageResource(iconRes);
+        btn.setImageTintList(ColorStateList.valueOf(iconFg));
+        btn.setBackgroundResource(R.drawable.bg_menu_item);
+        btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        btn.setPadding(Ui.dp(c, 5), Ui.dp(c, 5), Ui.dp(c, 5), Ui.dp(c, 5));
+        btn.setContentDescription(desc);
+        return btn;
     }
 
     /** 右上角的宫格 / 列表按钮：图标画的是「点了会变成什么」。 */
@@ -1106,11 +1184,13 @@ public final class AppActionSheet {
         return btn;
     }
 
-    /** 弹窗标题统一加重一档：14sp 的 DEFAULT_BOLD 在中文下仍偏细，给画笔叠一层 fake bold。
-     *  只改字重，字号 / 行高 / 边距 / 位置一律不动。 */
+    /** 弹窗标题字重：只用系统 DEFAULT_BOLD，不再叠 fake bold 与描边。
+     *  只改字重，字号 / 行高 / 边距 / 位置一律不动。
+     *  2026-12-13 迭代：FILL_AND_STROKE 描边 1.0px / 0.5px 都「太粗」→ 回退到
+     *  DEFAULT_BOLD + fake bold → 用户仍觉「那么粗」，这次去掉 fake bold，只留系统粗体。 */
     private static void heavyTitle(TextView t) {
         t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        t.getPaint().setFakeBoldText(true);
+        t.getPaint().setFakeBoldText(false);
         t.invalidate();
     }
 
@@ -1154,9 +1234,10 @@ public final class AppActionSheet {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
             Object[] r = list.get(i);
+            int rowIconTint = r.length > 5 && r[5] instanceof Integer ? (Integer) r[5] : 0;
             View tileView = buildTile(c, sheet, tile, (Integer) r[0], (String) r[1],
                     (String) r[2], (Boolean) r[3], (Runnable) r[4], fg, iconFg,
-                    i % cols == 0 ? 0 : gap);
+                    i % cols == 0 ? 0 : gap, rowIconTint);
             line.addView(tileView);
         }
         parent.addView(wrap);
@@ -1165,7 +1246,8 @@ public final class AppActionSheet {
     /** 单个方块：图标 22dp 在上、名称 10sp 在下（有状态时再补一行小字），整块可点。 */
     private static View buildTile(Context c, final BottomSheetDialog sheet, int size,
                                   int iconRes, String text, String trail, boolean trailOff,
-                                  final Runnable action, int fg, int iconFg, int leftMargin) {
+                                  final Runnable action, int fg, int iconFg, int leftMargin,
+                                  int iconTint) {
         LinearLayout tile = new LinearLayout(c);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setGravity(Gravity.CENTER);
@@ -1188,13 +1270,16 @@ public final class AppActionSheet {
             tileFg = on ? Ui.BLUE : fg;
             // Ui.BLUE / TEXT_PRIMARY 是主题占位标记（alpha 只有 0x01），Ui.text 内部会 resolve，
             // 但 ImageView 的 tint 不会——直接喂进去图标会变成全透明「不见了」
-            tileIconFg = on ? Ui.resolve(c, Ui.BLUE) : Ui.resolve(c, fg);
+            // 「设为默认」星标走调用方传入的 iconTint（默认态 star_default 黄 / 非默认次要色），
+            // 与设置页「标签设定」那枚同款同色，不再统一染成蓝色
+            tileIconFg = iconTint != 0 ? iconTint
+                    : (on ? Ui.resolve(c, Ui.BLUE) : Ui.resolve(c, fg));
             tileTrail = null;
         }
 
         ImageView ic = new ImageView(c);
         ic.setImageResource(iconRes);
-        ic.setImageTintList(ColorStateList.valueOf(tileIconFg));
+        ic.setImageTintList(ColorStateList.valueOf(iconTint != 0 ? iconTint : tileIconFg));
         tile.addView(ic, new LinearLayout.LayoutParams(Ui.dp(c, 22), Ui.dp(c, 22)));
         TextView label = Ui.text(c, tileText, 11, tileFg, false);
         label.setSingleLine(true);

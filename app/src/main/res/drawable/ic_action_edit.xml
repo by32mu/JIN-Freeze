@@ -1,20 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 重命名：铅笔（B 方案的形状，放大并对齐到邻居的占位：外形落在 3.9–20.1，与房子、列表图标同高） -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- 重命名：一支斜放的笔 -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"
         android:strokeWidth="1.8"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M4,20L4.6,16.2L16.3,4.5A2,2 0 0 1 19.5,4.5A2,2 0 0 1 19.5,7.7L7.8,19.4L4,20Z" />
+        android:pathData="M4.82,19.18 L6.08,14.39 L15.65,4.82 L19.18,8.35 L9.61,17.92 Z" />
     <path
+        android:fillColor="#00000000"
         android:strokeColor="#000000"
-        android:strokeWidth="1.8"
+        android:strokeWidth="1.6"
         android:strokeLineCap="round"
-        android:pathData="M14.6,6.2L17.8,9.4" />
+        android:pathData="M6.08,14.39 L9.61,17.92" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M13.64,6.58 L17.17,10.11" />
 </vector>

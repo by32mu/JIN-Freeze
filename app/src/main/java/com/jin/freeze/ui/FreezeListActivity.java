@@ -3907,9 +3907,8 @@ public class FreezeListActivity extends BaseActivity {
             applyQuickPanelIconSize();
         }
         if (rightGroup != null) {
-            // 参考图蓝圆按钮右边缘 366.9dp / 屏宽 392.7dp → 右距约 25.8dp。
-            // 实测 22dp 时按钮右边缘落在 370.2dp（右距 22.5dp），比参考偏右 3.3dp；
-            // 收到 26dp，与参考图对齐。
+            // 用户 14:52「快面板回到之前的位置」：撤销上一步的 9dp 右对齐，
+            // 回到原来的 26dp（参考图蓝圆按钮右边缘 366.9dp / 屏宽 392.7dp → 右距约 25.8dp）。
             rightGroup.setPadding(rightGroup.getPaddingLeft(), rightGroup.getPaddingTop(),
                     Ui.dp(this, 26), rightGroup.getPaddingBottom());
         }
@@ -4567,12 +4566,16 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         int color = getColor(R.color.fs_text_muted);
-        int[] ids = {R.id.sys_hint, R.id.count};
+        int[] ids = {R.id.count};
         for (int id : ids) {
             View v = findViewById(id);
             if (v instanceof TextView) {
                 ((TextView) v).setTextColor(color);
             }
+        }
+        // 系统应用页那句提示按用户口径保持灰色（次要文字色），不跟着上面压成实心黑/白
+        if (sysHint != null) {
+            sysHint.setTextColor(getColor(R.color.text_secondary));
         }
         if (search != null) {
             // 占位文字跟设置页条目同一种次要灰；压在壁纸上时按壁纸明暗取可读色
@@ -6552,7 +6555,12 @@ public class FreezeListActivity extends BaseActivity {
         final boolean isDefault = t.id.equals(explicitDefault);
         // 列表模式沿用上版本（2.10.47）口径：右侧「已开启」蓝 / 「未开启」正常色；
         // 宫格模式另由 AppActionSheet.buildTile 改成只留一行大标题（见那里）
-        items.add(new AppActionSheet.TextItem(R.drawable.ic_action_home,
+        // 与设置页「标签设定」的默认星标同款同色：默认实心星 star_default 黄，
+        // 非默认空心星次要色；颜色在此 resolve 成具体值传给菜单项（列表/宫格两种形态一致）
+        int starTint = androidx.core.content.ContextCompat.getColor(this,
+                isDefault ? R.color.star_default : R.color.text_primary);
+        items.add(new AppActionSheet.TextItem(
+                isDefault ? R.drawable.ic_star_filled : R.drawable.ic_star_outline,
                 "设为默认", isDefault ? "已开启" : "未开启", !isDefault, () -> {
             if (isDefault) {
                 prefs().edit().remove(KEY_DEFAULT_TAB).apply();
@@ -6562,10 +6570,10 @@ public class FreezeListActivity extends BaseActivity {
                 toast("「" + t.name + "」已设为默认标签");
             }
             renderTabBar();
-        }));
+        }, starTint));
         items.add(new AppActionSheet.TextItem(R.drawable.ic_action_edit, "重命名", null,
                 () -> showTabNameDialog(t, this::renderTabBar)));
-        items.add(new AppActionSheet.TextItem(R.drawable.ic_action_move, "排序标签", null,
+        items.add(new AppActionSheet.TextItem(R.drawable.ic_drag_handle, "排序标签", null,
                 () -> showTabSortDialog(null)));
         // 隐藏该标签（按用户要求加回来）：与「标签设定」里那枚眼睛按钮同一口径，
         // 至少留一个可见标签，否则标签栏会整条空掉
@@ -10077,9 +10085,10 @@ public class FreezeListActivity extends BaseActivity {
                 ApplicationInfo ai = pm.getApplicationInfo(pkg,
                         PackageManager.MATCH_UNINSTALLED_PACKAGES);
                 it.label = pm.getApplicationLabel(ai).toString();
-                // 首帧只用内存缓存：磁盘 PNG 解码放到后台并行补，
-                // 否则冷启动要在主线程逐张解密上百个图标，列表会晚出好几秒
-                it.icon = AppIconCache.peek(this, pkg);
+                // 首帧内存没命中就读磁盘 PNG（peekAny 只 decodeFile、不解析 APK，
+                // 命中后回填内存缓存），冷启动也能首帧出真图标，不再先闪占位机器人；
+                // 磁盘也没有的才留给后台并行解码补
+                it.icon = AppIconCache.peekAny(this, pkg);
                 it.system = (ai.flags & (ApplicationInfo.FLAG_SYSTEM
                         | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
                 it.suspended = userId == 0 && suspended.contains(pkg);
@@ -10236,8 +10245,9 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 if (ai != null) {
                     it.label = pm.getApplicationLabel(ai).toString();
-                    // 首屏只取内存缓存，未命中的图标在下面并行解码，避免串行 loadIcon 拖慢
-                    it.icon = AppIconCache.peek(this, pkg);
+                    // 首屏内存没命中就读磁盘 PNG（冷启动首帧出真图标、不闪占位图），
+                    // 磁盘也没有的留给下面并行解码补
+                    it.icon = AppIconCache.peekAny(this, pkg);
                     if (it.icon == null) {
                         // 首帧已经画过这个包：沿用同一张图标，整表不闪
                         it.icon = iconMemo.get(key);
@@ -12609,6 +12619,15 @@ public class FreezeListActivity extends BaseActivity {
             }
 
             @Override
+            public void permissionManage() {
+                String custom = customName(it.pkg);
+                openManageChild(new Intent(FreezeListActivity.this, PermissionManageActivity.class)
+                        .putExtra(PermissionManageActivity.EXTRA_PKG, packagePart(it.pkg))
+                        .putExtra(PermissionManageActivity.EXTRA_LABEL,
+                                custom.isEmpty() ? it.label : custom), it);
+            }
+
+            @Override
             public boolean pinHomeEnabled() {
                 // 长按菜单一级直接给「添加到桌面」（紧跟「应用管理」），不再收进应用管理那一层
                 return true;
@@ -13075,7 +13094,7 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
-    /** 两种排布各建一份：列表（行 + 分隔线）与宫格（4 列方块），切换只切显隐。 */
+    /** 两种排布各建一份：列表（行 + 分隔线）与宫格（5 列方块），切换只切显隐。 */
     private void fillBatchEntries(LinearLayout rows, LinearLayout tiles,
                                   java.util.List<BatchEntry> entries,
                                   com.google.android.material.bottomsheet.BottomSheetDialog sheet,
@@ -13094,13 +13113,13 @@ public class FreezeListActivity extends BaseActivity {
             batchItem(e.icon, e.text, e.action, sheet, fg, iconFg, rows, e.exitOnDismiss);
         }
 
-        // 宫格：一行 4 个方块，尺寸按卡片可用宽度算（与长按菜单同一套口径）
+        // 宫格：一行 5 个方块，尺寸按卡片可用宽度算（与长按菜单同一套口径）
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int cardW = screenW - Ui.dp(this, 52);
         int padH = Ui.dp(this, 8);
         int gap = Ui.dp(this, 4);
-        final int cols = 4;
-        int tileSize = Math.max(Ui.dp(this, 52),
+        final int cols = 5;
+        int tileSize = Math.max(Ui.dp(this, 44),
                 (cardW - padH * 2 - gap * (cols - 1)) / cols);
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
@@ -15683,12 +15702,19 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
-    /** 添加到桌面：照搬 Hail，只带包名建固定快捷方式，不预先解析启动页。 */
+    /** 添加到桌面：先弹一次凚自己的确认卡（首次安装引导卡同款窄卡），确认后才请求系统桌面固定。 */
     private void pinToHome(Item it) {
-        // 传实例键：分身会拿到独立的快捷方式 ID，主应用固定过也能再添分身
-        // 重命名过的按自定义名添加，不再拼「（双开）」；没重命名沿用列表里的默认名称
         String custom = customName(it.pkg);
-        ShortcutPin.pin(this, it.pkg, custom.isEmpty() ? it.label : custom, it.icon);
+        final String name = custom.isEmpty() ? it.label : custom;
+        JinCompactDialog.show(this, it.pkg, name, "添加到桌面",
+                "将「" + name + "」的快捷方式添加到桌面？",
+                null,
+                new String[]{"取消", "添加"},
+                new Runnable[]{null, () -> {
+                    // 传实例键：分身会拿到独立的快捷方式 ID，主应用固定过也能再添分身
+                    // 重命名过的按自定义名添加，不再拼「（双开）」；没重命名沿用列表里的默认名称
+                    ShortcutPin.pin(this, it.pkg, name, it.icon);
+                }});
     }
 
     /** 从「应用管理」点进二级页时记下是哪一项：回来时把那一层菜单原样弹回来。 */
@@ -15733,8 +15759,8 @@ public class FreezeListActivity extends BaseActivity {
 
     /**
      * 「应用管理」二级面板（宫格模式点进来用）：创建快捷方式 / 签名查询 / 目录关联 /
-     * 应用详情 / 组件 / 提取安装包 / 重命名 / 系统信息。
-     * 列表模式下这些是在主菜单里就地折叠展开的；「添加到桌面」已提到一级菜单，不在这一层。
+     * 应用详情 / 组件 / 提取安装包 / 系统信息。
+     * 列表模式下这些是在主菜单里就地折叠展开的；「重命名」「添加到桌面」已提到标题栏右上角，不在这一层。
      */
     private void showAppManageSheet(final Item it) {
         java.util.List<AppActionSheet.TextItem> list = new java.util.ArrayList<>();
@@ -15773,15 +15799,19 @@ public class FreezeListActivity extends BaseActivity {
                             .putExtra(ComponentListActivity.EXTRA_LABEL,
                                     custom.isEmpty() ? it.label : custom), it);
                 }));
+        list.add(new AppActionSheet.TextItem(R.drawable.ic_perm_shield, "权限管理", null,
+                () -> {
+                    String custom = customName(it.pkg);
+                    openManageChild(new Intent(FreezeListActivity.this, PermissionManageActivity.class)
+                            .putExtra(PermissionManageActivity.EXTRA_PKG, packagePart(it.pkg))
+                            .putExtra(PermissionManageActivity.EXTRA_LABEL,
+                                    custom.isEmpty() ? it.label : custom), it);
+                }));
         if (pauseChannel()) {
             list.add(new AppActionSheet.TextItem(R.drawable.ic_android_robot, "提取安装包", null,
                     () -> extractApk(it)));
         }
-        list.add(new AppActionSheet.TextItem(R.drawable.ic_action_edit, "重命名", null,
-                () -> showRenameAppDialog(it)));
-        // 添加到桌面：按用户要求收进「应用管理」，一级菜单不再出现
-        list.add(new AppActionSheet.TextItem(R.drawable.ic_action_home, "添加到桌面", null,
-                () -> pinToHome(it)));
+        // 重命名 / 添加到桌面：已提到长按弹窗标题栏右上角（只留图标），应用管理里不再重复出现
         // 移除并解冻 / 移除并取消暂停：同样从一级菜单收进这里，跟着该应用当前是不是暂停态出文案
         list.add(new AppActionSheet.TextItem(R.drawable.ic_action_circle_unlock,
                 it.suspended ? "移除并取消暂停" : "移除并解冻", null,
@@ -18310,7 +18340,9 @@ public class FreezeListActivity extends BaseActivity {
         // 顶部操作提示：紧贴标题下方、与标题成一组，不随内容滚动；
         // 每行左侧正文、右侧「不再提示」，点掉后只隐藏所在行
         final java.util.List<View> hintRows = new ArrayList<>();
-        // 面板「展开最大范围」时整块提示收起，与「小技巧」折叠互不干扰，统一在同一处判断
+        // 面板展开到最大范围时也照常显示「小技巧」（用户 2026-12-13 口径），
+        // 提示行的显隐只受「小技巧」自身折叠与每条各自的「不再提示」控制；
+        // rowExpanded 仍用于下面 ▼/▲ 的展开态判断（高度行、动画）
         final boolean[] rowExpanded = {buildExpanded};
         final boolean[] tipsCollapsed = {prefs().getBoolean(KEY_TIPS_COLLAPSED, false)};
 
@@ -18343,10 +18375,9 @@ public class FreezeListActivity extends BaseActivity {
                 if (!hidden) {
                     anyTip = true;
                 }
-                r.setVisibility(rowExpanded[0] || tipsCollapsed[0] || hidden
-                        ? View.GONE : View.VISIBLE);
+                r.setVisibility(tipsCollapsed[0] || hidden ? View.GONE : View.VISIBLE);
             }
-            tipsHeader.setVisibility(anyTip && !rowExpanded[0] ? View.VISIBLE : View.GONE);
+            tipsHeader.setVisibility(anyTip ? View.VISIBLE : View.GONE);
             tipsArrow.setImageResource(tipsCollapsed[0]
                     ? R.drawable.ic_chevron_down : R.drawable.ic_chevron_up);
         };
@@ -20394,7 +20425,7 @@ public class FreezeListActivity extends BaseActivity {
                 scBody.addView(scSelfEntry);
                 LinearLayout scHead = collapsibleHead(scTitle, scBody,
                         KEY_SETTINGS_SHORTCUT_COLLAPSED, null, null,
-                        R.drawable.ic_sc_link, "创建列表与自身快捷方式");
+                        R.drawable.ic_sc_shortcut, "创建列表与自身快捷方式");
                 box.addView(scHead);
                 box.addView(scBody);
                 okPermViews.add(scHead);

@@ -171,7 +171,7 @@
                 android:layout_marginTop="8dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="8dp"
+                android:paddingStart="15dp"
                 android:visibility="gone">
 
                 <TextView
@@ -311,7 +311,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:tag="empty_title"
-            android:text="名单为空"
+            android:text="列表为空"
             android:textColor="@color/text_primary"
             android:textSize="15sp"
             android:textStyle="bold" />

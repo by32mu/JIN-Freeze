@@ -1,15 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 长按菜单的「运行」图标：圆圈套空心三角（2026-12-13 用户选的 D 方案）。
+     外圈 24 网格 r8.6 / 1.8 描边，内部空心三角宽 9.9–15.7、高 8.7–15.3 / 1.6 描边，
+     三角比外圈细一档，18dp 下不会糊成一团 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- 运行：圆角三角形播放键 -->
     <path
         android:fillColor="#00000000"
+        android:pathData="M20.6,12a8.6,8.6 0 1,1 -17.2,0a8.6,8.6 0 1,1 17.2,0"
         android:strokeColor="#000000"
-        android:strokeWidth="1.8"
+        android:strokeWidth="1.8" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M9.9,8.7 L15.7,12 L9.9,15.3 Z"
+        android:strokeColor="#000000"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M4.6,4.2L19.4,12L4.6,19.8Z" />
+        android:strokeWidth="1.6" />
 </vector>
