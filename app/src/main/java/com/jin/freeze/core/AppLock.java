@@ -102,6 +102,12 @@ public final class AppLock {
 
     /** 页面离开时调用（BaseActivity.onPause）。等价于冰箱 {@code L.n.onPause -> m0.k()}：记时。 */
     public static void onActivityPaused(Activity a) {
+        // 静默入口不刷新宽限期：它们放行是因为「本身不露内容」，但紧随其后打开的
+        // 设置页 / 快面板若因此被当成「刚验证过」，隐私模式在这两页上就等于没开
+        // （2026-12-14 用户反馈「设置页、快面板不隐藏」）。宽限期只从真正的内容页算。
+        if (silent(a)) {
+            return;
+        }
         if (PrivacyGate.enabled(a)) {
             PrivacyGate.mark();
         }

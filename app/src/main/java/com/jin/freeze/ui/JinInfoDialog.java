@@ -117,6 +117,8 @@ public final class JinInfoDialog {
 
         holder[0] = new Dialog(c);
         holder[0].requestWindowFeature(Window.FEATURE_NO_TITLE);
+        // 规矩：点空白处不关弹窗，只认按钮 / 返回手势（用户 15:54）
+        holder[0].setCanceledOnTouchOutside(false);
         holder[0].setContentView(shell);
         Window w = holder[0].getWindow();
         if (w != null) {

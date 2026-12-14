@@ -331,6 +331,8 @@ public final class AppActionSheet {
                             int wallpaperMode, int bgAlphaPct, int bottomDp, Actions actions) {
         // 用自带样式：窗口与 BottomSheet 底板都是透明，否则系统默认的方角白底会盖住卡片圆角
         final BottomSheetDialog sheet = new BottomSheetDialog(c, R.style.Theme_Jin_Sheet);
+        // 规矩（用户 15:54）：点空白处不关操作单，只认按钮 / 返回手势
+        sheet.setCanceledOnTouchOutside(false);
         // 勾了「同步长按选项框」时用本形态那张壁纸做底（含它自己的模糊度），上面压一层深色 scrim 保证字和图可读
         final android.graphics.Bitmap wallpaper =
                 WallpaperSource.sheetBgOn(c)
@@ -767,6 +769,8 @@ public final class AppActionSheet {
                 super.onBackPressed();
             }
         };
+        // 规矩（用户 15:54）：点空白处不关二级菜单，只认按钮 / 返回手势
+        sheet.setCanceledOnTouchOutside(false);
         if (onBack != null) {
             sheet.setOnKeyListener((dialog, keyCode, event) -> {
                 if (keyCode != android.view.KeyEvent.KEYCODE_BACK) {

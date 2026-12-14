@@ -34,6 +34,10 @@ public class QuickLaunchActivity extends Activity {
     public static final String ACTION_OPEN_FREEZE_LIST = "com.jin.freeze.action.OPEN_FREEZE_LIST";
     public static final String ACTION_FREEZE_ALL = "com.jin.freeze.action.FREEZE_ALL";
     public static final String ACTION_UNFREEZE_ALL = "com.jin.freeze.action.UNFREEZE_ALL";
+    /** 自身快捷方式：无动画打开原本的半屏列表，与长按图标「打开列表」同链。 */
+    public static final String ACTION_OPEN_PANEL_FLOAT = "com.jin.freeze.action.OPEN_PANEL_FLOAT";
+    /** 旧版自绘悬浮入口的 action：仅用于兼容已 pin 的桌面图标，现按 OPEN_PANEL_FLOAT 同链处理。 */
+    public static final String ACTION_OPEN_PANEL_OVERLAY = "com.jin.freeze.action.OPEN_PANEL_OVERLAY";
     /** 自身快捷方式：开 / 关隐藏应用（与磁贴同一个开关，临时关闭保留账本）。 */
     public static final String ACTION_HIDE_ON = "com.jin.freeze.action.HIDE_ON";
     public static final String ACTION_HIDE_OFF = "com.jin.freeze.action.HIDE_OFF";
@@ -133,6 +137,21 @@ public class QuickLaunchActivity extends Activity {
                     // 与桌面图标入口一致：半屏是透明窗口，先清掉旧任务里残留的全屏页面
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             finish();
+            return;
+        }
+        if (ACTION_OPEN_PANEL_FLOAT.equals(action) || ACTION_OPEN_PANEL_OVERLAY.equals(action)) {
+            // 旧版自绘悬浮入口已下线，已 pin 的图标仍按同一条链路打开原本半屏，避免落到「冻结全部」。
+            // 第③版：透明壳立即收掉，服务补授悬浮窗权限后以无动画 Intent 拉起原本半屏，
+            // 原页面在窗口 attach 后把窗口类型切成 TYPE_APPLICATION_OVERLAY，像悬浮层直接弹出。
+            silentShell();
+            Intent launch = new Intent(this, FloatPanelService.class)
+                    .putExtra(FloatPanelService.EXTRA_FROM_SHORTCUT, true);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                startForegroundService(launch);
+            } else {
+                startService(launch);
+            }
+            quitShell();
             return;
         }
         if (ShortcutPin.ACTION_LAUNCH.equals(action)) {

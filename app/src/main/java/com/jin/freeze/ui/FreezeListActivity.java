@@ -1183,6 +1183,12 @@ public class FreezeListActivity extends BaseActivity {
     private boolean introIconsLight;
     /** 未授权提示框（启动检查与布局设置共用），避免同一时刻叠出两个。 */
     private android.app.Dialog privDialog;
+    /** 「授权方式」选择器：切通道后要能主动关掉，避免和「权限已切换」提示叠成两层（用户 15:36）。 */
+    private android.app.Dialog authModeDialog;
+    /** 选择器正在 IO 探测授权：连点时用它挡住第二次，避免各弹一层。 */
+    private boolean authModeOpening;
+    /** 「权限已切换」提示：反向也要能收掉，用户先看到提示再点开选择器时同样不能叠。 */
+    private android.app.Dialog channelTipDialog;
     /** 未授权提示框是否由用户主动关掉；切深浅重建时保持打开，供新实例重开。 */
     private boolean privDialogOpen;
     /** 本次进程是否已自动向 Shizuku 申请过授权，避免每次进页面重复弹窗。 */
@@ -1948,6 +1954,19 @@ public class FreezeListActivity extends BaseActivity {
                 || (privDialog != null && privDialog.isShowing())) {
             return;
         }
+        // 「授权方式」选择器还开着（切完通道又点回「当前权限」）：先把它收掉再弹提示，
+        // 否则会出现两个弹窗叠在一起（用户 15:36「存在两个页面」）。
+        if (authModeDialog != null && authModeDialog.isShowing()) {
+            authModeDialog.dismiss();
+            authModeDialog = null;
+            main.postDelayed(() -> showChannelChangeTip(before, now), 180);
+            return;
+        }
+        // 提示自己也不能叠：连续切两次通道时，把上一条先收掉再弹新的
+        if (channelTipDialog != null && channelTipDialog.isShowing()) {
+            channelTipDialog.dismiss();
+            channelTipDialog = null;
+        }
         int padH = Ui.dp(this, 18);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -1988,7 +2007,16 @@ public class FreezeListActivity extends BaseActivity {
         final AlertDialog d = new AlertDialog.Builder(this)
                 .setView(card)
                 .create();
+        // 通道切换是要用户明确表态的事：点空白处不能让它悄悄消失，
+        // 只认「立即取消暂停」「稍后处理」两个按钮，或返回手势（用户 15:52 / 15:54）。
+        d.setCanceledOnTouchOutside(false);
         d.show();
+        channelTipDialog = d;
+        d.setOnDismissListener(x -> {
+            if (channelTipDialog == d) {
+                channelTipDialog = null;
+            }
+        });
         Ui.roundAlertDialog(d);
         applySettingsAlignment(d);
         later.setOnClickListener(v -> d.dismiss());
@@ -4107,7 +4135,11 @@ public class FreezeListActivity extends BaseActivity {
         String prefix = freezeDoneWord();
         String nums = on + " / " + total;
         String head = prefix + " " + nums + " 个应用 ";
-        int dotColor = serviceDotColor();
+        // Dhizuku 没有常驻服务可探活（它只是 Device Owner 代理），
+        // 手动选 Dhizuku 时保留原本的「·」标点，不画彩色状态点、也不弹胶囊
+        // （用户 15:33「切了 dhizuku 首页应该是正常的标点符号黑点，因为他没有服务」）。
+        boolean plainDot = AuthMode.DHIZUKU.equals(AuthMode.get(this));
+        int dotColor = plainDot ? 0 : serviceDotColor();
         String text = head + "·" + " " + currentAuthWord();
         android.text.SpannableString sp = new android.text.SpannableString(text);
         // 前缀统一是三个汉字 + 一个空格，动态算起点，避免以后换词把着色区间算错
@@ -4118,14 +4150,20 @@ public class FreezeListActivity extends BaseActivity {
         // 中间的「·」只是占位符，任何状态都换成 lsposed / shizuku 特权激活状态点，
         // 4dp 小圆点，不抢 12sp 副标题文字。
         int dotAt = head.length();
-        sp.setSpan(new android.text.style.ImageSpan(serviceDotDrawable(dotColor),
-                        android.text.style.ImageSpan.ALIGN_CENTER),
-                dotAt, dotAt + 1,
-                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (!plainDot) {
+            sp.setSpan(new android.text.style.ImageSpan(serviceDotDrawable(dotColor),
+                            android.text.style.ImageSpan.ALIGN_CENTER),
+                    dotAt, dotAt + 1,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         sub.setText(sp);
         // 副标题不再拼提示文字（用户 19:26 否定了同一行文字形式）：
         // 黄 / 红点改为从状态点下方弹出小胶囊浮层，只写没到位的通道。
-        maybeShowServiceHint(dotColor, sub, dotAt);
+        if (plainDot) {
+            dismissServiceHintPopupByCode();
+        } else {
+            maybeShowServiceHint(dotColor, sub, dotAt);
+        }
     }
 
     /**
@@ -4140,6 +4178,31 @@ public class FreezeListActivity extends BaseActivity {
      * lsposedAlive==null（探测中）按未激活算，收到 pong 后 statusReceiver 会重刷。
      */
     private int serviceDotColor() {
+        // 手动指定通道时只看那一个通道：设备上装着 Shizuku 不代表它在用
+        // （用户 15:26「我都切了 dhizuku，怎还显示 shizuku 特权和绿点」）。
+        String pref = AuthMode.get(this);
+        if (AuthMode.DHIZUKU.equals(pref)) {
+            if (!DhizukuGate.installed(this)) {
+                return DOT_RED;
+            }
+            // 授权记录由 applyAuthMode / DhizukuGate.refresh 维护，这里不碰 binder，
+            // 避免每帧刷新副标题时被 Dhizuku.init 拖慢
+            return DhizukuGate.authorized(this) ? DOT_GREEN : DOT_YELLOW;
+        }
+        if (AuthMode.SHIZUKU.equals(pref)) {
+            if (!ShizukuGate.installed(this)) {
+                return DOT_RED;
+            }
+            return ShizukuGate.authorized() && ShizukuGate.available(this)
+                    ? DOT_GREEN : DOT_YELLOW;
+        }
+        if (AuthMode.ROOT.equals(pref)) {
+            // Root 通道下「特权是否到位」就是 LSPosed 模块在不在线
+            if (!lspFrameworkPresent()) {
+                return DOT_RED;
+            }
+            return Boolean.TRUE.equals(lsposedAlive) ? DOT_GREEN : DOT_YELLOW;
+        }
         boolean hasLsp = lspFrameworkPresent();
         boolean hasShi = ShizukuGate.installed(this);
         if (!hasLsp && !hasShi) {
@@ -4294,11 +4357,22 @@ public class FreezeListActivity extends BaseActivity {
         // 状态词由点颜色统一决定：红点「未激活」、黄点「部分受限」（用户 19:36 口径）。
         String stateWord = state == 1 ? "部分受限" : "未激活";
         java.util.List<String> rows = new java.util.ArrayList<>();
-        if (lspFrameworkPresent()) {
-            rows.add("LSPosed " + stateWord);
-        }
-        if (ShizukuGate.installed(this)) {
+        // 胶囊只写「当前执行模式下真正在用的通道」，与点的判色口径保持一致：
+        // 手动选 Dhizuku 时不能再弹出「Shizuku 未激活」这种无关提示。
+        String pref = AuthMode.get(this);
+        if (AuthMode.DHIZUKU.equals(pref)) {
+            rows.add("Dhizuku " + stateWord);
+        } else if (AuthMode.SHIZUKU.equals(pref)) {
             rows.add("Shizuku " + stateWord);
+        } else if (AuthMode.ROOT.equals(pref)) {
+            rows.add("LSPosed " + stateWord);
+        } else {
+            if (lspFrameworkPresent()) {
+                rows.add("LSPosed " + stateWord);
+            }
+            if (ShizukuGate.installed(this)) {
+                rows.add("Shizuku " + stateWord);
+            }
         }
         if (rows.isEmpty()) {
             return;
@@ -18016,6 +18090,8 @@ public class FreezeListActivity extends BaseActivity {
     private void showThawAlert(String pkg, int userId, String key, int count) {
         final android.app.Dialog dialog = new android.app.Dialog(this);
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        // 规矩：点空白处不关弹窗，只认按钮 / 返回手势（用户 15:54）
+        dialog.setCanceledOnTouchOutside(false);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -18630,6 +18706,10 @@ public class FreezeListActivity extends BaseActivity {
                 if (raw.startsWith("listener=已注册")) {
                     setStatusDotColor(dot, DOT_GREEN);
                     status.setText("服务运行中");
+                } else if ("未启用".equals(raw)) {
+                    // 三个开关全关：服务按设计不常驻，这里不是故障，别用红点吓人
+                    setStatusDotColor(dot, DOT_YELLOW);
+                    status.setText("服务未启用（打开任一开关后自动连接）");
                 } else if ("服务启动中".equals(raw)) {
                     setStatusDotColor(dot, DOT_YELLOW);
                     status.setText("服务启动中");
@@ -19001,6 +19081,14 @@ public class FreezeListActivity extends BaseActivity {
         settingsCollapsers.clear();
         okPermViews.clear();
         arrowRows98.clear();
+        // 特权区块是字段缓存的：切换授权方式后必须按新条件重新判定，
+        // 否则「手动选 Dhizuku」重建设置页时，上一版建好的 Shizuku 卡片
+        // 会因为在下面 mountCached 时字段仍非 null 被原样挂回来
+        // （用户 15:26「我都切了 dhizuku，怎还显示 shizuku 特权」）。
+        lspSectionHead = null;
+        lspSectionBody = null;
+        szSectionHead = null;
+        szSectionBody = null;
         int pad = Ui.dp(this, 16);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -21865,6 +21953,7 @@ public class FreezeListActivity extends BaseActivity {
 
         android.app.Dialog dialog = new android.app.Dialog(this);
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(false);
         dialog.setContentView(shell);
         coverStatusBarArea(dialog, shell);
         dialogRef[0] = dialog;
@@ -25817,6 +25906,7 @@ public class FreezeListActivity extends BaseActivity {
 
         android.app.Dialog dialog = new android.app.Dialog(this);
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(false);
         dialog.setContentView(shell);
         coverStatusBarArea(dialog, shell);
         prepareLiquidDialogWindow(dialog, root, 2);
@@ -28701,6 +28791,8 @@ public class FreezeListActivity extends BaseActivity {
             });
 
             dialog = new AlertDialog.Builder(FreezeListActivity.this).setView(card).create();
+            // 点空白处不收起（用户 15:54）；返回手势仍走下面这条：只收卡片、挂小窗。
+            dialog.setCanceledOnTouchOutside(false);
             // 返回手势 / 点卡片外部：只收卡片、不收起当前页面，直接挂胶囊留在原页
             // （用户 2026-12-12：点右上角小窗＝收起设置回首页；返回手势＝挂小窗、留在上一页）
             dialog.setOnCancelListener(d -> minimizeByBack());
@@ -28885,6 +28977,7 @@ public class FreezeListActivity extends BaseActivity {
             d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
             d.setContentView(host);
             d.setCancelable(false);
+            d.setCanceledOnTouchOutside(false);
             android.view.Window w = d.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(android.graphics.Color.TRANSPARENT));
@@ -29610,6 +29703,7 @@ public class FreezeListActivity extends BaseActivity {
 
         final android.app.Dialog d = new android.app.Dialog(this);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        d.setCanceledOnTouchOutside(false);
         d.setContentView(shell);
         android.view.Window w = d.getWindow();
         if (w != null) {
@@ -29775,6 +29869,7 @@ public class FreezeListActivity extends BaseActivity {
 
         final android.app.Dialog d = new android.app.Dialog(this);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        d.setCanceledOnTouchOutside(false);
         d.setContentView(shell);
         android.view.Window w = d.getWindow();
         if (w != null) {
@@ -30007,7 +30102,9 @@ public class FreezeListActivity extends BaseActivity {
         sb.append("Shizuku: ").append(diagShizukuLine()).append('\n');
         sb.append("Dhizuku: ").append(diagDhizukuLine()).append('\n');
         sb.append("隐藏通道: ").append(diagHideChannelLine()).append('\n');
-        sb.append("专属 Shizuku 服务: ").append(ShizukuLite.ready() ? "已连接" : "未连接")
+        sb.append("专属 Shizuku 服务: ")
+                .append(ShizukuLite.ready() ? "已连接"
+                        : (ShizukuLite.anySwitchOn(this) ? "未连接" : "未启用（三个开关全关）"))
                 .append("；划卡开关=").append(ShizukuLite.enabled(this))
                 .append("，锁屏开关=").append(ShizukuLite.lockEnabled(this))
                 .append("，锁屏延时=").append(ShizukuLite.lockDelaySeconds(this)).append("s\n");
@@ -32007,6 +32104,7 @@ public class FreezeListActivity extends BaseActivity {
 
         final android.app.Dialog d = new android.app.Dialog(this);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        d.setCanceledOnTouchOutside(false);
         d.setContentView(card);
         android.view.Window w = d.getWindow();
         if (w != null) {
@@ -34811,6 +34909,8 @@ public class FreezeListActivity extends BaseActivity {
         row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         card.addView(row, topMargin(8));
         final AlertDialog dialog = new AlertDialog.Builder(this).setView(card).create();
+        // 规矩：点空白处不关弹窗，只认按钮 / 返回手势（用户 15:54）
+        dialog.setCanceledOnTouchOutside(false);
         // 一行最多挤四个按钮（如下载失败卡片），四个就收紧左右留白
         int btnCount = (leftLabels == null ? 0 : leftLabels.length)
                 + (labels == null ? 0 : labels.length);
@@ -35190,6 +35290,11 @@ public class FreezeListActivity extends BaseActivity {
      * 自动 / Root / Shizuku / Dhizuku 四项都显示；未授权的置灰，点击会发起对应授权。
      */
     private void showAuthModePicker(Runnable refresh) {
+        // 连点两次：探测期间直接忽略，避免探测完各弹一层「授权方式」。
+        if (authModeOpening || (authModeDialog != null && authModeDialog.isShowing())) {
+            return;
+        }
+        authModeOpening = true;
         toast("正在检测授权…");
         IO.execute(() -> {
             DhizukuGate.refresh(this);
@@ -35197,6 +35302,7 @@ public class FreezeListActivity extends BaseActivity {
             boolean shizuku = PrivShell.probeShizuku();
             boolean dhizuku = DhizukuGate.authorized(this);
             main.post(() -> {
+                authModeOpening = false;
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
@@ -35207,6 +35313,18 @@ public class FreezeListActivity extends BaseActivity {
 
     private void showAuthModeDialog(boolean rootGranted, boolean shizukuGranted,
                                     boolean dhizukuGranted, Runnable refresh) {
+        // 选择器是走 IO 线程探测后再弹的，连点两次会各自探测完各弹一个，
+        // 屏幕上就叠出两层「授权方式」（用户 15:45「还是会」的截图）。
+        // 探测期间就置位 authModeOpening，弹之前再看一眼是否已有实例。
+        if (authModeOpening || (authModeDialog != null && authModeDialog.isShowing())) {
+            return;
+        }
+        // 「权限已切换」提示还开着时先收掉：两个弹窗不能同时挂在屏幕上
+        // （用户 15:36「存在两个页面」）。
+        if (channelTipDialog != null && channelTipDialog.isShowing()) {
+            channelTipDialog.dismiss();
+            channelTipDialog = null;
+        }
         final String current = AuthMode.get(this);
         final int padH = Ui.dp(this, 16);
         LinearLayout card = new LinearLayout(this);
@@ -35216,6 +35334,8 @@ public class FreezeListActivity extends BaseActivity {
         card.addView(Ui.text(this, "授权方式", 15, Ui.TEXT_PRIMARY, true));
 
         final AlertDialog d = new AlertDialog.Builder(this).setView(card).create();
+        // 规矩：点空白处不关弹窗，只认按钮 / 返回手势（用户 15:54）
+        d.setCanceledOnTouchOutside(false);
 
         addAuthModeRow(card, "自动授权",
                 "多个授权时按 Root → Shizuku → Dhizuku 顺序",
@@ -35293,6 +35413,13 @@ public class FreezeListActivity extends BaseActivity {
 
         disableDialogWindowAnimation(d);
         d.show();
+        // 登记引用：切通道后「权限已切换」提示要先把它收掉，不能两层叠着显示
+        authModeDialog = d;
+        d.setOnDismissListener(x -> {
+            if (authModeDialog == d) {
+                authModeDialog = null;
+            }
+        });
         dimDialogLikeSheet(d);
         android.view.Window w = d.getWindow();
         if (w != null) {
@@ -35435,6 +35562,8 @@ public class FreezeListActivity extends BaseActivity {
         }
         final android.app.Dialog dialog = new android.app.Dialog(this);
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        // 规矩：点空白处不关弹窗，只认按钮 / 返回手势（用户 15:54）
+        dialog.setCanceledOnTouchOutside(false);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);

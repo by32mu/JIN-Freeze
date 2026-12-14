@@ -1815,6 +1815,9 @@ public final class Ui {
      * 需在 {@link Dialog#show()} 之后调用。
      */
     public static void roundAlertDialog(Dialog dialog) {
+        // 统一规矩（用户 15:54）：所有弹窗点空白处都不许消失，只认按钮或返回手势。
+        // 放在最前面，窗口还没挂上也要先把这条定下来。
+        dialog.setCanceledOnTouchOutside(false);
         Window w = dialog.getWindow();
         if (w == null) {
             return;

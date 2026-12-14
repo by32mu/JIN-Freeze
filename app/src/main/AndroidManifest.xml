@@ -26,6 +26,10 @@
     <!-- 检查更新里下载完更新包后拉起系统安装界面 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.REORDER_TASKS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- 自身快捷方式「半屏打开」：root / Shizuku 下静默补授，其余情况退化为普通半屏 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 26+ 走 ShortcutManager 固定快捷方式；旧版桌面才需要这个广播权限（与 Hail 一致） -->
     <uses-permission
         android:name="com.android.launcher.permission.INSTALL_SHORTCUT"
@@ -234,6 +238,8 @@
             <intent-filter>
                 <action android:name="com.jin.freeze.action.LAUNCH" />
                 <action android:name="com.jin.freeze.action.OPEN_FREEZE_LIST" />
+                <action android:name="com.jin.freeze.action.OPEN_PANEL_FLOAT" />
+                <action android:name="com.jin.freeze.action.OPEN_PANEL_OVERLAY" />
                 <action android:name="com.jin.freeze.action.FREEZE_ALL" />
                 <action android:name="com.jin.freeze.action.UNFREEZE_ALL" />
                 <action android:name="com.jin.freeze.action.HIDE_ON" />
@@ -245,6 +251,19 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- 自身快捷方式「半屏打开」的启动桥：补授悬浮窗权限后无动画拉起原半屏，
+             原页面窗口 attach 后切成 TYPE_APPLICATION_OVERLAY 悬浮层 -->
+        <service
+            android:name=".ui.FloatPanelService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="floating_freeze_panel" />
+        </service>
+
+        <!-- 旧版自绘悬浮列表服务已下线；桌面残留图标仍由上方 FloatPanelService 链路打开原本半屏 -->
 
         <!-- 批量添加桌面图标的结果回调：系统按 PendingIntent 投递，用于串行下一个 -->
         <receiver

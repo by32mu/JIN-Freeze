@@ -52,6 +52,7 @@ public class SelfShortcutActivity extends JinPanelActivity {
             {SelfShortcutStore.ACT_WL_OFF, "关闭白名单"},
             {SelfShortcutStore.ACT_LOCK_FREEZE, "压制并锁屏"},
             {SelfShortcutStore.ACT_LOCK, "解禁并锁屏"},
+            {SelfShortcutStore.ACT_OPEN_PANEL, "打开半屏列表"},
     };
 
     /** 当前选中的动作。 */
@@ -80,7 +81,7 @@ public class SelfShortcutActivity extends JinPanelActivity {
         setPanelTitle("添加凚自身快捷方式");
 
         TextView note = Ui.text(this,
-                "选一个动作，建到桌面或磁贴。压制 / 解禁可按标签挑应用；隐藏、白名单、锁屏是整机动作。",
+                "选一个动作，建到桌面或磁贴。压制 / 解禁可按标签挑应用；隐藏、白名单、锁屏是整机动作。打开半屏列表会以无动画悬浮窗弹出。",
                 12, Ui.TEXT_SECONDARY, false);
         note.setLineSpacing(Ui.dp(this, 2), 1f);
         note.setPadding(Ui.dp(this, 4), 0, 0, 0);
@@ -95,7 +96,13 @@ public class SelfShortcutActivity extends JinPanelActivity {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.addView(cell(ACTIONS[i][0], ACTIONS[i][1]), cellLp(4, 3));
-            row.addView(cell(ACTIONS[i + 1][0], ACTIONS[i + 1][1]), cellLp(3, 4));
+            if (i + 1 < ACTIONS.length) {
+                row.addView(cell(ACTIONS[i + 1][0], ACTIONS[i + 1][1]), cellLp(3, 4));
+            } else {
+                // 动作数量为奇数时，最后一颗仍占半行，右侧留空保持两列网格对齐
+                android.view.View spacer = new android.view.View(this);
+                row.addView(spacer, cellLp(3, 4));
+            }
             grid.addView(row, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }

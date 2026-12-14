@@ -41,6 +41,10 @@ public final class SelfShortcutStore {
     public static final String ACT_LOCK = "lock";
     /** 冻结全部 + 锁屏（Hail 的 LOCK_FREEZE 同款）。 */
     public static final String ACT_LOCK_FREEZE = "lock_freeze";
+    /** 无动画打开原本的半屏列表；复用长按图标「打开列表」的透明壳直启链路。 */
+    public static final String ACT_OPEN_PANEL = "open_panel";
+    /** 旧版自绘悬浮入口：已从添加项下线，仅保留常量以兼容此前已 pin 的桌面图标（按打开半屏列表处理）。 */
+    public static final String ACT_OPEN_PANEL_OVERLAY = "open_panel_overlay";
 
     /** 与应用页面级快捷方式共用一份偏好，免得再多一个 prefs 文件。 */
     private static final String PREFS = "quick_launch";
@@ -79,7 +83,8 @@ public final class SelfShortcutStore {
     /** 八个动作都能勾标签（2026-12-13 用户口径）：冻结/解冻按标签筛应用，
      *  隐藏/白名单按标签只处理这些应用，两个锁屏走整批时同样按标签筛。 */
     public static boolean usesTags(String action) {
-        return true;
+        // 两个悬浮列表入口都是全局入口，没有「按标签打开」的含义；其余动作仍按用户口径都可勾标签。
+        return !ACT_OPEN_PANEL.equals(action) && !ACT_OPEN_PANEL_OVERLAY.equals(action);
     }
 
     private SelfShortcutStore() {
@@ -111,6 +116,12 @@ public final class SelfShortcutStore {
         }
         if (ACT_LOCK_FREEZE.equals(action)) {
             return "压制并锁屏";
+        }
+        if (ACT_OPEN_PANEL.equals(action)) {
+            return "打开半屏列表";
+        }
+        if (ACT_OPEN_PANEL_OVERLAY.equals(action)) {
+            return "打开半屏列表";
         }
         return "一键压制";
     }
@@ -292,6 +303,12 @@ public final class SelfShortcutStore {
         if (ACT_LOCK.equals(action)) {
             return com.jin.freeze.R.drawable.ic_shortcut_unfreeze_lock;
         }
+        if (ACT_OPEN_PANEL.equals(action)) {
+            return com.jin.freeze.R.drawable.ic_shortcut_list;
+        }
+        if (ACT_OPEN_PANEL_OVERLAY.equals(action)) {
+            return com.jin.freeze.R.drawable.ic_shortcut_list;
+        }
         return com.jin.freeze.R.drawable.ic_shortcut_freeze;
     }
 
@@ -319,6 +336,10 @@ public final class SelfShortcutStore {
             in.setAction(com.jin.freeze.ui.QuickLaunchActivity.ACTION_LOCK);
         } else if (ACT_LOCK_FREEZE.equals(action)) {
             in.setAction(com.jin.freeze.ui.QuickLaunchActivity.ACTION_LOCK_FREEZE);
+        } else if (ACT_OPEN_PANEL.equals(action)) {
+            in.setAction(com.jin.freeze.ui.QuickLaunchActivity.ACTION_OPEN_PANEL_FLOAT);
+        } else if (ACT_OPEN_PANEL_OVERLAY.equals(action)) {
+            in.setAction(com.jin.freeze.ui.QuickLaunchActivity.ACTION_OPEN_PANEL_FLOAT);
         } else {
             in.setAction(com.jin.freeze.ui.QuickLaunchActivity.ACTION_FREEZE_ALL);
         }

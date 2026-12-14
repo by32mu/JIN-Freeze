@@ -119,6 +119,15 @@ public final class ShizukuLite {
         return service != null;
     }
 
+    /**
+     * 三个 Shizuku 开关是否至少开了一个。
+     * 全关时服务本来就不需要常驻（push 会主动停掉守护），状态应叫「未启用」，
+     * 不能报「服务未连接」——那是故障口径，会让人以为 Shizuku 挂了。
+     */
+    public static boolean anySwitchOn(Context c) {
+        return c != null && (enabled(c) || lockEnabled(c) || bgEnabled(c));
+    }
+
     public static String lastError() {
         return lastError;
     }
@@ -300,8 +309,10 @@ public final class ShizukuLite {
             stopDaemon();
             return;
         }
+        // Shizuku UserService 在部分 ROM（如 Android 17 上 Shizuku 13.6 的 starter NPE）
+        // 根本起不来：1.5 秒还没连上就直接拉 app_process 守护，不用干等 binder 回调。
         boolean bindTimedOut = bindAt == 0
-                || android.os.SystemClock.elapsedRealtime() - bindAt > 3500L;
+                || android.os.SystemClock.elapsedRealtime() - bindAt > 1500L;
         if (bindTimedOut) {
             ensureDaemon(app);
         }
@@ -339,6 +350,10 @@ public final class ShizukuLite {
     }
 
     private static void ensureDaemon(Context app) {
+        ensureDaemon(app, 0);
+    }
+
+    private static void ensureDaemon(Context app, int attempt) {
         try {
             final String vc = String.valueOf(serviceVersion(app));
             if (daemonRunning()) {
@@ -352,14 +367,28 @@ public final class ShizukuLite {
                 stopDaemon();
             }
             String apk = app.getPackageCodePath();
-            // 用 sh 的 nohup + & 真正脱离：部分 ROM 的 Shizuku.newProcess
-            // 在调用返回后会把子进程一起回收，守护刚起来就没了。
+            // setsid + nohup + &：部分 ROM 的 Shizuku.newProcess 在调用返回后会把子进程一起
+            // 收掉（表现为守护刚起来就 System.exit）。setsid 让守护脱离会话，
+            // 输出丢弃，不在用户存储里留日志文件。
             String cmd = "mkdir -p /data/local/tmp/jin_lite"
                     + "; echo " + vc + " > /data/local/tmp/jin_lite/version"
                     + "; CLASSPATH=" + apk
-                    + " nohup app_process /system/bin --nice-name=jin_lite"
+                    + " setsid nohup app_process /system/bin --nice-name=jin_lite"
                     + " com.jin.freeze.lite.LiteDaemon >/dev/null 2>&1 &";
             PrivShell.exec(cmd, 8);
+            // 启动后 0.8 秒自检一次：进程没活就重来（最多 2 次），别让界面停在「未连接」
+            if (attempt < 2) {
+                try {
+                    Thread.sleep(800L);
+                } catch (InterruptedException ignored) {
+                }
+                if (!daemonRunning()) {
+                    lastError = "守护未启动，重试中";
+                    ensureDaemon(app, attempt + 1);
+                } else {
+                    lastError = "";
+                }
+            }
         } catch (Throwable t) {
             lastError = "启动守护失败:" + t;
         }
@@ -401,6 +430,10 @@ public final class ShizukuLite {
             } catch (Throwable t) {
                 lastError = String.valueOf(t);
             }
+        }
+        // 开关全关：服务按设计不常驻，读到的旧状态/旧错误都不代表故障
+        if (appCtx != null && !anySwitchOn(appCtx)) {
+            return "未启用";
         }
         // UserService 没连上时读守护进程状态。pgrep 在部分 ROM/Shizuku 环境下不可用，
         // 不能因为 daemonRunning() 返回 false 就显示「服务未连接」；直接读状态文件，

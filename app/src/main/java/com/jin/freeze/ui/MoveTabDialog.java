@@ -48,6 +48,8 @@ public final class MoveTabDialog {
     public static void show(android.content.Context c, CharSequence appLabel, Drawable icon,
                             List<Tab> tabs, OnPick onPick) {
         final Dialog dialog = new Dialog(c);
+        // 规矩：点空白处不关弹窗，只认按钮 / 返回手势（用户 15:54）
+        dialog.setCanceledOnTouchOutside(false);
         LinearLayout root = new LinearLayout(c);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 4));
