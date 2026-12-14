@@ -5973,6 +5973,14 @@ public class FreezeListActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 隐私模式：验证触发（super.onResume 里 AppLock 已盖罩）时关掉所有浮层 Dialog。
+        // 设置页 / 快面板 / 二级弹窗各自是独立 Window，挂不进本 Activity 的
+        // android.R.id.content，AppLock 的锁罩（挂 DecorView、只 GONE content 子视图）
+        // 盖不到它们；不关就会出现「验证框 + 设置页/快面板同时在、验证通过后还能操作
+        // 浮层却进不了列表」。同时清掉「重建后重开浮层」的标志，验证通过后回到干净列表。
+        if (com.jin.freeze.core.AppLock.hasCover(this)) {
+            dismissFloatingLayersForPrivacy();
+        }
         // 从正在运行 / 耗电审计返回：把跳出去时藏起来的设置页重新显示。
         // 注意 Dialog.hide() 只是把窗口 setVisibility(GONE)，isShowing() 仍为 true，
         // 原来那句 if (isShowing()) show() 永远不会成立 —— 表现成「返回直接回到全屏列表」。
@@ -6311,6 +6319,40 @@ public class FreezeListActivity extends BaseActivity {
         // 一整页「冻结列表」，下次冷启动进半屏会先铺满整屏播一遍（见 purgePreStartingBitmap）。
         // 在离开的时候清，比在下次打开时清有效 —— 打开时那张图已经被系统读走并播完了。
         IO.execute(this::purgePreStartingBitmap);
+    }
+
+    /**
+     * 隐私模式验证触发时，关掉本页所有浮层（设置页 / 快面板 / 二级弹窗）并清掉重建标志。
+     *
+     * <p>这些都是独立 {@code android.app.Dialog}，各有自己的 Window，浮在 Activity 之上，
+     * AppLock 的锁罩只盖 Activity 的 DecorView、只 GONE 掉 content 子视图，盖不到它们。
+     * 返回后台前若浮层开着，重进触发验证时它们仍 showing，就会出现「验证界面在、设置页/快面板
+     * 也在，验证通过后能操作浮层却进不了列表」。这里统一 dismiss 并清空 reopen 标志，
+     * 保证验证前不显示任何浮层，验证通过后回到干净列表。
+     */
+    private void dismissFloatingLayersForPrivacy() {
+        // 清掉配置重建的「之后重开浮层」标志，避免验证通过后浮层又被弹回来
+        settingsReopenPending = false;
+        settingsHiddenForPanelPage = false;
+        quickPanelReopenPending = false;
+        infoDialogReopenKey = null;
+        // dismiss 走各 Dialog 自己的 OnDismissListener，会清字段、撤 scrim、注销 sheet card
+        dismissDialogIfShowing(infoDialog);
+        dismissDialogIfShowing(settingsDialog);
+        dismissDialogIfShowing(quickPanelDialog);
+    }
+
+    /** 安全 dismiss 一个可能为空、可能已不在 showing 的浮层。 */
+    private static void dismissDialogIfShowing(android.app.Dialog d) {
+        if (d == null) {
+            return;
+        }
+        try {
+            if (d.isShowing()) {
+                d.dismiss();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
