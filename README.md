@@ -76,9 +76,9 @@
 | :---: | :---: |
 | <img src="docs/screenshots/03-settings.jpg" width="240" /> | <img src="docs/screenshots/04-wallpaper.jpg" width="240" /> |
 
-| 快面板 | 选择应用 |
+| 快面板 | 菜单页 |
 | :---: | :---: |
-| <img src="docs/screenshots/05-quick-panel.jpg" width="240" /> | <img src="docs/screenshots/06-picker.jpg" width="240" /> |
+| <img src="docs/screenshots/05-quick-panel.jpg" width="240" /> | <img src="docs/screenshots/06-menu.jpg" width="240" /> |
 
 ## 权限说明
 
