@@ -20,6 +20,8 @@ import java.util.List;
  * - activityInfo 为空（disable-user 冻结导致解析失败）→ 先启用应用，最多等 300ms，
  *   再调用 Request.resolveActivity(supervisor) 重新解析，让这次启动能继续。
  * 只解冻、不回冻，回冻交给划卡/锁屏两条通道。
+ * 例外：默认（所有相关开关关闭）从桌面点暂停（置灰）图标时，也真解暂停
+ * （与列表打开一致），避免只放行一次后应用回后台又被当作暂停应用处理。
  */
 final class DoLHook {
 
@@ -100,12 +102,27 @@ final class DoLHook {
         // callingPackage 是凚自己。开启后走同一套 DoL 解冻 + 回冻登记，
         // 回冻延时用「快捷方式」那条独立滑块，不和跳转唤醒共用。
         boolean shortcutStart = JinHookConfig.shortcutThawEnabled() && isJinSelf(request);
-        if (!JinHookConfig.silentOpenEnabled() && !JinHookConfig.linkThawEnabled()
+        boolean silentOpen = JinHookConfig.silentOpenEnabled();
+        boolean linkThaw = JinHookConfig.linkThawEnabled();
+        boolean launcherShow = JinHookConfig.launcherShowEnabled();
+        ActivityInfo activityInfo = (ActivityInfo) getField(request, "activityInfo");
+        // 暂停态判定：真实状态查询或本次解析出的 ApplicationInfo 带 FLAG_SUSPENDED。
+        // （system_server 内经 IPackageManager 查回的 flags 可能被裁剪，所以两路都认。）
+        boolean suspendedNow = JinFreeze.isSuspendedNow(pkg, targetUser)
+                || (activityInfo != null && activityInfo.applicationInfo != null
+                && (activityInfo.applicationInfo.flags & FLAG_SUSPENDED) != 0);
+        // 默认（所有开关关闭）时从桌面点暂停（置灰）图标：系统会放行但 suspend 状态仍留在系统里，
+        // 应用退回后台就又被当暂停应用处理（冻结/通知抑制）。所以默认也走真解暂停，
+        // 回后台不再被暂停——旧「置灰图标后台即停」的只放行一次效果不能默认出现。
+        boolean pausedLauncher = launcherStart && !silentOpen && !linkThaw
+                && !JinHookConfig.jumpThawEnabled() && !JinHookConfig.shortcutThawEnabled()
+                && !(launcherShow && launcherStart)
+                && suspendedNow;
+        if (!silentOpen && !linkThaw
                 && !appJump && !shortcutStart
-                && !(JinHookConfig.launcherShowEnabled() && launcherStart)) {
+                && !(launcherShow && launcherStart) && !pausedLauncher) {
             return;
         }
-        ActivityInfo activityInfo = (ActivityInfo) getField(request, "activityInfo");
         // 真停用（disable-user）时 QueryShield 会把入口伪造出来给桌面用，activityInfo
         // 因此可能非空；只按「activityInfo 为空」判断 disable-user 会漏掉这条路，
         // 表现就是「点开了但没解冻」。这里补一次真实状态查询。
@@ -123,11 +140,13 @@ final class DoLHook {
             // pm enable 后马上 resolve-activity 返回 No activity found）。
             ApplicationInfo app = activityInfo.applicationInfo;
             if (!disabledNow) {
-                if ((app.flags & FLAG_SUSPENDED) != 0) {
+                // 暂停态以真实状态查询为准：桌面路径解析出来的 activityInfo 有时不带
+                // FLAG_SUSPENDED（实测 dozzle 桌面点暂停图标即如此），只看 app.flags 会漏解暂停。
+                boolean flagSusp = (app.flags & FLAG_SUSPENDED) != 0;
+                if (flagSusp || suspendedNow) {
                     // 只清启动用的 suspend 标记，不在 system_server 主线程里做解暂停的重活
                     // （在 ActivityStarter 里同步调 PMS 可能卡死主线程，触发 Watchdog 重启系统）。
                     makeLaunchable(activityInfo);
-                    kit.log("DoL 清除 suspend 标记: " + pkg);
                     // 真正解暂停放后台线程，但放行前短超时等它收尾：否则本次启动请求
                     // 仍带着旧的 suspend 状态被系统拦下，表现为「要点好几次才拉起」。
                     // 只等后台任务的 Future（最多 250ms），不在主线程同步调 PMS。
@@ -136,8 +155,9 @@ final class DoLHook {
                         unfreeze.get(UNSUSPEND_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
                     } catch (Throwable ignored) {
                     }
-                    kit.log((JinHookConfig.linkThawEnabled() ? "免解链" : "静默打开")
-                            + "解暂停完成: " + pkg);
+                    String how = JinHookConfig.linkThawEnabled() ? "免解链"
+                            : (JinHookConfig.silentOpenEnabled() ? "静默打开" : "桌面打开");
+                    kit.log(how + "解暂停完成: " + pkg);
                 }
                 scheduleRefreeze(pkg, targetUser, appJump, shortcutStart);
                 thawSubs(pkg, targetUser, kit);

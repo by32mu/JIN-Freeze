@@ -16354,7 +16354,7 @@ public class FreezeListActivity extends BaseActivity {
                 setMigrateProgress(progress, done);
                 dismissMigrateProgress(progress);
                 if (failed == 0) {
-                    toast("已切换 " + done + " 个应用：图标保留并变灰"
+                    toast("已转暂停模式"
                             + (romSkipped > 0
                             ? "（" + romSkipped + " 个由系统停用，无法转冻结）" : ""));
                 } else if (enableFailedLastRun) {
@@ -16469,7 +16469,7 @@ public class FreezeListActivity extends BaseActivity {
                     if (cloneDone == 0 && cloneFailed.isEmpty()) {
                         toast("已转冻结模式");
                     } else if (cloneFailed.isEmpty()) {
-                        toast("已切换为冻结 " + cloneDone + " 个应用：图标已隐藏");
+                        toast("已转冻结模式");
                     } else {
                         toast("已切换为冻结 " + cloneDone + " 个，" + cloneFailed.size()
                                 + " 个失败（仍保持暂停）");
@@ -16613,7 +16613,7 @@ public class FreezeListActivity extends BaseActivity {
                 setMigrateProgress(progress, okCount);
                 dismissMigrateProgress(progress);
                 toast(failed == 0
-                                ? "已切回默认冻结 " + okCount + " 个应用：图标已隐藏"
+                                ? "已转冻结模式"
                                 + (romSkipped > 0
                                 ? "（" + romSkipped + " 个只能暂停：系统不允许停用）" : "")
                                 : "已切回 " + okCount + " 个，" + failed + " 个失败（仍保持暂停）");

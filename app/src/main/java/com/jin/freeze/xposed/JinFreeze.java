@@ -265,6 +265,12 @@ final class JinFreeze {
         return isHiddenNow(pkg, userId) || isFrozenNow(pkg, userId);
     }
 
+    /** 读系统真值：该实例当前是否处于暂停（suspend）态。 */
+    static boolean isSuspendedNow(String pkg, int userId) {
+        ApplicationInfo info = appInfo(pkg, userId);
+        return info != null && (info.flags & ApplicationInfo.FLAG_SUSPENDED) != 0;
+    }
+
     /** 读系统真值：该实例当前是否已经冻结（停用或暂停）。 */
     private static boolean isFrozenNow(String pkg, int userId) {
         ApplicationInfo info = appInfo(pkg, userId);
