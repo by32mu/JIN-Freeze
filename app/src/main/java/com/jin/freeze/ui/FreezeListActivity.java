@@ -440,6 +440,11 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_WALLPAPER_DY = "wallpaper_dy";
     /** 壁纸自己的模糊度：0 完全清晰，独立于背景透明度/模糊档位。 */
     private static final String KEY_WALLPAPER_BLUR = "wallpaper_blur";
+    /**
+     * 选自定义壁纸前用户正在用的皮肤：铺底皮肤会忽略壁纸，选图时临时切到「黑白」让壁纸显示，
+     * 记下原皮肤以便清除壁纸后恢复。皮肤是全局设置，不带 panel_ 前缀。
+     */
+    private static final String KEY_WALLPAPER_PREV_SKIN = "wallpaper_prev_skin";
     /** 自定义壁纸弹窗明暗度（0–200，100 = 原图），只作用于壁纸做底的弹窗。 */
     private static final String KEY_WALLPAPER_DIM = "wallpaper_dim";
     /** 明暗度语义从「压暗值」改成「明暗度」的一次性换算标记。 */
@@ -924,6 +929,8 @@ public class FreezeListActivity extends BaseActivity {
     private int settingsTagMode = TAG_MODE_SWIPE;
     /** 主题皮肤行的状态字（默认/流光），切皮肤时原地刷新。 */
     private TextView skinStateView;
+    /** 设置页「主题皮肤」行本身：设了自定义壁纸时隐藏（壁纸与铺底皮肤互斥），清除后恢复。 */
+    private LinearLayout skinRow;
     /** 色光风格行（选流光才显示）。 */
     private LinearLayout liquidThemeRow;
     /** 色光风格状态字。 */
@@ -1323,14 +1330,17 @@ public class FreezeListActivity extends BaseActivity {
                         .putString(lk(KEY_WALLPAPER_URI), uri.toString())
                         .putInt(lk(KEY_WALLPAPER_BLUR), 0)
                         .apply();
-                // 流光/默认（铺底皮肤）下自定义壁纸会被忽略：先切回「经典」皮肤，壁纸才能真正显示
+                // 铺底皮肤下自定义壁纸会被忽略：先记住用户原来的皮肤，再切到「经典」
+                // 皮肤让壁纸能显示；这样清除壁纸时可以恢复回用户选壁纸前用的那款皮肤
                 if (Skin.flowing(this)) {
+                    prefs().edit().putInt(KEY_WALLPAPER_PREV_SKIN, Skin.get(this)).apply();
                     applySkin(Skin.DEFAULT, null);
                 }
                 mirrorWallpaperToOtherIfGlobal();
                 rebuildWallpaperDrawable();
                 applyWallpaperBackground();
                 refreshGlobalSurfaceBg();
+                applySkinRowForWallpaper();
                 if (layoutWpState != null) {
                     layoutWpState.setText("已设置（点击清除）");
                 }
@@ -2515,10 +2525,19 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
+    /** 设了自定义壁纸时隐藏「主题皮肤」行：壁纸会盖掉铺底皮肤，留着这行切换只会让人困惑；
+     *  清除壁纸后自动恢复。判定用当前形态实际加载的壁纸，与下方 wp 同一口径。 */
+    private void applySkinRowForWallpaper() {
+        if (skinRow != null) {
+            skinRow.setVisibility(wallpaperBitmap != null ? View.GONE : View.VISIBLE);
+        }
+    }
+
     /** 壁纸设好/清掉后立刻切换这几条的显隐，不用重建设置页。
      *  只有流光皮肤下按钮底板是色光玻璃层，透明度/模糊度两条都不再起作用，一起隐藏；
      *  默认（典藏）/ 经典 / 黑白 / 柔光的调节项全部保持可见。 */
     private void refreshFabWallpaperRows() {
+        applySkinRowForWallpaper();
         boolean glass = hidesTuningRows();
         boolean wp = wallpaperBitmap != null && !glass;
         if (fabBlurSection != null) {
@@ -3446,12 +3465,18 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     private void clearCustomWallpaper() {
+        // 选壁纸时若从铺底皮肤临时切到了「经典」，清除后恢复回用户选壁纸前用的那款皮肤；
+        // 用户中途手动换过皮肤（不再是经典）时不覆盖，尊重其当前选择
+        int prevSkin = prefs().getInt(KEY_WALLPAPER_PREV_SKIN, -1);
+        boolean restoreSkin = prevSkin >= 0 && Skin.get(this) == Skin.DEFAULT
+                && prevSkin != Skin.DEFAULT;
         prefs().edit()
                 .remove(lk(KEY_WALLPAPER_URI))
                 .remove(lk(KEY_WALLPAPER_ZOOM))
                 .remove(lk(KEY_WALLPAPER_DX))
                 .remove(lk(KEY_WALLPAPER_DY))
                 .remove(lk(KEY_WALLPAPER_BLUR))
+                .remove(KEY_WALLPAPER_PREV_SKIN)
                 .apply();
         wallpaperUri = null;
         wallpaperBlur = 0;
@@ -3461,6 +3486,10 @@ public class FreezeListActivity extends BaseActivity {
         mirrorWallpaperToOtherIfGlobal();
         applyWallpaperBackground();
         refreshGlobalSurfaceBg();
+        applySkinRowForWallpaper();
+        if (restoreSkin) {
+            applySkin(prevSkin, null);
+        }
     }
 
     /** 皮肤切换：立刻刷新页面与已开着的弹窗，并补齐/摘掉弹窗底下的液态层。 */
@@ -6712,18 +6741,38 @@ public class FreezeListActivity extends BaseActivity {
             }
             saveTabs();
         }
-        // 每次进入列表都落回默认标签（没设置过就按原来的第一个可见标签）
-        currentTabId = defaultTabId();
+        // 进入列表时的标签选择：
+        // - 用户显式设过「默认标签」且仍可见 → 用默认标签（保持原行为）；
+        // - 没设默认标签 → 不强制按「用户应用」，而是延续用户上次停留的标签（KEY_CURRENT_TAB）；
+        // - 记忆的标签已删除/隐藏，或压根没有 → 回落到第一个可见标签。
+        String explicitDefault = prefs().getString(KEY_DEFAULT_TAB, null);
+        Tab defTab = explicitDefault == null ? null : findTab(explicitDefault);
+        if (defTab != null && defTab.visible) {
+            currentTabId = explicitDefault;
+        } else {
+            String remembered = prefs().getString(KEY_CURRENT_TAB, null);
+            Tab rememberedTab = remembered == null ? null : findTab(remembered);
+            currentTabId = (rememberedTab != null && rememberedTab.visible)
+                    ? remembered : firstVisibleTabId();
+        }
         prefs().edit().putString(KEY_CURRENT_TAB, currentTabId).apply();
     }
 
-    /** 默认标签：设置过且仍然可见才生效；否则落到第一个可见标签。 */
+    /** 默认标签：显式设置过且仍可见就用它；否则延续上次停留的标签；再否则落到第一个可见标签。 */
     private String defaultTabId() {
         String id = prefs().getString(KEY_DEFAULT_TAB, null);
         if (id != null) {
             Tab t = findTab(id);
             if (t != null && t.visible) {
                 return id;
+            }
+        }
+        // 没设默认标签：延续用户上次停留的标签（KEY_CURRENT_TAB），不再强制回「用户应用」
+        String remembered = prefs().getString(KEY_CURRENT_TAB, null);
+        if (remembered != null) {
+            Tab t = findTab(remembered);
+            if (t != null && t.visible) {
+                return remembered;
             }
         }
         return firstVisibleTabId();
@@ -11732,11 +11781,11 @@ public class FreezeListActivity extends BaseActivity {
         badge.setLayoutParams(bLp);
         iconBox.addView(badge);
 
-        // 隐藏应用模式：已隐藏的图标在右下角打「眼睛斜杠」角标（深灰圆底，20dp）
+        // 隐藏应用模式：已隐藏的图标在右下角打「眼睛斜杠」角标；尺寸与贴边位置和白名单盾牌共用同一套几何
         ImageView hiddenBadge = new ImageView(this);
         hiddenBadge.setImageResource(R.drawable.ic_hidden_badge);
         FrameLayout.LayoutParams hLp = new FrameLayout.LayoutParams(
-                Ui.dp(this, 20), Ui.dp(this, 20));
+                Ui.dp(this, 14), Ui.dp(this, 14));
         hLp.gravity = Gravity.BOTTOM | Gravity.END;
         hLp.bottomMargin = Ui.dp(this, 1);
         hLp.rightMargin = Ui.dp(this, 1);
@@ -12514,14 +12563,27 @@ public class FreezeListActivity extends BaseActivity {
             cell.hiddenBadge.setVisibility(it.hidden ? View.VISIBLE : View.GONE);
             if (it.hidden
                     && cell.hiddenBadge.getLayoutParams() instanceof FrameLayout.LayoutParams) {
-                // 隐藏标识位置可选左下 / 右下（默认右下）；与白名单标识同边时让位避免重叠
+                // 隐藏标识位置可选左下 / 右下（默认右下）；尺寸与贴边内缩跟白名单标识共用同一套几何
+                int[] g = iconBadgeGeometry();
+                int size = g[0];
+                int inset = g[1];
                 FrameLayout.LayoutParams hLp =
                         (FrameLayout.LayoutParams) cell.hiddenBadge.getLayoutParams();
-                int hSide = hiddenBadgeRight ? Gravity.END : Gravity.START;
-                hLp.gravity = Gravity.BOTTOM | hSide;
-                hLp.leftMargin = hiddenBadgeRight ? 0 : Ui.dp(this, 1);
-                hLp.rightMargin = hiddenBadgeRight ? Ui.dp(this, 1) : 0;
-                cell.hiddenBadge.setLayoutParams(hLp);
+                int side = hiddenBadgeRight ? Gravity.END : Gravity.START;
+                int leftMargin = hiddenBadgeRight ? 0 : inset;
+                int rightMargin = hiddenBadgeRight ? inset : 0;
+                if (hLp.width != size || hLp.height != size
+                        || hLp.gravity != (Gravity.BOTTOM | side)
+                        || hLp.leftMargin != leftMargin || hLp.rightMargin != rightMargin
+                        || hLp.bottomMargin != inset) {
+                    hLp.width = size;
+                    hLp.height = size;
+                    hLp.gravity = Gravity.BOTTOM | side;
+                    hLp.leftMargin = leftMargin;
+                    hLp.rightMargin = rightMargin;
+                    hLp.bottomMargin = inset;
+                    cell.hiddenBadge.setLayoutParams(hLp);
+                }
             }
         }
         // 冻结图标样式：0=全彩（名称左侧补雪花），1..8=按方向灰化半边
@@ -12573,15 +12635,11 @@ public class FreezeListActivity extends BaseActivity {
                     ? R.drawable.ic_whitelist_badge : R.drawable.ic_whitelist_badge_off);
             cell.whiteBadge.setVisibility(white ? View.VISIBLE : View.GONE);
             if (white) {
-                // 白名单标识贴左下角：图标位图自带一圈透明边，按位图里看得见的圆角来算，
+                // 白名单标识贴左下角：按图标位图里看得见的圆角来算（与隐藏标识共用同一套几何），
                 // 让蓝色圆的边正好卡在图标圆角内侧，不越过圆角
-                int iconPx = computedIconPx();
-                int artInset = Math.round(iconPx * 0.06f);
-                int artCorner = Math.round(iconPx * 0.235f);
-                int size = Math.min(Ui.dp(this, 18), Math.round(iconPx * 0.42f));
-                int r = Math.round(size * 5 / 12f);
-                int center = artCorner - (int) Math.floor((artCorner - r) / 1.414f);
-                int inset = artInset + center - size / 2;
+                int[] g = iconBadgeGeometry();
+                int size = g[0];
+                int inset = g[1];
                 FrameLayout.LayoutParams wlp =
                         (FrameLayout.LayoutParams) cell.whiteBadge.getLayoutParams();
                 // 隐藏态：白名单标识让到隐藏标识的对侧，避免两个角标叠在一起
@@ -16844,6 +16902,22 @@ public class FreezeListActivity extends BaseActivity {
         return Math.max(min, Math.min(max, icon));
     }
 
+    /**
+     * 图标角标（白名单盾牌 / 隐藏斜杠眼）的共用几何：按图标圆角算看得见的贴边内缩与尺寸，
+     * 让角标圆的边正好卡在图标圆角内侧不越界。两枚角标用同一份结果，大小和位置才对齐。
+     * 返回 {size, inset}。
+     */
+    private int[] iconBadgeGeometry() {
+        int iconPx = computedIconPx();
+        int artInset = Math.round(iconPx * 0.06f);
+        int artCorner = Math.round(iconPx * 0.235f);
+        int size = Math.min(Ui.dp(this, 18), Math.round(iconPx * 0.42f));
+        int r = Math.round(size * 5 / 12f);
+        int center = artCorner - (int) Math.floor((artCorner - r) / 1.414f);
+        int inset = artInset + center - size / 2;
+        return new int[]{size, inset};
+    }
+
     private int currentIconDp() {
         return Math.round(computedIconPx() / getResources().getDisplayMetrics().density);
     }
@@ -18975,10 +19049,10 @@ public class FreezeListActivity extends BaseActivity {
         slp.topMargin = Ui.dp(this, 5);
         root.addView(scroller, slp);
 
-        // 与「主副应用关联」同一套 AlertDialog：标题在内容内左对齐，底部返回按钮
+        // 与「主副应用关联」同一套 AlertDialog：标题在内容内左对齐，底部确认按钮
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setView(root)
-                .setNegativeButton("返回", null)
+                .setNegativeButton("确认", null)
                 .create();
         dialog.setOnDismissListener(d -> {
             summary.setText(mode == TAG_MODE_LOCK
@@ -20649,7 +20723,7 @@ public class FreezeListActivity extends BaseActivity {
         skinState.setTextColor(getColor(R.color.text_secondary));
         skinState.setGravity(Gravity.END);
         skinState.setText(Skin.pickerName(this));
-        LinearLayout skinRow = new LinearLayout(this);
+        skinRow = new LinearLayout(this);
         skinRow.setOrientation(LinearLayout.HORIZONTAL);
         skinRow.setGravity(Gravity.CENTER_VERTICAL);
         skinRow.setPadding(Ui.dp(this, 42), Ui.dp(this, 7), 0, Ui.dp(this, 7));
@@ -29425,7 +29499,7 @@ public class FreezeListActivity extends BaseActivity {
         card.addView(developer);
 
         TextView intro = Ui.text(this,
-                "集百家之长，合凚之美\n做最人性化的应用冻结工具",
+                "集百家之长，合凚之美\n做最人性化的应用管控工具",
                 13, Ui.TEXT_PRIMARY, true);
         intro.setGravity(Gravity.CENTER);
         intro.setLineSpacing(Ui.dp(this, 4), 1f);
@@ -29437,52 +29511,48 @@ public class FreezeListActivity extends BaseActivity {
         featureTitle.setPadding(0, Ui.dp(this, 16), 0, 0);
         card.addView(featureTitle);
 
-        String featureText = "· 使用先知：需 Root 、Shizuku、Dhizuku授权，Root 模式下可激活 LSPosed 进行功能增强；\n"
+        String featureText = "· 使用先知：需 Root、Shizuku、Dhizuku授权；\n"
                 + "· 使用声明：凚不收集任何数据，仅在点击检查更新时访问 GitHub，其余时间离线运行，项目已开源；\n"
-                + "【基础】\n"
-                + "· 执行模式：功能模式（极客/普通）、冻结与暂停方式、授权模式切换；\n"
-                + "· 两种形态：半屏列表与全屏列表随时切换；\n"
-                + "· 名单与标签：新建、重命名、隐藏、排序，并可设每次默认显示的标签页，长按列表标签页可重命名、排序；\n"
+                + "【基本操作】\n"
+                + "· 执行模式：极客/普通、冻结/暂停、授权模式的切换；\n"
+                + "· 标签即分组：可新建、重命名、隐藏、排序；长按列表顶部标签可重命名、排序；\n"
+                + "· 默认页：每次打开显示的标签；未设时显示上次标签；\n"
+                + "· 手势功能：长按底栏空白处打开快面板，长按空白处滑动可左右切换标签、上滑进全屏、下滑回半屏；\n"
                 + "· 半屏调节：开启后拖动顶部小白条调整高度；\n"
-                + "【进阶】\n"
-                + "· 白名单：名单内应用不会被冻结/隐藏；但长按桌面图标与快捷方式的一键冻结不受限；\n"
-                + "· 隐藏应用模式：Root、Dhizuku、Shizuku(root) 专属；仍可在列表打开或取消隐藏；\n"
-                + "· 长按列表空白处手势：左右滑切换标签，上滑进全屏、下滑回半屏，自行开启；\n"
-                + "· 长按底栏手势：打开快面板，添加快捷设置，一眼看完当前状态，自行开启；\n"
-                + "· 快面板：可自由添加各类项目到面板，一眼掌握想了解的信息；\n"
-                + "· 隐私保护：每次进入凚都需要验证，与系统锁屏验证一致；可设置再次验证时长0-5分钟；点击凚创建的快捷方式无需验证；\n"
-                + "【冻结操作】\n"
-                + "· 一键冻结：底部按钮冻住全部列表；\n"
-                + "· 一键解冻：长按底部冻结按钮，弹出解冻选项；\n"
-                + "· " + batchTabOnlyLabel() + "：一键" + channelWord()
-                        + "与长按解冻只处理当前列表，默认开启项；\n"
-                + "· 冻结保护：充电时不冻结、有通知不冻结；\n"
-                + "· 关联应用：打开主应用可静默解冻副应用，冻结主应用也冻结副应用，可关联多个副应用；\n"
-                + "【Shizuku特权】\n"
-                + "· 自动化：划卡、锁屏定时、回后台定时(冻结/暂停)；\n"
-                + "【LSPosed特权】\n"
-                + "· 自动化：划卡、锁屏定时、回后台定时(冻结/暂停/隐藏)；\n"
-                + "· 静默打开置灰图标：暂停保留图标后，点击桌面置灰图标直接打开，回后台不暂停；\n"
-                + "· 网页免解链启动：网页可直接唤起冻结中的应用，可设回冻时间；\n"
-                + "· 无感唤醒：应用跳转可唤醒被冻结应用，可设回冻时间；\n"
-                + "· 列表即停 Lite（Beta）：只冻结列表内已解冻且处于后台的应用，再次进入不重载；\n"
-                + "· 桌面始终显示桌面图标：冻结后图标不消失、可在桌面打开；重启后图标会消失，一键解冻再冻结可恢复；\n"
-                + "· 消除启动白底：全屏透明度调节后冷启动白底消失，并优化半屏打开动画；\n"
-                + "【界面美化】\n"
-                + "· 全屏与半屏美化：主题界面、透明度、图标个数/大小、隐藏半屏状态栏、去掉 toast 等；\n"
-                + "· 冻结图标样式：全彩、全灰，左灰右彩等八种半灰半彩；\n"
-                + "· 列表应用图标：可选桌面当前图标、APK图标包；\n"
+                + "· 底部按钮：点击按当前列表冻结、暂停或隐藏，长按弹出解冻选项；默认仅处理当前列表，关闭后处理全部；\n"
+                + "· 两种形态：半屏与全屏列表，随时切换；\n"
+                + "· 长按桌面图标：快速打开半屏、一键冻结、一键解冻；\n"
+                + "【保护与关联】\n"
+                + "· 白名单：名单内应用不会被冻结或隐藏；长按桌面图标与快捷方式的一键冻结不受此限；\n"
+                + "· 冻结保护：充电中、有通知时不冻结；\n"
+                + "· 关联应用：打开主应用静默解冻副应用，冻结主应用也冻结副应用，可关联多个副应用；\n"
+                + "· 隐藏最近任务：不在最近任务卡片中显示凚；\n"
+                + "· 隐藏应用：Root、Dhizuku、Shizuku(root) 支持，仍可在列表取消隐藏；\n"
+                + "· 隐私保护：进入凚需验证，可设 0-5 分钟免验证，快捷方式免验证；\n"
+                + "【自动化】\n"
+                + "· Shizuku/Dhizuku特权：划卡/锁屏/回后台定时自动冻结/暂停，LSPosed 支持隐藏；\n"
+                + "· 即停 Lite（Beta）：只冻结列表内已解冻且处于后台的应用，再次进入不重载；\n"
+                + "· 桌面图标常显：冻结后图标不消失、可直接打开；重启后消失，解冻再冻结可恢复；\n"
+                + "· 置灰图标静默打开：暂停后点桌面置灰图标直接打开，回后台不再暂停；\n"
+                + "· 网页免解链启动：网页可直接唤起冻结应用；\n"
+                + "· 无感跳转唤醒：应用跳转可唤醒冻结应用；\n"
+                + "· 快捷方式免解打开：经凚创建的快捷方式无需解冻即可打开；\n"
+                + "· 消除启动白底：全屏透明度调节后冷启动白底消失，半屏打开动画同步优化；\n"
+                + "【小工具】\n"
+                + "· 快面板：自由添加项目，一眼掌握数据状态；\n"
+                + "· 正在运行：查看各应用运存与 CPU 占用；\n"
+                + "· 耗电审计：本次开机各应用唤醒次数与唤醒后时长；\n"
+                + "· 设备电量数据：可加入快面板，显示温度、电压、功率、当前容量、满充估算，另外，循环次数仅支持 Root；\n"
+                + "· 应用管理：长按图标进入，可创建快捷方式或磁贴、查签名、看目录关联、提取安装包、开关组件、管理权限；\n"
+                + "· 安装工具：其他应用打开选凚，可安装 apk1、apks；\n"
+                + "· 自身快捷：在设置页-快捷方式管理添加到桌面或磁贴，含一键压制解禁、白名单开关、隐藏开关、压制并锁屏、解禁并锁屏、打开半屏列表；\n"
+                + "【个性化】\n"
+                + "· 主题皮肤、透明度、图标个数与大小、隐藏半屏状态栏、去掉提示 toast 等；\n"
+                + "· 冻结图标样式：全彩、全灰、左灰右彩等八种半灰半彩；\n"
+                + "· 列表图标：可选桌面当前图标或 APK 原图标；\n"
                 + "【其他】\n"
-                + "· 外部快捷1：长按凚图标可打开半屏/一键冻结/解冻；\n"
-                + "· 外部快捷2：在设置页-快捷方式管理-添加凚自身快捷方式添加一键压制/解禁、白名单开关/隐藏应用开关/压制并锁屏/解禁并锁屏到桌面；\n"
-                + "· 外部快捷3：长按列表应用或选择应用（全部应用），为目标应用添加启动项到桌面；\n"
-                + "· 添加磁贴：在「添加凚自身快捷方式」里点「创建到磁贴」，可把一键压制/解禁、白名单、隐藏应用放上快捷设置；也可长按列表应用或选择应用（全部应用）为目标应用添加页面磁贴；\n"
-                + "· 正在运行：可查看全部应用的运存 / CPU 占用情况；\n"
-                + "· 耗电审计：可查看本次开机至今应用的被唤醒次数，以及唤醒后又工作了多久等；\n"
-                + "· 设备电量数据：快面板可添加设备电量数据，可显示：电池温度、电压、功率、当前容量、满充估算、循环次数，(循环次数仅Root模式专属)；\n"
-                + "· 隐藏最近任务卡片：不在最近任务中显示凚的后台；\n"
                 + "· 备份恢复：可单独恢复桌面图标、白名单、关联应用、列表、配置；\n"
-                + "· 诊断包：长按关于凚 logo 导出本地诊断包，含进程读数专项，可排查正在运行 / 耗电审计读不出数据的原因；";
+                + "· 诊断包：长按关于凚 logo 导出本地，发给开发者用于排查与修复；";
         // 每条开头的功能名用主色加粗，后面的说明文字用次要色，两者明显区分
         android.text.SpannableString feats = new android.text.SpannableString(featureText);
         int nameColor = Ui.wpPrimary(this);

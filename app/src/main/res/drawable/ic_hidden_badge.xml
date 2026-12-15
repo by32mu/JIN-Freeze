@@ -1,13 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 隐藏应用标识：深灰圆底 + 白色「眼睛斜杠」，贴图标右下角（20dp）。
-     与白名单的蓝底盾牌（左下）成对，但不靠颜色区分状态，缩小后仍能认出"看不见"的字义。
+<!-- 隐藏应用标识：深灰圆底 + 白色「眼睛斜杠」，贴图标右下角。
+     与白名单的蓝底盾牌（左下）成对，不靠颜色区分状态，缩小后仍能认出"看不见"的字义。
      画法：眼睛用一整条闭合的杏仁轮廓（比上下两段弧在小尺寸下更连贯），
-     斜杠先用深灰粗线压出切口、再叠白色细线，避免白线直接压在白眼形上糊成一片 -->
+     斜杠先用深灰粗线压出切口、再叠白色细线，避免白线直接压在白眼形上糊成一片。
+     整体按 10/11.4 缩到和白名单盾牌同一圆径占比（圆半径 10/24），两枚角标同尺寸显示才对得上 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <group
+        android:scaleX="0.877"
+        android:scaleY="0.877"
+        android:pivotX="12"
+        android:pivotY="12">
     <path
         android:fillColor="#5E6672"
         android:pathData="M12,12m-11.4,0a11.4,11.4 0 1,0 22.8,0a11.4,11.4 0 1,0 -22.8,0" />
@@ -32,4 +38,5 @@
         android:strokeColor="#FFFFFF"
         android:strokeLineCap="round"
         android:strokeWidth="1.8" />
+    </group>
 </vector>
