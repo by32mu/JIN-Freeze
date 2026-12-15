@@ -255,14 +255,7 @@ public class PowerAuditActivity extends JinPanelActivity {
         body.addView(listBox, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView note = Ui.text(this,
-                "累计 CPU 含你自己用手机的时间，常用应用天然偏高；"
-                        + "被系统叫醒次数多、每次醒来跑得久，都是真耗电。"
-                        + "数据统计自本次开机，只审计不改任何设置。",
-                11, Ui.TEXT_SECONDARY, false);
-        note.setLineSpacing(Ui.dp(this, 3), 1f);
-        body.addView(note, lp(0, 12, 0, 8));
-
+        // 2026-12-15 用户：主页最底部小灰字（说明文字）去掉；说明仍保留在每行详情卡的「怎么看」里。
         load();
         // 打开期间每 3 秒自动刷新，不再只有「打开那一刻 / 手动点刷新」才有数据
         listBox.postDelayed(poll, POLL_MS);
@@ -936,7 +929,9 @@ public class PowerAuditActivity extends JinPanelActivity {
         addDetailHeader(content, b.pkg, b.label, b.icon != null ? b.icon : defaultIcon(),
                 joinable ? new View[]{stopIcon, listIcon[0]} : null);
         if (b.pkg.isEmpty()) {
-            content.addView(Ui.text(this, detail, 11, Ui.TEXT_SECONDARY, false));
+            TextView sharedUidDetail = Ui.text(this, detail, 11, Ui.TEXT_SECONDARY, false);
+            sharedUidDetail.setPadding(Ui.dp(this, 6), 0, 0, 0);
+            content.addView(sharedUidDetail);
         }
 
         View line = new View(this);
@@ -962,8 +957,10 @@ public class PowerAuditActivity extends JinPanelActivity {
                 content.addView(alarmRow(rows.get(i)));
             }
             if (rows.size() > max) {
-                content.addView(Ui.text(this, "还有 " + (rows.size() - max) + " 个闹钟未显示",
-                        11, Ui.TEXT_SECONDARY, false));
+                TextView moreAlarms = Ui.text(this, "还有 " + (rows.size() - max) + " 个闹钟未显示",
+                        11, Ui.TEXT_SECONDARY, false);
+                moreAlarms.setPadding(Ui.dp(this, 6), 0, 0, 0);
+                content.addView(moreAlarms);
             }
         }
         if (!b.lockRows.isEmpty()) {
@@ -980,6 +977,8 @@ public class PowerAuditActivity extends JinPanelActivity {
                         + "「按着 CPU」是它此刻还攥着唤醒锁，手机想睡也睡不下去。",
                 11, Ui.TEXT_SECONDARY, false);
         legend.setLineSpacing(Ui.dp(this, 3), 1f);
+        // 左侧 6dp：与上面字段行 / 分组标题同一条竖线（2026-12-15 用户：小灰字没对齐）
+        legend.setPadding(Ui.dp(this, 6), 0, 0, 0);
         content.addView(legend, lp(0, 4, 0, 0));
 
         // 底部只剩「返回」（用户口径 2026-12-11：放到最下面、用上一页的蓝色）；

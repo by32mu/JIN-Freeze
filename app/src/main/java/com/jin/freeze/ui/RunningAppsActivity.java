@@ -213,16 +213,7 @@ public class RunningAppsActivity extends JinPanelActivity {
         body.addView(listBox, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView note = Ui.text(this,
-                "按 uid 汇总，同一应用的多条进程合成一行；系统共享 uid 里跑着多个服务，"
-                        + "不能算到某一个应用头上。内存是该 uid 下所有进程的常驻合计。",
-                11, Ui.TEXT_SECONDARY, false);
-        note.setLineSpacing(Ui.dp(this, 3), 1f);
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nlp.topMargin = Ui.dp(this, 10);
-        body.addView(note, nlp);
-
+        // 2026-12-15 用户：主页最底部小灰字（说明文字）去掉。
         load();
         // 打开期间每 3 秒自动刷新，不再只有「打开那一刻 / 手动点刷新」才有数据
         listBox.postDelayed(poll, POLL_MS);
@@ -930,9 +921,11 @@ public class RunningAppsActivity extends JinPanelActivity {
         addDetailHeader(content, e.pkg, e.label, e.icon != null ? e.icon : defaultIcon(),
                 joinable ? new View[]{stopIcon, listIcon[0]} : null);
         if (e.pkg.isEmpty()) {
-            content.addView(Ui.text(this,
+            TextView uidDetail = Ui.text(this,
                     e.system ? "系统共享 uid " + e.uid : "uid " + e.uid,
-                    11, Ui.TEXT_SECONDARY, false));
+                    11, Ui.TEXT_SECONDARY, false);
+            uidDetail.setPadding(Ui.dp(this, 6), 0, 0, 0);
+            content.addView(uidDetail);
         }
 
         View line = new View(this);
@@ -970,8 +963,10 @@ public class RunningAppsActivity extends JinPanelActivity {
                 content.addView(row);
             }
             if (rows.size() > max) {
-                content.addView(Ui.text(this, "还有 " + (rows.size() - max) + " 个进程未显示",
-                        11, Ui.TEXT_SECONDARY, false));
+                TextView moreProcs = Ui.text(this, "还有 " + (rows.size() - max) + " 个进程未显示",
+                        11, Ui.TEXT_SECONDARY, false);
+                moreProcs.setPadding(Ui.dp(this, 6), 0, 0, 0);
+                content.addView(moreProcs);
             }
         }
 
