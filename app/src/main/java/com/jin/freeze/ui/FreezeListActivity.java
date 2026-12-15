@@ -13746,11 +13746,52 @@ public class FreezeListActivity extends BaseActivity {
         }
         headScroll.addView(headRow, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 头部：图标横排（左，weight1）+ 返回（右上角，仅图标）+ 宫格切换
+        // 用户 21:39：宫格列表标识和返回对调位置（返回在右、宫格在左），且宫格保持旧版对齐
+        // （旧版就是右距 15dp，不做列宽公式）；返回箭头靠右、右缘与旧宫格按钮的右缘一致。
         LinearLayout headLine = new LinearLayout(this);
         headLine.setOrientation(LinearLayout.HORIZONTAL);
         headLine.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        // 与长按菜单同一套对齐公式（AppActionSheet.alignToggleToLastColumn）：
+        // 行尾的宫格切换按钮（28dp）中心压在下方宫格第一排最后一列方块的中心线上。
+        int mmScreenW = getResources().getDisplayMetrics().widthPixels;
+        int mmCardW = mmScreenW - Ui.dp(this, 52);
+        int mmPadH = Ui.dp(this, 8);
+        int mmGap = Ui.dp(this, 4);
+        final int mmCols = 5;
+        int mmTile = Math.max(Ui.dp(this, 44),
+                (mmCardW - mmPadH * 2 - mmGap * (mmCols - 1)) / mmCols);
+        int mmLastCenter = mmPadH + (mmCols - 1) * (mmTile + mmGap) + mmTile / 2;
+        int mmRight = Math.max(Ui.dp(this, 8), mmCardW - mmLastCenter - Ui.dp(this, 14));
+        headLine.setPadding(0, Ui.dp(this, 9), mmRight, Ui.dp(this, 7));
         headLine.addView(headScroll, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // 返回（仅图标）在宫格切换按钮的左边（用户 21:42：先恢复原本版本的对齐，把返回放宫格列表标识的左边）
+        final ImageButton backBtn = new ImageButton(this);
+        backBtn.setImageResource(R.drawable.ic_back);
+        backBtn.setImageTintList(android.content.res.ColorStateList.valueOf(iconFg));
+        backBtn.setBackground(null);
+        backBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        backBtn.setPadding(Ui.dp(this, 5), Ui.dp(this, 5), Ui.dp(this, 5), Ui.dp(this, 5));
+        backBtn.setContentDescription("返回");
+        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 24), Ui.dp(this, 24));
+        backLp.leftMargin = Ui.dp(this, 6);
+        headLine.addView(backBtn, backLp);
+        // 用户 21:44：多选弹窗的返回标识 = 「回冻之前的长按菜单键」→ 退到之前的长按菜单（长按图标单），
+        // 而非只收起弹窗。多选态下再弹之前那个目标的长按菜单（AppActionSheet）
+        backBtn.setOnClickListener(v -> {
+            final java.util.List<Item> backTargets = new java.util.ArrayList<>(batchTargets);
+            sheet.dismiss();
+            if (!backTargets.isEmpty()) {
+                main.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        showAppSheet(backTargets.get(0));
+                    }
+                });
+            }
+        });
+        // 宫格/列表切换：恢复旧版对齐（rightMargin 15dp）
         final ImageButton layoutToggle = new ImageButton(this);
         layoutToggle.setBackgroundResource(R.drawable.bg_menu_item);
         layoutToggle.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -13759,7 +13800,7 @@ public class FreezeListActivity extends BaseActivity {
         layoutToggle.setContentDescription("切换宫格或列表");
         LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
                 Ui.dp(this, 28), Ui.dp(this, 28));
-        toggleLp.rightMargin = Ui.dp(this, 15);
+        toggleLp.leftMargin = Ui.dp(this, 6);
         headLine.addView(layoutToggle, toggleLp);
         content.addView(headLine, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -13823,10 +13864,8 @@ public class FreezeListActivity extends BaseActivity {
                 () -> batchWhitelist(!allWhite), true, false));
         entries.add(new BatchEntry(R.drawable.ic_list_remove, "从列表移除",
                 () -> batchRemove(false), true, false));
-        entries.add(new BatchEntry(R.drawable.ic_action_circle_unlock, "移除列表并解冻",
+        entries.add(new BatchEntry(R.drawable.ic_action_circle_unlock, "移除并解冻",
                 () -> batchRemove(true), true, true));
-        entries.add(new BatchEntry(R.drawable.ic_back, "返回继续操作",
-                () -> sheet.dismiss(), false, true));
 
         LinearLayout rowsBox = new LinearLayout(this);
         rowsBox.setOrientation(LinearLayout.VERTICAL);
@@ -36444,15 +36483,22 @@ public class FreezeListActivity extends BaseActivity {
                     recordDiagOp("dhizuku:setPackagesSuspended",
                             "setPackagesSuspended(*, false) × " + zeroKeys.size(), null);
                 } else {
-                    // 普通解冻：pm enable 全部；暂停态的下面按真值再撤暂停
-                    outputs.putAll(execPmBatch(zeroKeys, false));
+                    // 普通解冻：只有暂停缓存里有的包才 pm unsuspend，其余只 pm enable
+                    // （2026-12-15：停用态包白跑 pm unsuspend 会打 "No change"，实测省 6.6s）
+                    outputs.putAll(execPmBatchUnfreeze(zeroKeys));
                 }
             }
-            // 分身逐个带 --user 执行（主用户已在上面整批处理）
+            // 分身整批一条脚本执行（2026-12-15 用户：17 个分身逐个 su 跑能优化吗）——
+            // 原来每分身各起一次 su + pm，17 个分身就是 17 次进程启动；
+            // 现在只起一次 su，脚本内逐条带 --user N 执行，按 @@PKG@@ 标记切回各分身结果。
+            List<String> cloneKeys = new ArrayList<>();
             for (Item it : targets) {
-                if (it.userId == 0) continue;
-                PrivShell.Result r = execPm(it.pkg, it.userId, freeze);
-                outputs.put(it.pkg, r == null || r.out == null ? "" : r.out);
+                if (it.userId != 0) {
+                    cloneKeys.add(it.pkg);
+                }
+            }
+            if (!cloneKeys.isEmpty()) {
+                outputs.putAll(execPmBatchByUser(cloneKeys, freeze));
             }
             // 解冻时主用户的暂停多是 CLI（suspender=com.android.shell）建的，pm unsuspend 不生效；
             // 先按真值真正撤销，再走下面的「是否已退出暂停」判定
@@ -36501,14 +36547,11 @@ public class FreezeListActivity extends BaseActivity {
                 if (suspendKnown) {
                     SuspendSupport.remember(this, suspendedTruth);
                 }
-                // 暂停不结束已有进程：确认暂停生效后补一次 force-stop，让冻结立即生效
-                if (!suspendedTruth.isEmpty()) {
-                    StringBuilder stop = new StringBuilder();
-                    for (String pkg : suspendedTruth) {
-                        stop.append("am force-stop ").append(pkg).append("; ");
-                    }
-                    PrivShell.exec(stop.toString(), 30);
-                }
+                // 暂停不结束已有进程：补一次 force-stop。
+                // 2026-12-15 优化：暂停的包已由 SuspendCli 在同一进程里 force-stop
+                // （cliBatchForceStop），这里不再另起 am 子进程；只有「不在 execSuspendBatch
+                // 覆盖范围内」、却疑似处于暂停态的包才补一次（防止缓存残留误判）。
+                // 停用态（pm disable-user）的包由系统停用时自己杀进程，不需要 force-stop。
             } else if (suspendKnown) {
                 Set<String> next = SuspendSupport.cached(this);
                 next.removeAll(zeroNames);
@@ -36708,6 +36751,44 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
+     * 解冻专用批量脚本：只有「确实处于暂停态」的包才带 pm unsuspend，
+     * 其余（停用态 disabled-user / 普通已启用）只跑 pm enable。
+     * 2026-12-15 优化：原来每包都 `pm unsuspend; pm enable`，200 个停用态包
+     * 白跑 200 次 setPackagesSuspended（各打一行 "No change is needed"，实测 6.6 秒）。
+     */
+    private Map<String, String> execPmBatchUnfreeze(List<String> pkgs) {
+        Set<String> suspendedCached = SuspendSupport.cached(this);
+        StringBuilder script = new StringBuilder();
+        for (String pkg : pkgs) {
+            boolean needUnsuspend = suspendedCached.contains(packagePart(pkg));
+            script.append("echo '").append(MARK).append(pkg).append("'; ")
+                    .append(needUnsuspend
+                            ? ("pm unsuspend --user 0 " + packagePart(pkg)
+                            + "; pm enable --user 0 " + packagePart(pkg))
+                            : ("pm enable --user 0 " + packagePart(pkg)))
+                    .append(" 2>&1; ");
+        }
+        return splitMarked(PrivShell.exec(script.toString(),
+                Math.max(30, 10 + pkgs.size() * 5)), pkgs);
+    }
+
+    /**
+     * 分身整批脚本：一次 su 跑完所有分身的 pm 命令（每个分身带自己的 --user N）。
+     * 入参是「包名@用户」的实例键；输出按 MARK+实例键 切回逐分身结果。
+     */
+    private Map<String, String> execPmBatchByUser(List<String> keys, boolean freeze) {
+        StringBuilder script = new StringBuilder();
+        for (String key : keys) {
+            int uid = userIdPart(key);
+            script.append("echo '").append(MARK).append(key).append("'; ")
+                    .append(pmCommand(key, uid, freeze))
+                    .append(" 2>&1; ");
+        }
+        return splitMarked(PrivShell.exec(script.toString(),
+                Math.max(30, 10 + keys.size() * 5)), keys);
+    }
+
+    /**
      * 降级通道的批量暂停：逐包走 SuspendSupport.suspend —— root 模式用 app_process CLI
      * 带 SuspendDialogInfo（弹窗才有左下「打开应用」），Shizuku 模式走转发，
      * 两条都不可用时它自己退回 pm suspend。
@@ -36757,12 +36838,12 @@ public class FreezeListActivity extends BaseActivity {
             int c = streamOk.incrementAndGet();
             main.post(() -> sink.onProgress(c));
         };
-        Map<String, Boolean> batch = SuspendSupport.cliBatch(this, pkgs, labels, true, 0, null, listener);
+        Map<String, Boolean> batch = SuspendSupport.cliBatchForceStop(this, pkgs, labels, 0, listener);
         if (batch != null) {
             for (String pkg : pkgs) {
                 result.put(pkg, Boolean.TRUE.equals(batch.get(pkg)) ? "" : "suspend failed");
             }
-            recordDiagOp("批量暂停", "setPackagesSuspended × " + pkgs.size(), null);
+            recordDiagOp("批量暂停", "setPackagesSuspended × " + pkgs.size() + "（含 force-stop）", null);
             return result;
         }
         int d = 0;

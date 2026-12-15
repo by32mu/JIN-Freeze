@@ -491,7 +491,7 @@ public final class AppActionSheet {
                     ? R.drawable.ic_view_list : R.drawable.ic_qp_grid_compact);
         });
 
-        // 顺序（按用户要求）：运行 → 冻结 → 暂停 → 隐藏 → 添加白名单
+        // 顺序（按用户要求）：运行 → 冻结 → 暂停 → 添加白名单 → 隐藏
         //                → 多选 → 更改标签页 → 移动图标 → 从列表移除 → 应用管理（第二排最后一格）
         addItem(c, rowBox, sheet, R.drawable.ic_action_run, "运行", actions::run, fg, iconFg);
         boolean hidden = actions.hidden();
@@ -521,6 +521,14 @@ public final class AppActionSheet {
                     "暂停".equals(swapLabel) ? R.drawable.ic_action_pause : R.drawable.ic_sc_fab_freeze,
                     swapLabel, actions::swapFreezeStyle, fg, iconFg);
         }
+        // 冻结白名单：紧跟「暂停/冻结互换」，放在「隐藏」上面（用户 21:41：隐藏和添加白名单对调位置）
+        if (actions.whitelistEnabled()) {
+            boolean inWhite = actions.whitelisted();
+            addItem(c, rowBox, sheet,
+                    inWhite ? R.drawable.ic_action_whitelist_off : R.drawable.ic_action_whitelist,
+                    inWhite ? "移出白名单" : "添加白名单",
+                    actions::toggleWhitelist, fg, iconFg);
+        }
         // 隐藏与冻结/解冻相互独立：开了隐藏模式，或当前就是隐藏态时，额外给一行；
         // 普通模式整行不给（已隐藏的保持隐藏，但不能从这里取消）
         if (actions.allowHideAction() && (actions.hideMode() || hidden)) {
@@ -528,14 +536,6 @@ public final class AppActionSheet {
             addItem(c, rowBox, sheet,
                     hidden ? R.drawable.ic_qp_eye : R.drawable.ic_qp_eye_hidden,
                     hidden ? "取消隐藏" : "隐藏", actions::toggleHide, fg, iconFg);
-        }
-        // 冻结白名单：紧跟「隐藏」，放在「应用管理」上面；已在白名单时同一枚盾牌图标，勾换成叉
-        if (actions.whitelistEnabled()) {
-            boolean inWhite = actions.whitelisted();
-            addItem(c, rowBox, sheet,
-                    inWhite ? R.drawable.ic_action_whitelist_off : R.drawable.ic_action_whitelist,
-                    inWhite ? "移出白名单" : "添加白名单",
-                    actions::toggleWhitelist, fg, iconFg);
         }
         final boolean flat = actions.flatAppManage();
         // 一律 5 列：选择应用页与长按列表图标都一行五个，行距/间距同一套公式（renderTiles），视觉完全一致

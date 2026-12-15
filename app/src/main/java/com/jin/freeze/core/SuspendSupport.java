@@ -176,6 +176,24 @@ public final class SuspendSupport {
     public static Map<String, Boolean> cliBatch(Context c, Collection<String> pkgs,
                                                 Map<String, String> labels, boolean suspended,
                                                 int userId, String caller, BatchListener listener) {
+        return cliBatch(c, pkgs, labels, suspended, userId, caller, listener, false);
+    }
+
+    /**
+     * 批量暂停并在同一 CLI 进程里 force-stop（2026-12-15 优化：替代调用方再拼一条
+     * `am force-stop` 脚本——200 个包 200 个 am 子进程，实测 3.4 秒）。
+     * forceStop 只有 suspended=true（暂停）时生效；撤销暂停时忽略。
+     */
+    public static Map<String, Boolean> cliBatchForceStop(Context c, Collection<String> pkgs,
+                                                         Map<String, String> labels,
+                                                         int userId, BatchListener listener) {
+        return cliBatch(c, pkgs, labels, true, userId, null, listener, true);
+    }
+
+    private static Map<String, Boolean> cliBatch(Context c, Collection<String> pkgs,
+                                                Map<String, String> labels, boolean suspended,
+                                                int userId, String caller, BatchListener listener,
+                                                boolean forceStop) {
         if (c == null || pkgs == null || pkgs.isEmpty() || !PrivShell.rootLike()) {
             return null;
         }
@@ -192,11 +210,18 @@ public final class SuspendSupport {
                 .append(shellQuote(c.getApplicationInfo().sourceDir))
                 .append(" app_process /system/bin com.jin.freeze.lite.SuspendCli -b ")
                 .append(arg).append(' ').append(userId);
+        // 参数位是固定的：-b <arg> <userId> [u] [suspender]。suspended=true 时没有 "u"，
+        // 但 suspender 仍必须落在 args[4] —— 用 "-" 占住 args[3] 的 u 位（CLI 里只有 "u"
+        // 会被当成撤暂停；"-" 走默认的暂停分支）。
         if (!suspended) {
             cmd.append(" u");
+        } else {
+            cmd.append(" -");
         }
         if (caller != null && !caller.isEmpty()) {
-            cmd.append(' ').append(caller);
+            cmd.append(' ').append(forceStop ? caller + "#fs" : caller);
+        } else if (forceStop) {
+            cmd.append(' ').append("com.android.shell#fs");
         }
         PrivShell.Result r;
         if (listener != null) {
@@ -244,16 +269,42 @@ public final class SuspendSupport {
         if (c != null) {
             prefs(c); // 初始化 appCtx，供 unsuspend / Dhizuku 判断使用
         }
+        // 2026-12-15 优化：解冻时调用方常常把「停用态（disabled-user）」的包也递进来，
+        // 这些包从来没被暂停过，对它们 pm unsuspend 只会打一行 "No change is needed"
+        // 空转（实测 200 个包两轮空跑 ~10 秒）。这里先按「本机暂停缓存」筛掉明显不在
+        // 暂停态的包——只做陈旧的纯白名单过滤，被跳过的不进任何 pm/CLI 调用。
+        Collection<String> work = pkgs;
+        if (appCtx != null) {
+            try {
+                Set<String> cachedSusp = cached(appCtx);
+                if (!cachedSusp.isEmpty()) {
+                    List<String> filtered = new ArrayList<>();
+                    for (String p : pkgs) {
+                        if (p == null || !p.matches("[A-Za-z0-9._]+")) {
+                            continue;
+                        }
+                        if (cachedSusp.contains(p)) {
+                            filtered.add(p);
+                        }
+                    }
+                    work = filtered;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (work.isEmpty()) {
+            return new HashSet<>();
+        }
         if (dhizukuOnly()) {
-            for (String p : pkgs) {
+            for (String p : work) {
                 unsuspend(p);
                 notifyDone(listener, p);
             }
-            return suspendedAmong(pkgs);
+            return suspendedAmong(work);
         }
         List<String> list = new ArrayList<>();
         StringBuilder script = new StringBuilder();
-        for (String p : pkgs) {
+        for (String p : work) {
             if (p == null || !p.matches("[A-Za-z0-9._]+")) {
                 continue;
             }
@@ -781,35 +832,52 @@ public final class SuspendSupport {
         return out;
     }
 
-    /** 拼「echo 包名 + dumpsys 暂停字段」脚本；没有合法包名时返回 null。 */
+    private static final int BATCH_MIN = 40;
+
     private static String truthScript(Collection<String> pkgs) {
         return truthScript(pkgs, 0);
     }
 
     private static String truthScript(Collection<String> pkgs, int userId) {
-        if (userId != 0) {
-            StringBuilder c2 = new StringBuilder();
-            for (String p : pkgs) {
-                if (p == null || !p.matches("[A-Za-z0-9._]+")) {
-                    continue;
-                }
-                c2.append("echo -n '").append(p).append(" '; ")
-                        .append("dumpsys package ").append(p)
-                        .append(" 2>/dev/null | grep -m1 -E '^ +User ").append(userId)
-                        .append(":' | grep -o 'suspended=[a-z]*' || true; ");
+        List<String> valid = new ArrayList<>();
+        for (String p : pkgs) {
+            if (p != null && p.matches("[A-Za-z0-9._]+")) {
+                valid.add(p);
             }
-            return c2.length() == 0 ? null : c2.toString();
+        }
+        if (valid.isEmpty()) {
+            return null;
+        }
+        if (valid.size() >= BATCH_MIN) {
+            // 全量 dump 一次，awk 里用 index(" 包1 包2 ", " " cur " ") 匹配候选包（不用正则、
+            // 不受包名里 . 的影响），命中该用户第一条 User 行后取行内 suspended= 字段。
+            // 实测 200 包：全量 dump + awk ≈ 1.5s，等价逐包 dumpsys ~6s。
+            StringBuilder want = new StringBuilder(" ");
+            for (String p : valid) {
+                want.append(p).append(' ');
+            }
+            String sWant = want.toString();
+            if (sWant.contains("'")) {
+                // 合法包名字符集不含 '，这里只是兜底
+                sWant = sWant.replace("'", "");
+            }
+            StringBuilder cmd = new StringBuilder();
+            cmd.append("dumpsys package 2>/dev/null | awk -v want='").append(sWant)
+                    .append("' -v uid=").append(userId)
+                    .append(" '/^  Package \\[/ { split($0,a,\" \\\\[|\\\\]\"); cur=a[2]; next } ")
+                    .append("cur != \"\" && index(want, \" \" cur \" \") { ")
+                    .append("if (!seen[cur] && $1 == \"User\" && $2 == (uid \":\")) { seen[cur]=1; v=\"\"; ")
+                    .append("for (i=1;i<=NF;i++) if ($i ~ /^suspended=/) v=$i; ")
+                    .append("if (v != \"\") print cur \" \" v } }'; ");
+            return cmd.toString();
         }
         StringBuilder cmd = new StringBuilder();
-        for (String p : pkgs) {
-            if (p == null || !p.matches("[A-Za-z0-9._]+")) {
-                continue;
-            }
+        for (String p : valid) {
             cmd.append("echo -n '").append(p).append(" '; ")
                     .append("dumpsys package ").append(p)
                     .append(" 2>/dev/null | grep -m1 -o 'suspended=[a-z]*' || true; ");
         }
-        return cmd.length() == 0 ? null : cmd.toString();
+        return cmd.toString();
     }
 
     /** 解析 truthScript 的输出，只收集 suspended=true 的包名。 */

@@ -584,6 +584,50 @@ public class QuickLaunchActivity extends Activity {
     /** 最近一次整批冻结的保护跳过摘要（「（充电保护中，禁止压制）」等），空 = 无跳过。 */
     private volatile String protectNote = "";
 
+    /** 白名单判定：实例键（分身 pkg@user）或包名任一命中即算，与底部列表页同口径。 */
+    private static boolean isWhitelisted(boolean whiteOn, Set<String> whiteKeys,
+                                         String key, int userId) {
+        if (!whiteOn || whiteKeys == null || whiteKeys.isEmpty()) {
+            return false;
+        }
+        if (whiteKeys.contains(key)) {
+            return true;
+        }
+        String pkg = packagePart(key);
+        return pkg != null && userId == 0 && whiteKeys.contains(pkg);
+    }
+
+    /** 暂停前把「目前确实处于停用态」的包先 enable（与底部 enableBeforeSuspend 同口径）。 */
+    private boolean enableDisabledBeforePause(List<String> pausePkgs) {
+        if (pausePkgs == null || pausePkgs.isEmpty()) {
+            return false;
+        }
+        PrivShell.Result r = PrivShell.exec("pm list packages -d --user 0", 30);
+        if (r == null || r.timeout || r.out == null) {
+            return false;
+        }
+        Set<String> disabled = new HashSet<>();
+        for (String line : r.out.split("\n")) {
+            String t = line.trim();
+            if (t.startsWith("package:")) {
+                disabled.add(t.substring("package:".length()).trim());
+            }
+        }
+        StringBuilder script = new StringBuilder();
+        int n = 0;
+        for (String p : pausePkgs) {
+            if (disabled.contains(p)) {
+                script.append("pm enable --user 0 ").append(p).append(" >/dev/null 2>&1; ");
+                n++;
+            }
+        }
+        if (n == 0) {
+            return false;
+        }
+        PrivShell.exec(script.toString(), Math.max(30, 10 + n));
+        return true;
+    }
+
     private static void countProtectSkip(int[] c, String reason) {
         if (com.jin.freeze.core.FreezeProtect.REASON_CHARGING.equals(reason)) {
             c[0]++;
@@ -645,6 +689,11 @@ public class QuickLaunchActivity extends Activity {
         // 暂停态对「冻结」来说等同于已到位；对「解冻」来说必须再撤一次暂停。
         // 这里查真值而不是读缓存：快捷方式可能在别的进程/版本里暂停过，缓存会漏。
         Set<String> suspendedBefore = SuspendSupport.suspendedAmong(mainPkgs);
+        // 白名单：与底部按钮同一口径（开关开启时跳过白名单；关闭时照常冻结）。
+        // 2026-12-15 路 A 对齐：原来快捷方式不看白名单，会把白名单应用也冻上。
+        final boolean whiteOn = com.jin.freeze.core.Whitelist.enabled(this);
+        final Set<String> whiteKeys = whiteOn
+                ? com.jin.freeze.core.Whitelist.keys(this) : java.util.Collections.<String>emptySet();
         List<String> todo = new ArrayList<>();      // 主用户包名
         for (String pkg : mainPkgs) {
             if (hiddenKeys.contains(pkg)) {
@@ -652,6 +701,9 @@ public class QuickLaunchActivity extends Activity {
                 if (freeze) {
                     com.jin.freeze.core.HideSupport.hide(this, pkg, 0);
                 }
+                continue;
+            }
+            if (freeze && isWhitelisted(whiteOn, whiteKeys, pkg, 0)) {
                 continue;
             }
             boolean suspended = suspendedBefore.contains(pkg);
@@ -662,6 +714,38 @@ public class QuickLaunchActivity extends Activity {
                 continue;
             }
             todo.add(pkg);
+        }
+        // 主副联动：与底部按钮同一口径——冻结主应用时，把配了映射的副应用一并冻结。
+        if (freeze) {
+            Set<String> have = new HashSet<>(todo);
+            for (String p : new ArrayList<>(todo)) {
+                for (String subKey : com.jin.freeze.core.CompanionPairs.subsOf(this, p)) {
+                    if (have.contains(subKey)) {
+                        continue;
+                    }
+                    String subPkg = packagePart(subKey);
+                    if (subPkg == null || !subPkg.matches("[A-Za-z0-9._]+")) {
+                        continue;
+                    }
+                    if (isWhitelisted(whiteOn, whiteKeys, subKey, userIdPart(subKey))) {
+                        continue;
+                    }
+                    have.add(subKey);
+                    if (userIdPart(subKey) != 0) {
+                        if (!cloneTodo.contains(subKey)) {
+                            cloneTodo.add(subKey);
+                        }
+                    } else if (!todo.contains(subPkg)) {
+                        // 副应用若已冻结/暂停则跳过（复用后面的真值判断）
+                        Set<String> ss = suspendedBefore.contains(subPkg)
+                                ? suspendedBefore : SuspendSupport.suspendedAmong(java.util.Arrays.asList(subPkg));
+                        Boolean en = enabledOf(pm, subPkg);
+                        if (!ss.contains(subPkg) && !(en != null && !en)) {
+                            todo.add(subPkg);
+                        }
+                    }
+                }
+            }
         }
         // 分身也按真值跳过已到位的；读不到状态时照常执行（pm 本身幂等）
         Map<String, boolean[]> cloneBefore = cloneStates(cloneTodo);
@@ -695,6 +779,23 @@ public class QuickLaunchActivity extends Activity {
         // 冻结保护：磁贴/快捷方式一键冻结同样生效（充电 / 有通知）。
         // 这里是 Dhizuku 等通道的主要冻结入口，之前漏了保护，充电中照样整批压下去。
         protectNote = "";
+        if (freeze && whiteOn && !whiteKeys.isEmpty()) {
+            int skippedWhite = 0;
+            for (String pkg : mainPkgs) {
+                if (!hiddenKeys.contains(pkg)
+                        && isWhitelisted(whiteOn, whiteKeys, pkg, 0)
+                        && (suspendedBefore.contains(pkg) || Boolean.FALSE.equals(enabledOf(pm, pkg)))) {
+                    // 已在目标态的不算跳过（否则提示误导）
+                    continue;
+                }
+                if (!hiddenKeys.contains(pkg) && isWhitelisted(whiteOn, whiteKeys, pkg, 0)) {
+                    skippedWhite++;
+                }
+            }
+            if (skippedWhite > 0) {
+                protectNote = "（已跳过白名单 " + skippedWhite + " 个）";
+            }
+        }
         if (freeze) {
             int[] c = {0, 0, 0};
             for (String p : new ArrayList<>(todo)) {
@@ -748,8 +849,12 @@ public class QuickLaunchActivity extends Activity {
                 cmd.append("pm suspend --user 0 ").append(p).append(" >/dev/null 2>&1 & ");
             }
             if (!freeze) {
+                // 2026-12-15 优化：只对「本来就在暂停态」的包 pm unsuspend；停用态（disabled-user）
+                // 的包没被 suspend 过，对它们 pm unsuspend 只会打一行 "No change is needed" 空转。
                 for (String p : todo) {
-                    cmd.append("pm unsuspend --user 0 ").append(p).append(" >/dev/null 2>&1 & ");
+                    if (suspendedBefore.contains(p)) {
+                        cmd.append("pm unsuspend --user 0 ").append(p).append(" >/dev/null 2>&1 & ");
+                    }
                 }
             }
             cmd.append("wait; ");
@@ -768,18 +873,34 @@ public class QuickLaunchActivity extends Activity {
         if (!cloneRun.isEmpty()) {
             cmd.append("wait");
         }
+        // 暂停前先 enable 当前确实停用的包（与底部 enableBeforeSuspend 同口径）：
+        // 避免 HyperOS 桌面按「已启用」把图标刷回彩色、把后面的暂停置灰覆盖掉。
+        if (freeze && !pauseTodo.isEmpty() && !dhizuku) {
+            enableDisabledBeforePause(pauseTodo);
+        }
         // 偏好暂停 + root：暂停组交给同一个 CLI 进程（身份 com.android.shell）
         if (cliSuspend) {
             java.util.Map<String, String> labels = new java.util.HashMap<>();
             for (String p : pauseTodo) {
                 labels.put(p, labelOf(pm, p));
             }
-            SuspendSupport.cliBatch(this, pauseTodo, labels, true);
+            // 2026-12-15：快捷方式暂停同样走 cliBatchForceStop，暂停后在同一 CLI 进程里 force-stop
+            SuspendSupport.cliBatchForceStop(this, pauseTodo, labels, 0, null);
         }
         PrivShell.Result result = cmd.length() == 0 ? null : PrivShell.exec(cmd.toString(), 120);
         if (!freeze && !todo.isEmpty()) {
-            // 主用户暂停是 com.android.shell 身份，pm unsuspend 静默失败，按真值再用 CLI 撤一次
-            SuspendSupport.unsuspendBatch(this, todo);
+            // 主用户暂停是 com.android.shell 身份，pm unsuspend 静默失败，按真值再用 CLI 撤一次。
+            // 2026-12-15 优化：只对「解冻前确实处于暂停态」的包调 unsuspendBatch，
+            // 停用态（disabled-user）的包没被 suspend 过，传进去只会白跑一轮 pm unsuspend。
+            List<String> suspTodo = new ArrayList<>();
+            for (String p : todo) {
+                if (suspendedBefore.contains(p)) {
+                    suspTodo.add(p);
+                }
+            }
+            if (!suspTodo.isEmpty()) {
+                SuspendSupport.unsuspendBatch(this, suspTodo);
+            }
         }
         if (!freeze && !cloneRun.isEmpty()) {
             // 分身同理：按各自的用户用一个 CLI 进程撤销暂停

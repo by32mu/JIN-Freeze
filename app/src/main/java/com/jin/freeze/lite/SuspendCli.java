@@ -65,6 +65,14 @@ public final class SuspendCli {
         boolean suspended = args.length < 4 || !"u".equals(args[3]);
         String suspender = args.length > 4 && args[4] != null && !args[4].isEmpty()
                 ? args[4] : DEFAULT_SUSPENDER;
+        // 2026-12-15 优化：批量暂停时顺便在同一进程里 force-stop 掉刚暂停的包
+        //（原来由调用方再拼一条 am force-stop 脚本跑 200 个 am 子进程，实测 3.4 秒）。
+        // 约定：suspender 参数位如果写成 "com.android.shell#fs" 就启用（保留原 suspender 前缀）。
+        boolean forceStop = false;
+        if (suspender.endsWith("#fs")) {
+            forceStop = true;
+            suspender = suspender.substring(0, suspender.length() - 3);
+        }
         String payload = decode(args[1]);
         boolean allOk = true;
         try {
@@ -74,6 +82,7 @@ public final class SuspendCli {
                 fail("no setPackagesSuspendedAsUser");
                 return;
             }
+            Object activityManager = forceStop ? activityManager() : null;
             for (String line : payload.split("\n")) {
                 if (line.trim().isEmpty()) {
                     continue;
@@ -86,6 +95,13 @@ public final class SuspendCli {
                 }
                 try {
                     invokeOne(pm, method, pkg, userId, suspended, suspender, label);
+                    if (forceStop && suspended && activityManager != null) {
+                        try {
+                            forceStop(activityManager, pkg, userId);
+                        } catch (Throwable ignored) {
+                            // force-stop 失败不影响暂停结果
+                        }
+                    }
                     System.out.println("JIN_SUSPEND_OK:" + pkg);
                     // 立即刷出：调用方边读边更新「已完成/总数」进度
                     System.out.flush();
@@ -142,6 +158,21 @@ public final class SuspendCli {
         return Class.forName("android.content.pm.IPackageManager$Stub")
                 .getMethod("asInterface", Class.forName("android.os.IBinder"))
                 .invoke(null, binder);
+    }
+
+    /** IActivityManager 句柄（ActivityManager.getService()），用来在暂停后补一次 force-stop。 */
+    private static Object activityManager() {
+        try {
+            return Class.forName("android.app.ActivityManager")
+                    .getMethod("getService").invoke(null);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void forceStop(Object am, String pkg, int userId) throws Exception {
+        am.getClass().getMethod("forceStopPackage", String.class, int.class)
+                .invoke(am, pkg, userId);
     }
 
     private static Method findSuspendedMethod(Object pm) {
