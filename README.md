@@ -70,15 +70,15 @@
 
 | 半屏列表 | 全屏列表 |
 | :---: | :---: |
-| <img src="docs/screenshots/01-half.jpg" width="240" /> | <img src="docs/screenshots/02-full.jpg" width="240" /> |
+| <img src="docs/screenshots/01-half.jpg?v=2" width="240" /> | <img src="docs/screenshots/02-full.jpg?v=2" width="240" /> |
 
 | 设置页 | 自定义壁纸 |
 | :---: | :---: |
-| <img src="docs/screenshots/03-settings.jpg" width="240" /> | <img src="docs/screenshots/04-wallpaper.jpg" width="240" /> |
+| <img src="docs/screenshots/03-settings.jpg?v=2" width="240" /> | <img src="docs/screenshots/04-wallpaper.jpg?v=2" width="240" /> |
 
 | 快面板 | 菜单页 |
 | :---: | :---: |
-| <img src="docs/screenshots/05-quick-panel.jpg" width="240" /> | <img src="docs/screenshots/06-menu.jpg" width="240" /> |
+| <img src="docs/screenshots/05-quick-panel.jpg?v=2" width="240" /> | <img src="docs/screenshots/06-menu.jpg" width="240" /> |
 
 ## 权限说明
 
