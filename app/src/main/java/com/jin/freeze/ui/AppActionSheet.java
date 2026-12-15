@@ -493,7 +493,7 @@ public final class AppActionSheet {
 
         // 顺序（按用户要求）：运行 → 冻结 → 暂停 → 添加白名单 → 隐藏
         //                → 多选 → 更改标签页 → 移动图标 → 从列表移除 → 应用管理（第二排最后一格）
-        addItem(c, rowBox, sheet, R.drawable.ic_action_run, "运行", actions::run, fg, iconFg);
+        addItem(c, rowBox, sheet, R.drawable.ic_action_run, "启动", actions::run, fg, iconFg);
         boolean hidden = actions.hidden();
         boolean suspended = actions.suspended();
         // 文案跟着这个应用实际走的方式：暂停通道用「暂停 / 取消暂停」，停用通道用「冻结 / 解冻」

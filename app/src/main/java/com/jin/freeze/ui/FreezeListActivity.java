@@ -11330,14 +11330,33 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         final Set<String> cached = SuspendSupport.cached(this);
-        if (cached.isEmpty() || !suspendVerifying.compareAndSet(false, true)) {
+        if (!suspendVerifying.compareAndSet(false, true)) {
+            return;
+        }
+        // 2026-12-15 修复（主暂停模式下单独改成冻结、启动一次再关闭 → 图标灰却没有小标/取消项）：
+        // 之前只核对 cached（本机暂停过的），被系统其它途径挂起（xposed 回冻走错通道、外部 suspend 等）
+        // 且不在缓存的包永远发现不了，列表就显示成「未冻结」。
+        // 候选扩到名单内全部主用户包名：truthScript 候选 ≥40 走一次全量 dumpsys+awk（200 包 ~1.5s），
+        // 小名单逐包也很快；读到 suspended=true 的一并并入缓存并由 reload 显示暂停小标/取消暂停。
+        final Set<String> pool = new HashSet<>(cached);
+        for (String k : pkgs()) {
+            if (userIdPart(k) == 0) {
+                pool.add(packagePart(k));
+            }
+        }
+        if (pool.isEmpty()) {
+            suspendVerifying.set(false);
             return;
         }
         IO.execute(() -> {
-            Set<String> truth = SuspendSupport.suspendedTruth(cached);
+            Set<String> truth = SuspendSupport.suspendedTruth(pool);
             suspendVerifying.set(false);
             // null = 这次没读到，保留缓存，等下一次刷新再核
-            if (truth == null || truth.equals(cached)) {
+            if (truth == null) {
+                return;
+            }
+            // 真值里缓存的包全部不在（已解冻）且没有新发现 → 无需回刷
+            if (truth.equals(cached)) {
                 return;
             }
             SuspendSupport.replace(this, truth);
