@@ -5,10 +5,10 @@
 
 ## 使用须知
 
+> 包名：`com.jin.freeze`　最低系统：Android 7.0（minSdk 24）　目标：Android 14（targetSdk 34）
+
 - 使用先知：需 Root、Shizuku、Dhizuku授权；
 - 使用声明：凚不收集任何数据，仅在点击检查更新时访问 GitHub，其余时间离线运行，项目已开源；
-
-> 包名：`com.jin.freeze`　最低系统：Android 7.0（minSdk 24）　目标：Android 14（targetSdk 34）
 
 ## 功能
 
