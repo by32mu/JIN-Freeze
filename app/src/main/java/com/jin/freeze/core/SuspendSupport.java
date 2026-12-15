@@ -160,10 +160,22 @@ public final class SuspendSupport {
         return cliBatch(c, pkgs, labels, suspended, userId, null);
     }
 
+    /** 批量 CLI 每处理完一个包回调一次（读取线程触发，回调里要自己切主线程）。 */
+    public interface BatchListener {
+        void onPackageDone(String pkg);
+    }
+
     /** 同上，额外指定 suspender 身份（null=com.android.shell）；调 CLI 的 uid 必须是 0。 */
     public static Map<String, Boolean> cliBatch(Context c, Collection<String> pkgs,
                                                 Map<String, String> labels, boolean suspended,
                                                 int userId, String caller) {
+        return cliBatch(c, pkgs, labels, suspended, userId, caller, null);
+    }
+
+    /** 同上；listener 非空时按 CLI 逐包输出实时回调「这个包处理完了」，用来驱动真实进度。 */
+    public static Map<String, Boolean> cliBatch(Context c, Collection<String> pkgs,
+                                                Map<String, String> labels, boolean suspended,
+                                                int userId, String caller, BatchListener listener) {
         if (c == null || pkgs == null || pkgs.isEmpty() || !PrivShell.rootLike()) {
             return null;
         }
@@ -186,7 +198,23 @@ public final class SuspendSupport {
         if (caller != null && !caller.isEmpty()) {
             cmd.append(' ').append(caller);
         }
-        PrivShell.Result r = PrivShell.exec(cmd.toString(), Math.max(30, 10 + pkgs.size()));
+        PrivShell.Result r;
+        if (listener != null) {
+            PrivShell.LineListener ll = line -> {
+                if (line != null && line.startsWith("JIN_SUSPEND_OK:")) {
+                    String p = line.substring("JIN_SUSPEND_OK:".length()).trim();
+                    if (!p.isEmpty()) {
+                        try {
+                            listener.onPackageDone(p);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            };
+            r = PrivShell.exec(cmd.toString(), Math.max(30, 10 + pkgs.size()), ll);
+        } else {
+            r = PrivShell.exec(cmd.toString(), Math.max(30, 10 + pkgs.size()));
+        }
         String out = r == null || r.out == null ? "" : r.out;
         Map<String, Boolean> result = new HashMap<>();
         for (String p : pkgs) {
@@ -205,6 +233,11 @@ public final class SuspendSupport {
      * 最后才逐个按候选 suspender 兜底。
      */
     public static Set<String> unsuspendBatch(Context c, Collection<String> pkgs) {
+        return unsuspendBatch(c, pkgs, null);
+    }
+
+    /** 同上；listener 非空时每撤销掉一个包就回调一次（读取线程触发），用来驱动真实进度。 */
+    public static Set<String> unsuspendBatch(Context c, Collection<String> pkgs, BatchListener listener) {
         if (pkgs == null || pkgs.isEmpty()) {
             return new HashSet<>();
         }
@@ -214,6 +247,7 @@ public final class SuspendSupport {
         if (dhizukuOnly()) {
             for (String p : pkgs) {
                 unsuspend(p);
+                notifyDone(listener, p);
             }
             return suspendedAmong(pkgs);
         }
@@ -238,7 +272,7 @@ public final class SuspendSupport {
             left = new LinkedHashSet<>(list);
         }
         // 一个进程批量撤销（处理 com.android.shell 身份的暂停）
-        Map<String, Boolean> cli = cliBatch(c, left, null, false);
+        Map<String, Boolean> cli = cliBatch(c, left, null, false, 0, null, listener);
         Set<String> still = suspendedTruth(new ArrayList<>(left));
         if (still != null) {
             left = still;
@@ -254,7 +288,7 @@ public final class SuspendSupport {
         if (!left.isEmpty() && cli != null) {
             // Shizuku 以 root 身份运行时，暂停记的是本应用包名（com.jin.freeze），
             // 用同一个 CLI 再按这个 suspender 撤一次
-            Map<String, Boolean> jin = cliBatch(c, left, null, false, 0, "com.jin.freeze");
+            Map<String, Boolean> jin = cliBatch(c, left, null, false, 0, "com.jin.freeze", listener);
             Set<String> afterJin = suspendedTruth(new ArrayList<>(left));
             if (afterJin != null) {
                 left = afterJin;
@@ -272,6 +306,7 @@ public final class SuspendSupport {
         if (!left.isEmpty()) {
             for (String p : new ArrayList<>(left)) {
                 clearForeignSuspension(p);
+                notifyDone(listener, p);
             }
             Set<String> after = suspendedTruth(new ArrayList<>(left));
             if (after != null) {
@@ -279,6 +314,16 @@ public final class SuspendSupport {
             }
         }
         return left;
+    }
+
+    private static void notifyDone(BatchListener listener, String pkg) {
+        if (listener == null || pkg == null) {
+            return;
+        }
+        try {
+            listener.onPackageDone(pkg);
+        } catch (Throwable ignored) {
+        }
     }
 
     /**

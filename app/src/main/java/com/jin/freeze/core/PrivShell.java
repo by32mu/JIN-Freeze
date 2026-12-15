@@ -28,6 +28,11 @@ public final class PrivShell {
         ROOT, SHIZUKU, NONE
     }
 
+    /** root 命令输出的逐行回调（在读取线程触发）：批量命令每处理完一个包就打一行，用来驱动真实进度。 */
+    public interface LineListener {
+        void onLine(String line);
+    }
+
     public static final class Result {
         public final int code;
         public final String out;
@@ -292,9 +297,14 @@ public final class PrivShell {
     }
 
     public static Result exec(String cmd, int timeoutSeconds) {
+        return exec(cmd, timeoutSeconds, null);
+    }
+
+    /** 同 exec；root 通道下每读到一行输出就回调 ll（Shizuku/Dhizuku 无法流式读，ll 不生效）。 */
+    public static Result exec(String cmd, int timeoutSeconds, LineListener ll) {
         Mode m = mode();
         if (m == Mode.ROOT) {
-            return runLocal(new String[]{"su", "-c", cmd}, timeoutSeconds);
+            return runLocal(new String[]{"su", "-c", cmd}, timeoutSeconds, ll);
         }
         if (m == Mode.SHIZUKU) {
             return runShizuku(cmd, timeoutSeconds);
@@ -332,6 +342,10 @@ public final class PrivShell {
      * su 在等授权弹窗时 stdin/stdout 都不会 EOF，先读后等会导致永久卡死。
      */
     private static Result runLocal(String[] argv, int timeoutSeconds) {
+        return runLocal(argv, timeoutSeconds, null);
+    }
+
+    private static Result runLocal(String[] argv, int timeoutSeconds, final LineListener ll) {
         Process p = null;
         try {
             p = new ProcessBuilder(argv).redirectErrorStream(true).start();
@@ -345,6 +359,12 @@ public final class PrivShell {
                     while ((line = r.readLine()) != null) {
                         synchronized (sb) {
                             sb.append(line).append('\n');
+                        }
+                        if (ll != null) {
+                            try {
+                                ll.onLine(line);
+                            } catch (Throwable ignored) {
+                            }
                         }
                     }
                 } catch (Throwable e) {

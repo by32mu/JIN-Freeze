@@ -87,9 +87,12 @@ public final class SuspendCli {
                 try {
                     invokeOne(pm, method, pkg, userId, suspended, suspender, label);
                     System.out.println("JIN_SUSPEND_OK:" + pkg);
+                    // 立即刷出：调用方边读边更新「已完成/总数」进度
+                    System.out.flush();
                 } catch (Throwable t) {
                     allOk = false;
                     System.out.println("JIN_SUSPEND_ERR:" + pkg + ":" + t);
+                    System.out.flush();
                 }
             }
             System.out.flush();
