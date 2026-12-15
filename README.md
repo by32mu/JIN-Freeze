@@ -1,7 +1,7 @@
 # 凚（Jin）
 
 集百家之长，合凚之美  
-做最人性化的应用管控工具。
+做最人性化的应用管控工具
 
 > 包名：`com.jin.freeze`　最低系统：Android 7.0（minSdk 24）　目标：Android 14（targetSdk 34）
 
