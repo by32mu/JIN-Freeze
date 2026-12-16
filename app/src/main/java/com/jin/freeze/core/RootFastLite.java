@@ -115,14 +115,25 @@ public final class RootFastLite {
             root.put("suspend", suspend);
             root.put("protectCharging", FreezeProtect.chargingEnabled(app));
             root.put("protectNotify", FreezeProtect.notifyEnabled(app));
-            root.put("plans", PlanStore.liteJson(app));
+            // 定时任务互斥：LSPosed 模块在线且带计划调度时，计划由 LSPosed 执行，
+            // 不再下发给 RootFlash 守护，避免两边同时跑同一份计划。
+            boolean hasPlans = PlanStore.hasEnabled(app);
+            boolean lspOwnsPlans = false;
+            if (hasPlans) {
+                try {
+                    lspOwnsPlans = SwipeFreeze.moduleActive() && SwipeFreeze.scheduleActive();
+                } catch (Throwable ignored) {
+                }
+            }
+            boolean rootPlans = hasPlans && !lspOwnsPlans;
+            root.put("plans", rootPlans ? PlanStore.liteJson(app) : new JSONArray());
             String b64 = android.util.Base64.encodeToString(
                     root.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
             PrivShell.exec("mkdir -p " + DIR + " && echo " + b64
                     + " | base64 -d > " + CONFIG, 8);
             // 只要还有任一 RootFlash 功能开着（计划任务 / 划卡 / 锁屏 / 回后台），守护就必须常驻：
             // 划卡、锁屏、回后台不依赖计划任务，不能因为「没有启用的计划」就把守护停掉。
-            if (!PlanStore.hasEnabled(app) && !swipeOn && !lockOn && !bgOn) {
+            if (!rootPlans && !swipeOn && !lockOn && !bgOn) {
                 stopBlocking();
                 return true;
             }

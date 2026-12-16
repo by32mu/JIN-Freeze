@@ -1065,11 +1065,18 @@ public class FreezeListActivity extends BaseActivity {
     /** 「LSPosed特权」栏目头与内容：位置在「隐藏应用列表」之后，这里留着引用好重排。 */
     private LinearLayout lspSectionHead;
     private LinearLayout lspSectionBody;
-    /** LSPosed 划卡/锁屏/后台定时：默认隐藏，长按「LSPosed特权」标题才显示。 */
+    /** LSPosed 划卡/锁屏/后台定时：始终显示（不再长按隐藏），与 RootFlash 对应项互斥。 */
     private LinearLayout lspHiddenBody;
     private LinearLayout lspSwipeChildBox;
     private LinearLayout lspLockChildBox;
     private LinearLayout lspBgChildBox;
+    /** RootFlash 划卡/锁屏/后台定时的行与子行：LSPosed 开启对应项时用来同步成关闭状态。 */
+    private LinearLayout rfSwipeRow;
+    private LinearLayout rfSwipeChild;
+    private LinearLayout rfLockRow;
+    private LinearLayout rfLockChild;
+    private LinearLayout rfBgRow;
+    private LinearLayout rfBgChild;
     /** 「Shizuku特权」栏目头与内容：同样排在「隐藏应用列表」之后，靠登记顺序定位。 */
     private LinearLayout szSectionHead;
     private LinearLayout szSectionBody;
@@ -8755,10 +8762,11 @@ public class FreezeListActivity extends BaseActivity {
                 + "·前提:激活 LSPosed 模块后重启，无需常驻后台。";
     }
 
-    /** Root极速特权开启提示：只写作用，不带「前提:激活 LSPosed…」整段。 */
+    /** Root极速特权开启提示：写作用 + 执行不了时改用 LSPosed 特权的提示。 */
     private String rootFastFeatureHint(String title, String action) {
         return "「" + title + "」\n"
-                + "·作用:" + action;
+                + "·作用:" + action + "\n"
+                + "·提示:如果Rootflash特权使用该功能出现问题，请切换LSPosed特权模式解决。";
     }
 
     private String rootFastSwipeHint() {
@@ -9411,9 +9419,8 @@ public class FreezeListActivity extends BaseActivity {
             SwipeFreeze.setBgFreezeEnabled(this, false);
             SwipeFreeze.syncAsync(this);
             if (lspHiddenBody != null) {
-                // 只有 LSPosed 未激活且是 RootFlash 特权时才隐藏；LSPosed 已激活则保持显示
-                lspHiddenBody.setVisibility(Boolean.TRUE.equals(lsposedAlive)
-                        ? View.VISIBLE : View.GONE);
+                // LSPosed 特权区块始终显示，不再随通道隐藏
+                lspHiddenBody.setVisibility(View.VISIBLE);
             }
         }
     }
@@ -9433,6 +9440,60 @@ public class FreezeListActivity extends BaseActivity {
                 prefs().getBoolean("root_fast_restore_lock", false));
         com.jin.freeze.core.RootFastLite.setBgEnabled(this,
                 prefs().getBoolean("root_fast_restore_bg", false));
+    }
+
+    /**
+     * LSPosed特权 与 RootFlash特权 的划卡 / 锁屏 / 回后台定时互斥：
+     * 历史版本或初始化继承可能让两边同时为开，这里只保留当前生效通道的一侧，
+     * 另一侧写回持久化关闭并同步 UI。
+     */
+    private void normalizePrivilegeMutex() {
+        boolean rootFastPrimary = com.jin.freeze.core.PlanStore.channel(this)
+                == com.jin.freeze.core.PlanStore.CH_ROOT_FAST;
+        boolean changed = false;
+
+        boolean rfSwipe = com.jin.freeze.core.RootFastLite.swipeEnabled(this);
+        boolean lspSwipe = SwipeFreeze.enabled(this);
+        if (rfSwipe && lspSwipe) {
+            changed = true;
+            if (rootFastPrimary) {
+                SwipeFreeze.setEnabled(this, false);
+                closeLspControlRow(lspSwipeNameBox, lspSwipeChildBox);
+            } else {
+                com.jin.freeze.core.RootFastLite.setSwipeEnabled(this, false);
+                closeRootFastControlRow(rfSwipeRow, rfSwipeChild);
+            }
+        }
+
+        boolean rfLock = com.jin.freeze.core.RootFastLite.lockEnabled(this);
+        boolean lspLock = SwipeFreeze.lockEnabled(this);
+        if (rfLock && lspLock) {
+            changed = true;
+            if (rootFastPrimary) {
+                SwipeFreeze.setLockEnabled(this, false);
+                closeLspControlRow(lspLockNameBox, lspLockChildBox);
+            } else {
+                com.jin.freeze.core.RootFastLite.setLockEnabled(this, false);
+                closeRootFastControlRow(rfLockRow, rfLockChild);
+            }
+        }
+
+        boolean rfBg = com.jin.freeze.core.RootFastLite.bgEnabled(this);
+        boolean lspBg = SwipeFreeze.bgFreezeEnabled(this);
+        if (rfBg && lspBg) {
+            changed = true;
+            if (rootFastPrimary) {
+                SwipeFreeze.setBgFreezeEnabled(this, false);
+                closeLspControlRow(lspBgNameBox, lspBgChildBox);
+            } else {
+                com.jin.freeze.core.RootFastLite.setBgEnabled(this, false);
+                closeRootFastControlRow(rfBgRow, rfBgChild);
+            }
+        }
+
+        if (changed) {
+            SwipeFreeze.syncAsync(this);
+        }
     }
 
     /** 「当前计划」说明弹窗：标题为计划任务，确认后再打开计划列表。 */
@@ -18142,6 +18203,11 @@ public class FreezeListActivity extends BaseActivity {
                     boolean next = !SwipeFreeze.enabled(this);
                     Runnable apply = () -> {
                         SwipeFreeze.setEnabled(this, next);
+                        if (next) {
+                            // 与 RootFlash特权互斥：LSPosed 开了划卡，关掉 RootFlash 的划卡
+                            com.jin.freeze.core.RootFastLite.setSwipeEnabled(this, false);
+                            closeRootFastControlRow(rfSwipeRow, rfSwipeChild);
+                        }
                         SwipeFreeze.syncAsync(this);
                         okSetValue(v, next ? "已开启" : "已关闭", null);
                         if (childRef[0] != null) {
@@ -19094,6 +19160,11 @@ public class FreezeListActivity extends BaseActivity {
             boolean next = !SwipeFreeze.lockEnabled(this);
             Runnable apply = () -> {
                 SwipeFreeze.setLockEnabled(this, next);
+                if (next) {
+                    // 与 RootFlash特权互斥：LSPosed 开了锁屏，关掉 RootFlash 的锁屏
+                    com.jin.freeze.core.RootFastLite.setLockEnabled(this, false);
+                    closeRootFastControlRow(rfLockRow, rfLockChild);
+                }
                 SwipeFreeze.syncAsync(this);
                 okSetValue(v, next ? "已开启" : "已关闭", null);
                 child.setVisibility(next ? View.VISIBLE : View.GONE);
@@ -19202,12 +19273,27 @@ public class FreezeListActivity extends BaseActivity {
     /** 后台定时冻结开关落地：写偏好并同步配置；跟随当前模式（暂停/冻结/隐藏），不联动其他开关。 */
     private void applyBgFreeze(boolean on, View child) {
         SwipeFreeze.setBgFreezeEnabled(this, on);
+        if (on) {
+            // 与 RootFlash特权互斥：LSPosed 开了后台定时，关掉 RootFlash 的回后台冻结
+            com.jin.freeze.core.RootFastLite.setBgEnabled(this, false);
+            closeRootFastControlRow(rfBgRow, rfBgChild);
+        }
         SwipeFreeze.syncAsync(this);
         child.setVisibility(on ? View.VISIBLE : View.GONE);
     }
 
     /** 隐藏 LSPosed 特权开关时，把对应行文案与子行同步成关闭状态。 */
     private void closeLspControlRow(LinearLayout row, LinearLayout child) {
+        if (row != null) {
+            okSetValue(row, "已关闭", null);
+        }
+        if (child != null) {
+            child.setVisibility(View.GONE);
+        }
+    }
+
+    /** LSPosed 开关打开时，把 RootFlash 对应行文案与子行同步成关闭状态。 */
+    private void closeRootFastControlRow(LinearLayout row, LinearLayout child) {
         if (row != null) {
             okSetValue(row, "已关闭", null);
         }
@@ -19258,10 +19344,17 @@ public class FreezeListActivity extends BaseActivity {
         swipeChild.setTag("ok_raw");
         swipeChild.setPadding(Ui.dp(this, 42), 0, 0, Ui.dp(this, 2));
         swipeChild.setVisibility(swipeOn ? View.VISIBLE : View.GONE);
+        rfSwipeRow = swipeRow;
+        rfSwipeChild = swipeChild;
         swipeRow.setOnClickListener(v -> {
             boolean next = !com.jin.freeze.core.RootFastLite.swipeEnabled(this);
             Runnable apply = () -> {
                 com.jin.freeze.core.RootFastLite.setSwipeEnabled(this, next);
+                if (next) {
+                    // 与 LSPosed特权互斥：RootFlash 开了划卡，关掉 LSPosed 的划卡
+                    SwipeFreeze.setEnabled(this, false);
+                    closeLspControlRow(lspSwipeNameBox, lspSwipeChildBox);
+                }
                 SwipeFreeze.syncAsync(this);
                 okSetValue(v, next ? "已开启" : "已关闭", null);
                 swipeChild.setVisibility(next ? View.VISIBLE : View.GONE);
@@ -19298,10 +19391,17 @@ public class FreezeListActivity extends BaseActivity {
                     SwipeFreeze.syncAsync(FreezeListActivity.this);
                 }));
         lockChild.setVisibility(lockOn ? View.VISIBLE : View.GONE);
+        rfLockRow = lockRow;
+        rfLockChild = lockChild;
         lockRow.setOnClickListener(v -> {
             boolean next = !com.jin.freeze.core.RootFastLite.lockEnabled(this);
             Runnable apply = () -> {
                 com.jin.freeze.core.RootFastLite.setLockEnabled(this, next);
+                if (next) {
+                    // 与 LSPosed特权互斥：RootFlash 开了锁屏，关掉 LSPosed 的锁屏
+                    SwipeFreeze.setLockEnabled(this, false);
+                    closeLspControlRow(lspLockNameBox, lspLockChildBox);
+                }
                 SwipeFreeze.syncAsync(this);
                 okSetValue(v, next ? "已开启" : "已关闭", null);
                 lockChild.setVisibility(next ? View.VISIBLE : View.GONE);
@@ -19338,10 +19438,17 @@ public class FreezeListActivity extends BaseActivity {
                     SwipeFreeze.syncAsync(FreezeListActivity.this);
                 }));
         bgChild.setVisibility(bgOn ? View.VISIBLE : View.GONE);
+        rfBgRow = bgRow;
+        rfBgChild = bgChild;
         bgRow.setOnClickListener(v -> {
             boolean next = !com.jin.freeze.core.RootFastLite.bgEnabled(this);
             Runnable apply = () -> {
                 com.jin.freeze.core.RootFastLite.setBgEnabled(this, next);
+                if (next) {
+                    // 与 LSPosed特权互斥：RootFlash 开了回后台冻结，关掉 LSPosed 的后台定时
+                    SwipeFreeze.setBgFreezeEnabled(this, false);
+                    closeLspControlRow(lspBgNameBox, lspBgChildBox);
+                }
                 SwipeFreeze.syncAsync(this);
                 okSetValue(v, next ? "已开启" : "已关闭", null);
                 bgChild.setVisibility(next ? View.VISIBLE : View.GONE);
@@ -20743,45 +20850,15 @@ public class FreezeListActivity extends BaseActivity {
         final TextView lspStatus = (TextView) lspStatusRow.getChildAt(1);
         lspStatus.setText("服务：读取中…");
         lspBody.addView(lspStatusRow);
-        // 仅 LSPosed 特权存在时（非 RootFlash 通道）默认直接显示，不受长按隐藏限制；
-        // 只有 RootFlash 通道激活时才默认隐藏、长按「LSPosed特权」标题显示
+        // 划卡 / 锁屏 / 后台定时 / 定时任务始终显示（已去掉长按「LSPosed特权」标题显示/隐藏的逻辑）
         lspHiddenBody = new LinearLayout(this);
         lspHiddenBody.setOrientation(LinearLayout.VERTICAL);
-        lspHiddenBody.setVisibility(View.GONE);
+        lspHiddenBody.setVisibility(View.VISIBLE);
         lspBody.addView(lspHiddenBody);
-        lspHead.setOnLongClickListener(v -> {
-            if (lspBody.getVisibility() != View.VISIBLE) {
-                lspHead.performClick();
-            }
-            boolean lspOn = Boolean.TRUE.equals(lsposedAlive);
-            if (com.jin.freeze.core.PlanStore.channel(this)
-                    != com.jin.freeze.core.PlanStore.CH_ROOT_FAST || lspOn) {
-                // 只有「LSPosed 未激活且当前是 RootFlash 特权」才允许隐藏这些项；
-                // 仅 LSPosed 特权 / LSPosed 已激活时，划卡 / 锁屏 / 后台定时 / 定时任务保持显示
-                lspHiddenBody.setVisibility(View.VISIBLE);
-                toast(lspOn
-                        ? "LSPosed 已激活，划卡 / 锁屏 / 后台定时 / 定时任务保持显示"
-                        : "仅 LSPosed 特权，划卡 / 锁屏 / 后台定时 / 定时任务保持显示");
-                return true;
-            }
-            boolean show = lspHiddenBody.getVisibility() != View.VISIBLE;
-            if (!show) {
-                // 隐藏时把 LSPosed 的划卡/锁屏/后台定时一并关闭，避免和 Root极速守护同时执行打架
-                SwipeFreeze.setEnabled(this, false);
-                SwipeFreeze.setLockEnabled(this, false);
-                SwipeFreeze.setBgFreezeEnabled(this, false);
-                SwipeFreeze.syncAsync(this);
-                closeLspControlRow(lspSwipeNameBox, lspSwipeChildBox);
-                closeLspControlRow(lspLockNameBox, lspLockChildBox);
-                closeLspControlRow(lspBgNameBox, lspBgChildBox);
-            }
-            lspHiddenBody.setVisibility(show ? View.VISIBLE : View.GONE);
-            toast(show ? "已显示 LSPosed 划卡 / 锁屏 / 后台定时" : "已隐藏并关闭 LSPosed 划卡 / 锁屏 / 后台定时");
-            return true;
-        });
         addSwipeFreezeSection(lspHiddenBody);
         addLockFreezeSection(lspHiddenBody);
         addBgFreezeSection(lspHiddenBody);
+        normalizePrivilegeMutex();
         addTombLiteSection(lspBody);
         // 桌面始终显示冻结应用：关闭后，冻结中的列表应用从桌面查询里滤掉（LSPosed hook 桌面，不动应用状态）
         final boolean launcherShowInit = SwipeFreeze.launcherShowEnabled(this);
@@ -20981,10 +21058,8 @@ public class FreezeListActivity extends BaseActivity {
                 lspStatus.setText(active ? "服务运行中"
                         : "服务未运行：需在 LSPosed 里启用凚并重启");
                 if (lspHiddenBody != null) {
-                    // 只有 LSPosed 未激活且当前挂着 RootFlash 特权区块时才隐藏这几项
-                    boolean rootFast = rootFastSectionHead != null
-                            && rootFastSectionHead.getParent() != null;
-                    lspHiddenBody.setVisibility(rootFast && !active ? View.GONE : View.VISIBLE);
+                    // 划卡 / 锁屏 / 后台定时 / 定时任务始终显示
+                    lspHiddenBody.setVisibility(View.VISIBLE);
                 }
             });
         });
@@ -22259,9 +22334,13 @@ public class FreezeListActivity extends BaseActivity {
             boolean rootFastMounted = false;
             boolean lspMounted = false;
             boolean szMounted = false;
-            // RootFlash特权：自动授权命中 RootFlash、或手动选 RootFlash 时都显示，排在 LSPosed特权上面
-            if (com.jin.freeze.core.PlanStore.channel(this)
-                    == com.jin.freeze.core.PlanStore.CH_ROOT_FAST
+            // RootFlash特权：自动授权 / 手动选 RootFlash 时都显示，排在 LSPosed特权上面；
+            // LSPosed 激活后也保持显示（不再隐藏 RootFlash特权 区块）
+            String authForRf = AuthMode.get(this);
+            if ((AuthMode.ROOT_FAST.equals(authForRf)
+                    || AuthMode.AUTO.equals(authForRf)
+                    || com.jin.freeze.core.PlanStore.channel(this)
+                    == com.jin.freeze.core.PlanStore.CH_ROOT_FAST)
                     && rootFastSectionHead != null && rootFastSectionBody != null) {
                 rootFastMounted = true;
                 mountCached(box, rootFastSectionHead);
@@ -22280,11 +22359,9 @@ public class FreezeListActivity extends BaseActivity {
                 mountCached(box, lspSectionBody);
                 okPermViews.add(lspSectionHead);
                 okPermViews.add(lspSectionBody);
-                // 只有「LSPosed 未激活且当前是 RootFlash 特权」才默认隐藏；其余情况（仅 LSPosed 特权 / LSPosed 已激活）
-                // 划卡 / 锁屏 / 后台定时 / 定时任务直接显示
+                // 划卡 / 锁屏 / 后台定时 / 定时任务始终显示
                 if (lspHiddenBody != null) {
-                    boolean lspOn = Boolean.TRUE.equals(lsposedAlive);
-                    lspHiddenBody.setVisibility(rootFastMounted && !lspOn ? View.GONE : View.VISIBLE);
+                    lspHiddenBody.setVisibility(View.VISIBLE);
                 }
             }
             // Shizuku 特权排在 LSPosed 特权之后（登记顺序决定 okArrangeAccordion 的重排结果）
