@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">凚</string>
+    <string name="module_description">为凚激活LSPosed特权功能</string>
     <string name="zone_title">搞机助手</string>
     <!-- 「打开方式」列表里显示的名称 -->
     <string name="open_apk_label">搞机助手安装应用</string>

@@ -1859,7 +1859,11 @@ public final class Ui {
         if (alertTitle instanceof TextView) {
             alertTitle.setTag(TAG_ORIG_TEXT_COLOR, null);
             alertTitle.setTag(TAG_ORIG_ROLE, null);
-            ((TextView) alertTitle).setTextColor(color(panel.getContext(), R.color.text_primary));
+            TextView at = (TextView) alertTitle;
+            at.setTextColor(color(panel.getContext(), R.color.text_primary));
+            // 所有系统 AlertDialog 的标题统一成「执行模式-切换模式」弹窗口径：15sp 加粗
+            at.setTextSize(15);
+            at.setTypeface(at.getTypeface(), android.graphics.Typeface.BOLD);
         }
         // 系统 AlertDialog 的按钮色不跟随我们的主题：夜间会变成深底深字，统一改成蓝色
         final View tintPanel = panel;

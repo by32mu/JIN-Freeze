@@ -52,13 +52,13 @@ public final class TabSortDialog {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 4));
 
-        // 标题与「白名单列表」同一套：内容内左对齐，16sp 加粗
-        TextView title = Ui.text(c, "标签排序", 16, Ui.TEXT_PRIMARY, true);
+        // 标题与「白名单列表」同一套：内容内左对齐，15sp 加粗
+        TextView title = Ui.text(c, "标签排序", 15, Ui.TEXT_PRIMARY, true);
         title.setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), 0);
         root.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView hint = Ui.text(c, "按住右侧把手上下拖动，点完成保存", 11, Ui.TEXT_SECONDARY, false);
+        TextView hint = Ui.text(c, "按住右侧把手上下拖动，点完成保存", 10, Ui.TEXT_SECONDARY, false);
         hint.setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), 0);
         LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

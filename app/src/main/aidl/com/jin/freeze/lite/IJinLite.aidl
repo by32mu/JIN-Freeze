@@ -18,4 +18,12 @@ interface IJinLite {
 
     /** 冻结保护：充电中 / 有通知时跳过本次冻结。 */
     void syncProtect(boolean blockCharging, boolean blockNotify) = 3;
+
+    /**
+     * 计划任务（定时冻结 / 定时解冻）。
+     * plansJson 为 JSON 数组，每项：id / action(freeze|unfreeze) / keys(已解析好的实例键) /
+     * repeat(once|daily|weekly) / h / m / y / mo / d / wd / enabled。
+     * 由本服务每秒 tick 比对到点直接执行，不依赖凚 App 进程存活。
+     */
+    void syncPlans(in String plansJson) = 4;
 }

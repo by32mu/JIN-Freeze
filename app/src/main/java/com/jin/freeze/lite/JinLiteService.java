@@ -105,6 +105,107 @@ public class JinLiteService extends IJinLite.Stub {
         }
     };
 
+    /** 计划任务（定时冻结/定时解冻）：由凚写入，本服务每秒 tick 比对到点直接执行。 */
+    private volatile java.util.List<LitePlan> plans = Collections.emptyList();
+    /** 已执行过的计划：id → 本次触发时刻（防止同一分钟内重复触发）。 */
+    private final Map<String, Long> planFired =
+            Collections.synchronizedMap(new LinkedHashMap<String, Long>());
+
+    private static final class LitePlan {
+        String id = "";
+        boolean freeze = true;
+        java.util.List<String> keys = new java.util.ArrayList<>();
+        String repeat = "daily";
+        int hour = 8;
+        int minute = 0;
+        int year = 0;
+        int month = 1;
+        int day = 1;
+        int weekdays = 31;
+        boolean enabled = true;
+
+        static LitePlan from(org.json.JSONObject o) {
+            LitePlan p = new LitePlan();
+            p.id = o.optString("id", "");
+            p.freeze = !"unfreeze".equals(o.optString("action", ""));
+            org.json.JSONArray a = o.optJSONArray("keys");
+            if (a != null) {
+                for (int i = 0; i < a.length(); i++) {
+                    String k = a.optString(i, "").trim();
+                    if (!k.isEmpty() && !p.keys.contains(k)) {
+                        p.keys.add(k);
+                    }
+                }
+            }
+            p.repeat = o.optString("repeat", "daily");
+            if (!"once".equals(p.repeat) && !"weekly".equals(p.repeat)) {
+                p.repeat = "daily";
+            }
+            p.hour = Math.max(0, Math.min(23, o.optInt("h", 8)));
+            p.minute = Math.max(0, Math.min(59, o.optInt("m", 0)));
+            p.year = o.optInt("y", 0);
+            p.month = Math.max(1, Math.min(12, o.optInt("mo", 1)));
+            p.day = Math.max(1, Math.min(31, o.optInt("d", 1)));
+            p.weekdays = o.optInt("wd", 31) & 0x7F;
+            if (p.weekdays == 0) {
+                p.weekdays = 31;
+            }
+            p.enabled = o.optBoolean("enabled", true);
+            return p;
+        }
+
+        long nextFire(long now) {
+            java.util.Calendar at = java.util.Calendar.getInstance();
+            at.setTimeInMillis(now);
+            if ("once".equals(repeat)) {
+                java.util.Calendar t = java.util.Calendar.getInstance();
+                t.clear();
+                t.set(Math.max(1970, year), Math.max(1, month) - 1, Math.max(1, day),
+                        hour, minute, 0);
+                long ts = t.getTimeInMillis();
+                return ts > now ? ts : -1L;
+            }
+            at.set(java.util.Calendar.HOUR_OF_DAY, hour);
+            at.set(java.util.Calendar.MINUTE, minute);
+            at.set(java.util.Calendar.SECOND, 0);
+            at.set(java.util.Calendar.MILLISECOND, 0);
+            if ("daily".equals(repeat)) {
+                if (at.getTimeInMillis() <= now) {
+                    at.add(java.util.Calendar.DAY_OF_MONTH, 1);
+                }
+                return at.getTimeInMillis();
+            }
+            int mask = weekdays & 0x7F;
+            if (mask == 0) {
+                mask = 31;
+            }
+            for (int i = 0; i <= 7; i++) {
+                java.util.Calendar cand = (java.util.Calendar) at.clone();
+                cand.add(java.util.Calendar.DAY_OF_MONTH, i);
+                if (cand.getTimeInMillis() <= now) {
+                    continue;
+                }
+                int dow = cand.get(java.util.Calendar.DAY_OF_WEEK);
+                int bit = dow == java.util.Calendar.SUNDAY ? 64 : (1 << (dow - java.util.Calendar.MONDAY));
+                if ((mask & bit) != 0) {
+                    return cand.getTimeInMillis();
+                }
+            }
+            return -1L;
+        }
+    }
+
+    private final Runnable planPoll = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                runDuePlans();
+            } catch (Throwable ignored) {
+            }
+            handler.postDelayed(this, 1000L);
+        }
+    };
+
     public JinLiteService() {
         this(currentApplication());
     }
@@ -114,6 +215,117 @@ public class JinLiteService extends IJinLite.Stub {
         killSiblingServices();
         initScreenPoll();
         initTaskListener();
+        handler.postDelayed(planPoll, 1000L);
+    }
+
+    /** 计划任务分发：由凚同步过来（AIDL 或守护 config.json → syncPlans）。 */
+    @Override
+    public void syncPlans(String plansJson) {
+        java.util.List<LitePlan> list = new java.util.ArrayList<>();
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(
+                    plansJson == null || plansJson.trim().isEmpty() ? "[]" : plansJson);
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o == null) {
+                    continue;
+                }
+                LitePlan p = LitePlan.from(o);
+                if (p.enabled && !p.keys.isEmpty()) {
+                    list.add(p);
+                }
+            }
+        } catch (Throwable t) {
+            lastEvent = "syncPlans 解析失败:" + t;
+        }
+        plans = list;
+    }
+
+    /**
+     * 当前已启用计划里下一次最近触发时刻（毫秒）；没有则返回 0。
+     * afterMs 用未来时间可跳过已经到点/正在执行的那一次。
+     */
+    public long nextPlanFireAt(long afterMs) {
+        java.util.List<LitePlan> snap = plans;
+        if (snap.isEmpty()) {
+            return 0L;
+        }
+        long earliest = Long.MAX_VALUE;
+        for (LitePlan p : snap) {
+            long fire = p.nextFire(afterMs);
+            if (fire > 0 && fire < earliest) {
+                earliest = fire;
+            }
+        }
+        return earliest == Long.MAX_VALUE ? 0L : earliest;
+    }
+
+    /** 闹钟唤醒后立刻检查一次到期计划。 */
+    public void runDuePlansNow() {
+        runDuePlans();
+    }
+
+    private void runDuePlans() {
+        java.util.List<LitePlan> snap = plans;
+        if (snap.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (LitePlan p : snap) {
+            long fire = p.nextFire(now - 90000L);
+            if (fire <= 0 || fire > now + 2000L) {
+                continue;
+            }
+            synchronized (planFired) {
+                Long last = planFired.get(p.id);
+                if (last != null && last == fire) {
+                    continue;
+                }
+                planFired.put(p.id, fire);
+            }
+            executePlan(p);
+        }
+    }
+
+    /** 到点执行一条计划：直接走本进程已有的 IPackageManager 冻结/解冻方法。 */
+    private void executePlan(final LitePlan p) {
+        final boolean suspend = useSuspend;
+        final Set<String> targets = new HashSet<>(p.keys);
+        targets.remove(SELF_PKG);
+        targets.removeAll(whitelist);
+        if (targets.isEmpty()) {
+            return;
+        }
+        io.execute(() -> {
+            for (String key : targets) {
+                int userId = userId(key);
+                String pkg = packagePart(key);
+                if (pkg == null || pkg.isEmpty()) {
+                    continue;
+                }
+                // 隐藏应用与冻结相互独立：计划冻结不改隐藏项
+                if (p.freeze && (hiddenPkgs.contains(key) || hiddenPkgs.contains(pkg))) {
+                    continue;
+                }
+                if (p.freeze) {
+                    if (alreadyFrozen(pkg, userId)) {
+                        lastEvent = "计划:已冻结跳过 " + key;
+                        continue;
+                    }
+                    if (suspend && userId == 0) {
+                        setSuspended(pkg, userId, true);
+                    } else {
+                        setEnabled(pkg, userId, false);
+                    }
+                    forceStop(pkg, userId);
+                    lastEvent = "计划冻结 " + key;
+                } else {
+                    setSuspended(pkg, userId, false);
+                    setEnabled(pkg, userId, true);
+                    lastEvent = "计划解冻 " + key;
+                }
+            }
+        });
     }
 
     /**

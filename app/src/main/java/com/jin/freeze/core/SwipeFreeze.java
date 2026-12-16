@@ -101,6 +101,8 @@ public final class SwipeFreeze {
 
     public static final String CONFIG_PATH = "/data/system/jin_freeze_list.json";
     private static final String HEARTBEAT_PATH = "/data/system/jin_freeze_hb";
+    /** 新版 system_server 模块（带 ScheduleHook）启动/刷新时写的能力心跳。 */
+    private static final String SCHED_HEARTBEAT_PATH = "/data/system/jin_freeze_sched";
     private static final String TAB_USER = "user";
     private static final String TAB_SYSTEM = "system";
 
@@ -746,6 +748,8 @@ public final class SwipeFreeze {
             root.put("tomb_exempt", new JSONArray(tombExempt));
             // 执行即停的系统应用：默认不带系统应用，勾选后 hook 侧放行
             root.put("tomb_sys", new JSONArray(tombSystem));
+            // 计划任务（定时冻结/定时解冻）：LSPosed 通道由 system_server 里的 ScheduleHook 读取并排系统闹钟
+            root.put("plans", PlanStore.hookJson(context));
         } catch (Exception ignored) {
         }
         return root.toString();
@@ -754,7 +758,18 @@ public final class SwipeFreeze {
     /** 后台同步，不阻塞 UI；非 root 直接跳过（Shizuku 是 uid 2000，写不进 /data/system）。 */
     public static void syncAsync(Context context) {
         Context app = context.getApplicationContext();
-        JinApp.IO.execute(() -> sync(app));
+        JinApp.IO.execute(() -> {
+            sync(app);
+            // Root极速通道：划卡/锁屏/回后台/计划的开关变化同步给 root 守护；自动授权命中 Root极速 时也推。
+            // 通道判定要读心跳文件（内部是 su），只能在 IO 线程算：放到调用方线程会在冷启动主线程上卡住首帧。
+            try {
+                if (AuthMode.ROOT_FAST.equals(AuthMode.get(app))
+                        || PlanStore.channel(app) == PlanStore.CH_ROOT_FAST) {
+                    RootFastLite.syncBlocking(app);
+                }
+            } catch (Throwable ignored) {
+            }
+        });
         // 名单/标签/开关的任何变更都顺带推给 Shizuku 通道（未启用时内部直接跳过）
         ShizukuLite.syncAsync(app);
     }
@@ -883,6 +898,29 @@ public final class SwipeFreeze {
             long written = Long.parseLong(parts[parts.length - 1]);
             long bootAt = System.currentTimeMillis() - SystemClock.elapsedRealtime();
             // 允许 2 分钟误差：心跳必须产生在本次开机之后
+            return written >= bootAt - 120_000L;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * system_server 里的模块是否带「计划任务调度」能力。
+     * 由 ScheduleHook 在 install/refresh 时写入心跳；没有这个文件说明当前开机加载的
+     * 模块还是旧版（或未激活），计划调度必须退回 Root。
+     */
+    public static boolean scheduleActive() {
+        if (!hasRoot()) {
+            return false;
+        }
+        PrivShell.Result r = PrivShell.exec("cat " + SCHED_HEARTBEAT_PATH + " 2>/dev/null", 6);
+        if (r.out == null || r.out.trim().isEmpty()) {
+            return false;
+        }
+        String[] parts = r.out.trim().split("\\s+");
+        try {
+            long written = Long.parseLong(parts[parts.length - 1]);
+            long bootAt = System.currentTimeMillis() - SystemClock.elapsedRealtime();
             return written >= bootAt - 120_000L;
         } catch (Throwable t) {
             return false;

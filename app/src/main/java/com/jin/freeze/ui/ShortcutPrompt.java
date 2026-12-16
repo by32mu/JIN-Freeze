@@ -131,7 +131,7 @@ public final class ShortcutPrompt {
         card.setPadding(padH, Ui.dp(host, 16), padH, Ui.dp(host, 6));
         Ui.applyDialogBg(card);
 
-        card.addView(Ui.text(host, title, 17, Ui.TEXT_PRIMARY, true),
+        card.addView(Ui.text(host, title, 15, Ui.TEXT_PRIMARY, true),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));

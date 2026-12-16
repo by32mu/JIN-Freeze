@@ -86,13 +86,11 @@ public final class ShizukuLite {
     }
 
     public static int lockDelaySeconds(Context c) {
-        int v = prefs(c).getInt(KEY_DELAY, SwipeFreeze.LOCK_DELAY_DEFAULT);
-        return Math.max(0, Math.min(SwipeFreeze.LOCK_DELAY_MAX, v));
+        return SwipeFreeze.lockDelaySeconds(c);
     }
 
     public static void setLockDelaySeconds(Context c, int seconds) {
-        int v = Math.max(0, Math.min(SwipeFreeze.LOCK_DELAY_MAX, seconds));
-        prefs(c).edit().putInt(KEY_DELAY, v).apply();
+        SwipeFreeze.setLockDelaySeconds(c, seconds);
     }
 
     /** 应用回后台定时冻结：默认关。 */
@@ -106,13 +104,11 @@ public final class ShizukuLite {
 
     /** 退到后台后的延时秒数：0 表示立即，范围 0-300。 */
     public static int bgDelaySeconds(Context c) {
-        int v = prefs(c).getInt(KEY_BG_DELAY, 0);
-        return Math.max(0, Math.min(SwipeFreeze.LOCK_DELAY_MAX, v));
+        return SwipeFreeze.bgDelaySeconds(c);
     }
 
     public static void setBgDelaySeconds(Context c, int seconds) {
-        int v = Math.max(0, Math.min(SwipeFreeze.LOCK_DELAY_MAX, seconds));
-        prefs(c).edit().putInt(KEY_BG_DELAY, v).apply();
+        SwipeFreeze.setBgDelaySeconds(c, seconds);
     }
 
     public static boolean ready() {
@@ -142,7 +138,8 @@ public final class ShizukuLite {
                 || !ShizukuGate.available(app)) {
             return;
         }
-        if (!enabled(app) && !lockEnabled(app) && !bgEnabled(app)) {
+        if (!enabled(app) && !lockEnabled(app) && !bgEnabled(app)
+                && !PlanStore.hasEnabled(app)) {
             return;
         }
         bind(app);
@@ -288,6 +285,10 @@ public final class ShizukuLite {
                         bg.toArray(new String[0]),
                         whitelist.toArray(new String[0]), hidden.toArray(new String[0]),
                         swipeOn, lockOn, bgOn, delay, bgDelay, suspend);
+                try {
+                    s.syncPlans(PlanStore.liteJson(app).toString());
+                } catch (Throwable ignored) {
+                }
                 s.syncProtect(FreezeProtect.chargingEnabled(app),
                         FreezeProtect.notifyEnabled(app));
                 lastError = "";
@@ -304,7 +305,7 @@ public final class ShizukuLite {
         // UserService 没连上：配置写到 /data/local/tmp，交给 app_process 守护
         writeDaemonConfig(app, swipe, lock, bg, whitelist, hidden,
                 swipeOn, lockOn, bgOn, delay, bgDelay, suspend);
-        boolean on = swipeOn || lockOn || bgOn;
+        boolean on = swipeOn || lockOn || bgOn || PlanStore.hasEnabled(app);
         if (!on) {
             stopDaemon();
             return;
@@ -340,6 +341,8 @@ public final class ShizukuLite {
             root.put("suspend", suspend);
             root.put("protectCharging", FreezeProtect.chargingEnabled(app));
             root.put("protectNotify", FreezeProtect.notifyEnabled(app));
+            // 计划任务：到点由守护进程自己执行，不依赖凚 App 进程存活
+            root.put("plans", PlanStore.liteJson(app));
             String b64 = android.util.Base64.encodeToString(
                     root.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
             PrivShell.exec("mkdir -p /data/local/tmp/jin_lite && echo " + b64

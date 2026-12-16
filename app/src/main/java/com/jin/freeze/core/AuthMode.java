@@ -15,6 +15,8 @@ public final class AuthMode {
 
     public static final String AUTO = "auto";
     public static final String ROOT = "root";
+    /** Root（极速）：后台常驻一个 uid=0 的 root 守护进程执行计划与冻结，App 不在后台也能按时跑。 */
+    public static final String ROOT_FAST = "root_fast";
     public static final String SHIZUKU = "shizuku";
     public static final String DHIZUKU = "dhizuku";
 
@@ -43,7 +45,7 @@ public final class AuthMode {
             return AUTO;
         }
         String v = prefs(ctx).getString(KEY, AUTO);
-        if (ROOT.equals(v) || SHIZUKU.equals(v) || DHIZUKU.equals(v)) {
+        if (ROOT.equals(v) || ROOT_FAST.equals(v) || SHIZUKU.equals(v) || DHIZUKU.equals(v)) {
             return v;
         }
         return AUTO;
@@ -61,7 +63,7 @@ public final class AuthMode {
         if (ctx == null) {
             return;
         }
-        String v = ROOT.equals(mode) || SHIZUKU.equals(mode) || DHIZUKU.equals(mode)
+        String v = ROOT.equals(mode) || ROOT_FAST.equals(mode) || SHIZUKU.equals(mode) || DHIZUKU.equals(mode)
                 ? mode : AUTO;
         prefs(ctx).edit().putString(KEY, v).apply();
         // 通道偏好变了：清掉 PrivShell 的探测缓存，下次按新偏好重新判定
@@ -74,7 +76,10 @@ public final class AuthMode {
 
     public static String label(String mode) {
         if (ROOT.equals(mode)) {
-            return "Root";
+            return "RootLite";
+        }
+        if (ROOT_FAST.equals(mode)) {
+            return "RootFlash";
         }
         if (SHIZUKU.equals(mode)) {
             return "Shizuku";
@@ -100,3 +105,5 @@ public final class AuthMode {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 }
+
+

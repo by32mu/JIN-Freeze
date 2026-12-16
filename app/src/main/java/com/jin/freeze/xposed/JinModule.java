@@ -18,6 +18,8 @@ public final class JinModule extends XposedModule {
             SwipeFreezeHook.install(param.getClassLoader(), kit);
             LockFreezeHook.install(param.getClassLoader(), kit);
             BackgroundFreezeHook.install(param.getClassLoader(), kit);
+            // 计划任务（定时冻结/定时解冻）：system_server 侧系统闹钟调度
+            ScheduleHook.install(param.getClassLoader(), kit);
             PreStartupHook.install(param.getClassLoader(), kit);
             DoLHook.install(param.getClassLoader(), kit);
             WakeupThawHook.install(param.getClassLoader(), kit);

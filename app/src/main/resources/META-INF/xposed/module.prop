@@ -7,3 +7,4 @@ minApiVersion=101
 targetApiVersion=102
 exceptionMode=protective
 staticScope=true
+description=为凚激活LSPosed特权功能

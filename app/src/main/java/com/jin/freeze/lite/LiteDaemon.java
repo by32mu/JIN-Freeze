@@ -98,6 +98,8 @@ public final class LiteDaemon {
                     root.optBoolean("suspend", false));
             core.syncProtect(root.optBoolean("protectCharging", false),
                     root.optBoolean("protectNotify", false));
+            JSONArray plans = root.optJSONArray("plans");
+            core.syncPlans(plans == null ? "[]" : plans.toString());
         } catch (Throwable t) {
             android.util.Log.w("JinLite", "daemon 读配置失败: " + t);
         }

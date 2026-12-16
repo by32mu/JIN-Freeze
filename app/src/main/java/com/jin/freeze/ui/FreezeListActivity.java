@@ -299,6 +299,7 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_SETTINGS_FAB_COLLAPSED = "settings_fab_collapsed";
     private static final String KEY_SETTINGS_TAB_COLLAPSED = "settings_tab_collapsed";
     private static final String KEY_SETTINGS_PERSONAL_COLLAPSED = "settings_personal_collapsed";
+    private static final String KEY_SETTINGS_ROOTFAST_COLLAPSED = "settings_rootfast_collapsed";
     private static final String KEY_SETTINGS_LSP_COLLAPSED = "settings_lsp_collapsed";
     /** 「Shizuku 专区」这一组的折叠状态。 */
     private static final String KEY_SETTINGS_SZ_COLLAPSED = "settings_sz_collapsed";
@@ -923,6 +924,89 @@ public class FreezeListActivity extends BaseActivity {
     private int wallpaperBright;
     /** 布局设置里壁纸状态那一行，选图/清除后就地刷新。 */
     private TextView layoutWpState;
+    /** 设置页「执行模式」区里的「当前计划：」行与右侧状态字（未设置/每天/工作日/周末…）。 */
+    private LinearLayout layoutPlanRow;
+    private TextView planStateView;
+    /** 首页「计划已开启」提示。 */
+    private TextView planBadge;
+    /** 计划编辑向导的草稿（跨「选择应用」页返回保留）。 */
+    private com.jin.freeze.core.PlanStore.Plan planDraft;
+    /** 按标签定时配置弹窗的草稿：标签 / 重复模式 / 冻结时间 / 解冻时间。 */
+    private boolean planCfgEnabled;
+    /** 正在编辑的计划记录 key（null=新记录）；列表可保存多条记录。 */
+    private String planCfgEditPrefix;
+    private String planCfgNote = "";
+    /** 计划功能共用的唯一弹窗：切换内容只换容器里的子视图，窗口位置/尺寸/底板全固定。 */
+    private android.app.Dialog planFlowDialog;
+    private android.widget.FrameLayout planFlowContainer;
+    /** 当前弹窗页面的返回动作：返回按钮和系统返回手势共用同一份，避免手势触发上一页残留的回调。 */
+    private Runnable planFlowBack;
+    /** 副标题计划小标识用的「计划通道是否激活」快照：只在 IO 线程算，主线程只读，避免冷启动主线程 su 探测。 */
+    private volatile boolean planActSnapshot;
+    private volatile boolean planActComputed;
+    private volatile boolean planActBusy;
+    private volatile long planActAt;
+    private static final long PLAN_ACT_TTL_MS = 30000L;
+
+    private android.app.Dialog planFlowShow(View content) {
+        // 每个页面先重置返回动作；各页面在 show 之后设置自己的返回目标
+        planFlowBack = null;
+        if (planFlowDialog == null || !planFlowDialog.isShowing()) {
+            planFlowDialog = new android.app.Dialog(this) {
+                @Override
+                public void onBackPressed() {
+                    Runnable back = planFlowBack;
+                    if (back != null) {
+                        back.run();
+                    } else {
+                        dismiss();
+                    }
+                }
+            };
+            planFlowDialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+            planFlowContainer = new android.widget.FrameLayout(this);
+            planFlowDialog.setContentView(planFlowContainer,
+                    new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+            try {
+                android.view.Window w = planFlowDialog.getWindow();
+                w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
+                        android.graphics.Color.TRANSPARENT));
+                // 默认对话框主题带 ALT_FOCUSABLE_IM，备注输入框会拉不起输入法
+                w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            } catch (Throwable ignored) {
+            }
+            planFlowContainer.addView(content, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            planFlowDialog.setCanceledOnTouchOutside(false);
+            planFlowDialog.show();
+            Ui.roundAlertDialog(planFlowDialog);
+            applySettingsAlignment(planFlowDialog);
+        } else {
+            // 同一个窗口原地换内容：不关窗、不重建、不隐藏淡入、不重算窗口几何
+            try {
+                planFlowDialog.getWindow().setSoftInputMode(
+                        android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
+                                | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN);
+            } catch (Throwable ignored) {
+            }
+            planFlowContainer.removeAllViews();
+            planFlowContainer.addView(content, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        return planFlowDialog;
+    }
+    private boolean planCfgNewRecord;
+    private boolean planCfgFromList;
+    private final java.util.List<String> planCfgTags = new ArrayList<>();
+    private String planCfgRepeat = "";
+    private int planCfgWeekdays = com.jin.freeze.core.PlanStore.WD_WORKDAY;
+    private boolean planCfgFreezeSet;
+    private boolean planCfgUnfreezeSet;
+    private int planCfgFH = 22, planCfgFM = 0;
+    private int planCfgUH = 7, planCfgUM = 0;
+    private int planCfgFY, planCfgFMo = 1, planCfgFD = 1;
+    private int planCfgUY, planCfgUMo = 1, planCfgUD = 1;
     /** 设置页「主题模式」行右侧的状态文字：二级弹窗重建后重放时用它回写。 */
     private TextView themeModeStateView;
     /** 最近一次打开的标签勾选弹窗的模式：切深浅重建后按原样重开。 */
@@ -971,9 +1055,17 @@ public class FreezeListActivity extends BaseActivity {
     /** 已按「└ 标题」排过的手势行标签：外部 setText 覆盖后要靠它把前缀补回去。 */
     private final java.util.Set<TextView> branchSliderLabels =
             java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    /** 「Root极速特权」栏目头与内容：只在当前授权方式为 Root（极速）时显示，排在 LSPosed特权上面。 */
+    private LinearLayout rootFastSectionHead;
+    private LinearLayout rootFastSectionBody;
     /** 「LSPosed特权」栏目头与内容：位置在「隐藏应用列表」之后，这里留着引用好重排。 */
     private LinearLayout lspSectionHead;
     private LinearLayout lspSectionBody;
+    /** LSPosed 划卡/锁屏/后台定时：默认隐藏，长按「LSPosed特权」标题才显示。 */
+    private LinearLayout lspHiddenBody;
+    private LinearLayout lspSwipeChildBox;
+    private LinearLayout lspLockChildBox;
+    private LinearLayout lspBgChildBox;
     /** 「Shizuku特权」栏目头与内容：同样排在「隐藏应用列表」之后，靠登记顺序定位。 */
     private LinearLayout szSectionHead;
     private LinearLayout szSectionBody;
@@ -1225,6 +1317,31 @@ public class FreezeListActivity extends BaseActivity {
         cm.postConcat(alpha);
         GRAY_SOFT = new android.graphics.ColorMatrixColorFilter(cm);
     }
+
+    /** 计划任务「按应用」：复用选择应用页（AppFreezeActivity），拿到结果后继续周期/时间向导。 */
+    private final ActivityResultLauncher<Intent> planAppPicker =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (result.getResultCode() != RESULT_OK || result.getData() == null) {
+                    return;
+                }
+                ArrayList<String> picked = result.getData()
+                        .getStringArrayListExtra(AppFreezeActivity.EXTRA_PICKED);
+                if (picked == null || picked.isEmpty()) {
+                    return;
+                }
+                if (planDraft == null) {
+                    planDraft = new com.jin.freeze.core.PlanStore.Plan();
+                }
+                planDraft.target = com.jin.freeze.core.PlanStore.TARGET_APPS;
+                planDraft.apps = new ArrayList<>();
+                for (String key : picked) {
+                    String k = storageKey(packagePart(key), userIdPart(key));
+                    if (k != null && !k.isEmpty() && !planDraft.apps.contains(k)) {
+                        planDraft.apps.add(k);
+                    }
+                }
+                askPlanRepeat();
+            });
 
     private final ActivityResultLauncher<Intent> picker =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
@@ -4117,6 +4234,29 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
+    /** 后台刷新「计划通道是否激活」快照；完成后回主线程重刷副标题。主线程绝不直接探测。 */
+    private void refreshPlanActivationAsync(long nowAt) {
+        planActBusy = true;
+        planActAt = nowAt;
+        final Context app = getApplicationContext();
+        IO.execute(() -> {
+            boolean act = false;
+            try {
+                act = com.jin.freeze.core.PlanStore.channel(app)
+                        != com.jin.freeze.core.PlanStore.CH_NONE;
+            } catch (Throwable ignored) {
+            }
+            planActSnapshot = act;
+            planActComputed = true;
+            planActBusy = false;
+            main.post(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    updateDianzangSubtitle();
+                }
+            });
+        });
+    }
+
     /**
      * 副标题实时统计：X / 名单总数 Y，仅第一个数字 X 用主题蓝。
      * 前缀跟随当前执行模式，与「冻结完成」提示同一口径（freezeDoneWord()）：
@@ -4170,6 +4310,29 @@ public class FreezeListActivity extends BaseActivity {
         boolean plainDot = AuthMode.DHIZUKU.equals(AuthMode.get(this));
         int dotColor = plainDot ? 0 : serviceDotColor();
         String text = head + "·" + " " + currentAuthWord();
+        boolean planOn = false;
+        boolean planComplete = false;
+        boolean planActivated = false;
+        try {
+            planOn = com.jin.freeze.core.PlanStore.hasEnabled(this);
+            planComplete = planOn && com.jin.freeze.core.PlanStore.hasCompleteEnabled(this);
+        } catch (Throwable ignored) {
+        }
+        // 计划通道判定会 su 读心跳（PrivShell.mode() + 两个心跳文件），不能在主线程做：
+        // 这里只读 IO 线程算好的快照；没算过或已过期就让后台补算，算完回主线程重刷副标题。
+        if (planOn) {
+            long nowAt = android.os.SystemClock.uptimeMillis();
+            if (!planActBusy && (!planActComputed || nowAt - planActAt > PLAN_ACT_TTL_MS)) {
+                refreshPlanActivationAsync(nowAt);
+            }
+            planActivated = planActComputed && planActSnapshot;
+        }
+        // 没激活（无可用通道）不显示；只有计划任务开启且已激活才显示小标识
+        boolean showPlanIcon = planOn && planActivated;
+        if (showPlanIcon) {
+            // 末尾留一个空格给缩小版「定时时间」标识，前一个空格做间距
+            text = text + "  ";
+        }
         android.text.SpannableString sp = new android.text.SpannableString(text);
         // 前缀统一是三个汉字 + 一个空格，动态算起点，避免以后换词把着色区间算错
         int start = (prefix + " ").length();
@@ -4184,6 +4347,46 @@ public class FreezeListActivity extends BaseActivity {
                             android.text.style.ImageSpan.ALIGN_CENTER),
                     dotAt, dotAt + 1,
                     android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        if (showPlanIcon) {
+            final int planAt = text.length() - 1;
+            final boolean completeTask = planComplete;
+            android.graphics.drawable.Drawable pd =
+                    getResources().getDrawable(R.drawable.ic_plan_time);
+            if (pd != null) {
+                pd = pd.mutate();
+                // 和副标题里「Root」的 R 同高，不要显得比文字还大
+                int sz = Ui.dp(this, 10);
+                pd.setBounds(0, 0, sz, sz);
+                // 没有完整任务时显示红色，提示「未设定任务」
+                pd.setColorFilter(getColor(completeTask ? R.color.text_secondary : R.color.danger),
+                        android.graphics.PorterDuff.Mode.SRC_IN);
+                sp.setSpan(new android.text.style.ImageSpan(pd,
+                                android.text.style.ImageSpan.ALIGN_CENTER),
+                        planAt, planAt + 1,
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            sp.setSpan(new android.text.style.ClickableSpan() {
+                @Override
+                public void onClick(View widget) {
+                    if (!completeTask) {
+                        toast("未设定任务");
+                    } else if (!planActiveEffective()) {
+                        showPlanInactiveDialog();
+                    } else {
+                        showTagPlanRecordListDialog();
+                    }
+                }
+
+                @Override
+                public void updateDrawState(android.text.TextPaint ds) {
+                    // 图标自身着色，不再叠加下划线 / 高亮
+                }
+            }, planAt, planAt + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sub.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+            sub.setHighlightColor(android.graphics.Color.TRANSPARENT);
+        } else {
+            sub.setMovementMethod(null);
         }
         sub.setText(sp);
         // 副标题不再拼提示文字（用户 19:26 否定了同一行文字形式）：
@@ -4296,13 +4499,15 @@ public class FreezeListActivity extends BaseActivity {
         }
         String word;
         if (AuthMode.ROOT.equals(pref)) {
-            word = mode == PrivShell.Mode.ROOT ? "自选Root" : "未授权";
+            word = mode == PrivShell.Mode.ROOT ? "自选RootLite" : "未授权";
+        } else if (AuthMode.ROOT_FAST.equals(pref)) {
+            word = mode == PrivShell.Mode.ROOT ? "自选RootFlash" : "未授权";
         } else if (AuthMode.SHIZUKU.equals(pref)) {
             word = mode == PrivShell.Mode.SHIZUKU ? "自选Shizuku" : "未授权";
         } else if (AuthMode.DHIZUKU.equals(pref)) {
             word = dhizukuOk ? "自选Dhizuku" : "未授权";
         } else if (mode == PrivShell.Mode.ROOT) {
-            word = "Root";
+            word = "RootFlash";
         } else if (mode == PrivShell.Mode.SHIZUKU) {
             word = "Shizuku";
         } else if (dhizukuOk) {
@@ -6392,6 +6597,50 @@ public class FreezeListActivity extends BaseActivity {
         maybeWarnTombLite();
         // 系统解冻→我们回冻次数过多的应用，提示加入「不执行即停」
         checkThawAlert();
+        // 被强行停止后 AlarmManager 会被系统清空：冷启动首帧后（IdleHandler）在后台把计划闹钟补回来，
+        // 不在这里同步 arm，避免拖慢首帧
+        armPlansAfterFirstFrame();
+    }
+
+    /** 计划闹钟冷启动恢复：每个进程只在首帧后（主线程空闲时）在后台 arm 一次。 */
+    private static volatile boolean planRearmDone;
+
+    /**
+     * 强停会清空 AlarmManager（重启由 PlanBootReceiver 接管，但强停后重开以前只有打开设置页 /
+     * 改计划才会重新 arm）。这里往主线程消息队列挂一个一次性 IdleHandler：
+     * 等首帧绘制完、消息队列空闲时再开后台线程 arm，不在 onCreate / onResume 里同步做。
+     */
+    private void armPlansAfterFirstFrame() {
+        if (planRearmDone) {
+            return;
+        }
+        planRearmDone = true;
+        try {
+            android.os.Looper.getMainLooper().getQueue().addIdleHandler(
+                    new android.os.MessageQueue.IdleHandler() {
+                        @Override
+                        public boolean queueIdle() {
+                            armPlansQuietly();
+                            return false; // 一次性，不常驻
+                        }
+                    });
+        } catch (Throwable ignored) {
+            armPlansQuietly();
+        }
+    }
+
+    private void armPlansQuietly() {
+        final Context app = getApplicationContext();
+        Thread t = new Thread(() -> {
+            try {
+                if (com.jin.freeze.core.PlanStore.hasEnabled(app)) {
+                    com.jin.freeze.core.ScheduleEngine.arm(app);
+                }
+            } catch (Throwable ignored) {
+            }
+        }, "jin-plan-rearm");
+        t.setDaemon(true);
+        t.start();
     }
 
 
@@ -7058,6 +7307,11 @@ public class FreezeListActivity extends BaseActivity {
             reload();
             toast(name.isEmpty() ? "已恢复系统名称" : "已重命名为「" + name + "」");
             return true;
+        }, () -> {
+            // 恢复默认名：清掉自定义名称，回到系统应用名
+            setCustomName(it.pkg, "");
+            reload();
+            toast("已恢复系统名称");
         });
     }
 
@@ -8184,13 +8438,23 @@ public class FreezeListActivity extends BaseActivity {
         input.setHint(hint);
         input.setTextColor(getColor(R.color.text_primary));
         input.setHintTextColor(getColor(R.color.text_secondary));
-        input.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        // 去掉系统默认下划线，改成带圆角描边的输入框底
+        android.graphics.drawable.GradientDrawable inputBg = new android.graphics.drawable.GradientDrawable();
+        inputBg.setCornerRadius(Ui.dp(this, 10));
+        inputBg.setColor(getColor(R.color.page_bg));
+        inputBg.setStroke(Math.max(1, Ui.dp(this, 1)), getColor(R.color.divider_bar));
+        input.setBackground(inputBg);
+        int inputPadH = Ui.dp(this, 12);
+        input.setPadding(inputPadH, Ui.dp(this, 10), inputPadH, Ui.dp(this, 10));
         if (initial != null && !initial.isEmpty()) {
             input.setText(initial);
             input.setSelection(input.getText().length());
         }
-        card.addView(input, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        inputLp.topMargin = Ui.dp(this, 10);
+        inputLp.bottomMargin = Ui.dp(this, 4);
+        card.addView(input, inputLp);
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -8485,6 +8749,30 @@ public class FreezeListActivity extends BaseActivity {
         return "「" + title + "」\n"
                 + "·作用:" + action + "\n"
                 + "·前提:激活 LSPosed 模块后重启，无需常驻后台。";
+    }
+
+    /** Root极速特权开启提示：只写作用，不带「前提:激活 LSPosed…」整段。 */
+    private String rootFastFeatureHint(String title, String action) {
+        return "「" + title + "」\n"
+                + "·作用:" + action;
+    }
+
+    private String rootFastSwipeHint() {
+        String w = channelWord();
+        return rootFastFeatureHint(lspChannelName("划卡"),
+                "滑动最近任务卡片" + w + "，已标记隐藏的应用改为隐藏。");
+    }
+
+    private String rootFastLockHint() {
+        String w = channelWord();
+        return rootFastFeatureHint(lspChannelName("锁屏"),
+                "锁屏计时，亮屏重计，" + w + "，已标记隐藏的应用改为隐藏。");
+    }
+
+    private String rootFastBgHint() {
+        String w = channelWord();
+        return rootFastFeatureHint(lspChannelName("后台定时"),
+                "退到后台按设定秒数" + w + "；已标记隐藏的应用改为隐藏。");
     }
 
     /**
@@ -9092,6 +9380,121 @@ public class FreezeListActivity extends BaseActivity {
         return b;
     }
 
+    /** 普通 Root 与 Root极速互斥：切到普通 Root 时关掉 Root极速动作；切回 Root极速时恢复之前的 Root极速开关。 */
+    private void applyPrivilegePolicy(String oldPref, String newMode) {
+        boolean rootFastNew = AuthMode.ROOT_FAST.equals(newMode)
+                || (AuthMode.AUTO.equals(newMode)
+                && com.jin.freeze.core.PlanStore.channel(this)
+                == com.jin.freeze.core.PlanStore.CH_ROOT_FAST);
+        boolean ordinaryRoot = AuthMode.ROOT.equals(newMode);
+
+        if (ordinaryRoot) {
+            if (AuthMode.ROOT_FAST.equals(oldPref) || AuthMode.AUTO.equals(oldPref)) {
+                saveRootFastPolicyState();
+            }
+            com.jin.freeze.core.RootFastLite.setSwipeEnabled(this, false);
+            com.jin.freeze.core.RootFastLite.setLockEnabled(this, false);
+            com.jin.freeze.core.RootFastLite.setBgEnabled(this, false);
+            com.jin.freeze.core.RootFastLite.stopAsync();
+            SwipeFreeze.syncAsync(this);
+            if (lspHiddenBody != null) {
+                lspHiddenBody.setVisibility(View.VISIBLE);
+            }
+        } else if (rootFastNew) {
+            restoreRootFastPolicyState();
+            SwipeFreeze.setEnabled(this, false);
+            SwipeFreeze.setLockEnabled(this, false);
+            SwipeFreeze.setBgFreezeEnabled(this, false);
+            SwipeFreeze.syncAsync(this);
+            if (lspHiddenBody != null) {
+                lspHiddenBody.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    private void saveRootFastPolicyState() {
+        prefs().edit()
+                .putBoolean("root_fast_restore_swipe", com.jin.freeze.core.RootFastLite.swipeEnabled(this))
+                .putBoolean("root_fast_restore_lock", com.jin.freeze.core.RootFastLite.lockEnabled(this))
+                .putBoolean("root_fast_restore_bg", com.jin.freeze.core.RootFastLite.bgEnabled(this))
+                .apply();
+    }
+
+    private void restoreRootFastPolicyState() {
+        com.jin.freeze.core.RootFastLite.setSwipeEnabled(this,
+                prefs().getBoolean("root_fast_restore_swipe", false));
+        com.jin.freeze.core.RootFastLite.setLockEnabled(this,
+                prefs().getBoolean("root_fast_restore_lock", false));
+        com.jin.freeze.core.RootFastLite.setBgEnabled(this,
+                prefs().getBoolean("root_fast_restore_bg", false));
+    }
+
+    /** 「当前计划」说明弹窗：标题为计划任务，确认后再打开计划列表。 */
+    private void showPlanTaskHint(Runnable onConfirm) {
+        final String key = "plan_task";
+        if (prefs().getBoolean(KEY_HINT_SUFFIX_HIDDEN + key, false)) {
+            if (onConfirm != null) {
+                onConfirm.run();
+            }
+            return;
+        }
+
+        int padH = Ui.dp(this, 18);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(padH, Ui.dp(this, 16), padH, Ui.dp(this, 6));
+
+        TextView body = new TextView(this);
+        String planBody = "「定时任务(beta)」\n"
+                + "·说明：冻结/解冻到点执行可按标签；\n"
+                + "·提示：RootFlash/Shizuku/LSPosed稳定，锁屏后是否不被休眠，是否还能定时冻结/解冻，需要你们测试；";
+        body.setText(styledHintBody(planBody));
+        body.setTextSize(12);
+        body.setTextColor(getColor(R.color.text_secondary));
+        body.setLineSpacing(Ui.dp(this, 2), 1f);
+        card.addView(body, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView never = hintButton("不再提醒", false);
+        TextView confirm = hintButton("确认", true);
+        TextView cancel = hintButton("返回", false);
+        btnRow.addView(never, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        btnRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        btnRow.addView(confirm, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        btnRow.addView(cancel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(btnRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle(null)
+                .setView(card)
+                .create();
+        d.show();
+        Ui.roundAlertDialog(d);
+        applySettingsAlignment(d);
+
+        never.setOnClickListener(v -> {
+            prefs().edit().putBoolean(KEY_HINT_SUFFIX_HIDDEN + key, true).apply();
+            if (onConfirm != null) {
+                onConfirm.run();
+            }
+            d.dismiss();
+        });
+        confirm.setOnClickListener(v -> {
+            if (onConfirm != null) {
+                onConfirm.run();
+            }
+            d.dismiss();
+        });
+        cancel.setOnClickListener(v -> d.dismiss());
+    }
+
     /**
      * 「标签设定」展开提醒：与「全局美化同步」同款（不再提醒 / 确认 / 返回）。
      * 说明里的显示/隐藏用真实眼睛图标表达（与标签设定的图标一致），不是文字。
@@ -9181,7 +9584,7 @@ public class FreezeListActivity extends BaseActivity {
         content.setPadding(padH, Ui.dp(this, 4), padH, Ui.dp(this, 4));
 
         if (message != null && message.length() > 0) {
-            TextView desc = Ui.text(this, message, 11, Ui.TEXT_SECONDARY, false);
+            TextView desc = Ui.text(this, message, 10, Ui.TEXT_SECONDARY, false);
             desc.setLineSpacing(Ui.dp(this, 2), 1f);
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -9212,7 +9615,7 @@ public class FreezeListActivity extends BaseActivity {
             texts.addView(Ui.text(this, labels[i], 13,
                     !usable ? Ui.TEXT_SECONDARY : (sel ? Ui.BLUE : Ui.TEXT_PRIMARY), sel));
             if (subs != null && i < subs.length && subs[i] != null) {
-                TextView sub = Ui.text(this, subs[i], 11, Ui.TEXT_SECONDARY, false);
+                TextView sub = Ui.text(this, subs[i], 10, Ui.TEXT_SECONDARY, false);
                 sub.setSingleLine(true);
                 sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
@@ -12593,6 +12996,53 @@ public class FreezeListActivity extends BaseActivity {
         return it == null ? "" : it.label;
     }
 
+    /** nameFitSp 的拟合缓存：key = 可用宽度(px) + "|" + 名字，value = 拟合后的字号(sp)。 */
+    private final java.util.HashMap<String, Float> nameFitCache =
+            new java.util.HashMap<String, Float>(128);
+    private android.text.TextPaint nameFitPaint;
+
+    /**
+     * 名称字号拟合：中文应用名保持 11sp 不缩放（超出照常省略）；纯英文/数字名从 11sp 起宽度放不下时
+     * 逐级 −0.5sp，最小 8sp。用独立的测量 Paint 算宽度（不碰单元格 TextView），结果按「宽度 + 名字」缓存。
+     */
+    private float nameFitSp(String label, int avail) {
+        if (label == null || label.isEmpty()) {
+            return 11f;
+        }
+        String key = avail + "|" + label;
+        Float cached = nameFitCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        float sp = 11f;
+        boolean cjk = false;
+        for (int i = 0; i < label.length(); i++) {
+            if (label.charAt(i) >= 0x2E80) {
+                cjk = true;
+                break;
+            }
+        }
+        if (!cjk) {
+            if (nameFitPaint == null) {
+                nameFitPaint = new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            }
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            while (sp > 8f) {
+                nameFitPaint.setTextSize(android.util.TypedValue.applyDimension(
+                        android.util.TypedValue.COMPLEX_UNIT_SP, sp, dm));
+                if (nameFitPaint.measureText(label) <= avail) {
+                    break;
+                }
+                sp -= 0.5f;
+            }
+        }
+        if (nameFitCache.size() >= 1024) {
+            nameFitCache.clear();
+        }
+        nameFitCache.put(key, sp);
+        return sp;
+    }
+
     /** 把一个格子的显示内容换成指定应用（含冻结灰度、移除角标、移动模式选中态）。 */
     private void bindCellTo(Cell cell, Item it) {
         // 复用前先撤掉上一轮的长按计时，避免滑出屏幕的格子把定时器带进新数据
@@ -12652,10 +13102,7 @@ public class FreezeListActivity extends BaseActivity {
                 && (whitelistSnap != null ? whitelistSnap : whitelistSet()).contains(it.pkg);
         boolean whiteOn = whitelistSnap != null
                 ? whitelistOnSnap : com.jin.freeze.core.Whitelist.enabled(this);
-        if (cell.name != null) {
-            // 列数 / 图标大小可能改过（拖动调列数、设置里改图标尺寸），名称宽度上限跟着重算
-            cell.name.setMaxWidth(nameMaxWidthPx());
-        }
+        // 名称宽度上限统一在雪花标识算完后设一次（showRow 决定是否扣掉雪花宽度），这里不再先设一遍
         if (cell.snow != null) {
             // 名称左侧状态标按真实状态来：暂停用双竖杠，停用/冻结用雪花。
             // 暂停在灰色图标样式下也保留，因为半灰只表示冻结，分不出是哪一种冻结方式。
@@ -12671,6 +13118,19 @@ public class FreezeListActivity extends BaseActivity {
             cell.snow.setImageResource(sysOff ? R.drawable.ic_no_disable_badge
                     : paused ? R.drawable.ic_state_pause : R.drawable.ic_state_freeze);
             cell.snow.setVisibility(showRow ? View.VISIBLE : View.GONE);
+        }
+        // 名称自适应：先占满格子可用宽度，仍放不下再逐级缩小字号（最小 8sp），
+        // 避免同样长度的名字一个显示齐全、一个提前省略。
+        // 字号拟合结果按「可用宽度 + 名字」缓存只算一次；每格只 setTextSize 一次
+        // （原来每降 0.5sp 调一次 setTextSize，每调一次都会让 TextView 重新 requestLayout）。
+        if (cell.name != null) {
+            String label = protectedLabel(it);
+            boolean hasSnow = cell.snow != null && cell.snow.getVisibility() == View.VISIBLE;
+            int avail = Math.max(Ui.dp(this, 24),
+                    computedCellPx() - Ui.dp(this, 8)
+                            - (hasSnow ? Ui.dp(this, 10) : 0));
+            cell.name.setMaxWidth(avail);
+            cell.name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, nameFitSp(label, avail));
         }
         if (cell.tombBadge != null) {
             // 即停Lite 标识只给「名单里、命中即停标签、还没被强冻结且不在豁免名单」的应用看。
@@ -12714,11 +13174,7 @@ public class FreezeListActivity extends BaseActivity {
                 }
             }
         }
-        if (cell.name != null) {
-            // 名称可用宽度跟着格子宽度走：过长省略，雪花始终贴着文字
-            cell.name.setMaxWidth(Math.max(Ui.dp(this, 24),
-                    computedCellPx() - Ui.dp(this, 8) - Ui.dp(this, 10)));
-        }
+        // 名称宽度已在上方按是否带状态标自适应设置，这里不再覆盖
         cell.root.setBackground(moveMode && it.pkg.equals(selectedPkg) ? selectedBackground() : null);
         cell.root.setAlpha(moveMode && it.pkg.equals(draggingPkg) ? 0.35f : 1f);
         // 布局参数在绑定里同步：列数 / 图标大小 / 名称显隐改了以后，复用中的格子也能立刻跟上
@@ -17755,6 +18211,7 @@ public class FreezeListActivity extends BaseActivity {
         child.setVisibility(initial ? View.VISIBLE : View.GONE);
         child.setOnClickListener(v -> showTagPickerDialog(summary));
         childRef[0] = child;
+            lspSwipeChildBox = child;
 
         box.addView(row);
         box.addView(child);
@@ -17938,6 +18395,12 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 即停名单选择器：systemMode=true 时只列冻结列表里的系统应用。 */
     private void showTombSetPickDialog(final boolean systemMode, final Runnable onSaved) {
+        showTombSetPickDialog(systemMode, onSaved, null);
+    }
+
+    /** onCancel：未保存直接关掉（取消/返回）时回调；管理页点 ＋ 时用它把管理页放回来。 */
+    private void showTombSetPickDialog(final boolean systemMode, final Runnable onSaved,
+                                       final Runnable onCancel) {
         final List<Item> source = new ArrayList<>();
         for (Item it : items) {
             if (!systemMode || it.system) {
@@ -17946,6 +18409,9 @@ public class FreezeListActivity extends BaseActivity {
         }
         if (source.isEmpty()) {
             toast(systemMode ? "冻结列表里没有系统应用" : "冻结列表里没有应用");
+            if (onCancel != null) {
+                onCancel.run();
+            }
             return;
         }
         final String pickTitle = systemMode ? "执行即停的系统应用" : "不执行即停的应用";
@@ -17973,7 +18439,7 @@ public class FreezeListActivity extends BaseActivity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.text(this, pickTitle, 16, Ui.TEXT_PRIMARY, true);
+        TextView title = Ui.text(this, pickTitle, 15, Ui.TEXT_PRIMARY, true);
         header.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         final android.widget.ImageButton okBtn =
@@ -18108,6 +18574,7 @@ public class FreezeListActivity extends BaseActivity {
                 .setNegativeButton("取消", null)
                 .create();
         holder[0] = dialog;
+        final boolean[] saved = {false};
         okBtn.setOnClickListener(v -> {
             Set<String> next = new HashSet<>();
             for (int i = 0; i < keys.length; i++) {
@@ -18126,6 +18593,7 @@ public class FreezeListActivity extends BaseActivity {
                 toast(next.isEmpty() ? "已清空不执行即停的应用"
                         : "已保存 " + next.size() + " 个不执行即停的应用");
             }
+            saved[0] = true;
             dialog.dismiss();
             if (onSaved != null) {
                 onSaved.run();
@@ -18134,6 +18602,11 @@ public class FreezeListActivity extends BaseActivity {
         dialog.show();
         Ui.roundAlertDialog(dialog);
         applySettingsAlignment(dialog);
+        dialog.setOnDismissListener(d -> {
+            if (!saved[0] && onCancel != null && !isFinishing() && !isDestroyed()) {
+                onCancel.run();
+            }
+        });
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             if (multi[0] == 0) {
                 multi[0] = 1;
@@ -18609,6 +19082,7 @@ public class FreezeListActivity extends BaseActivity {
                     SwipeFreeze.syncAsync(FreezeListActivity.this);
                 }));
         child.setVisibility(initial ? View.VISIBLE : View.GONE);
+        lspLockChildBox = child;
 
         row.setOnClickListener(v -> {
             boolean next = !SwipeFreeze.lockEnabled(this);
@@ -18682,6 +19156,7 @@ public class FreezeListActivity extends BaseActivity {
                     SwipeFreeze.syncAsync(FreezeListActivity.this);
                 }));
         child.setVisibility(initial ? View.VISIBLE : View.GONE);
+        lspBgChildBox = child;
 
         // 后台定时冻结：开启时先弹说明确认，关闭时直接生效
         row.setOnClickListener(v -> {
@@ -18723,6 +19198,156 @@ public class FreezeListActivity extends BaseActivity {
         SwipeFreeze.setBgFreezeEnabled(this, on);
         SwipeFreeze.syncAsync(this);
         child.setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+
+    /** 隐藏 LSPosed 特权开关时，把对应行文案与子行同步成关闭状态。 */
+    private void closeLspControlRow(LinearLayout row, LinearLayout child) {
+        if (row != null) {
+            okSetValue(row, "已关闭", null);
+        }
+        if (child != null) {
+            child.setVisibility(View.GONE);
+        }
+    }
+
+    /** Root极速特权左侧的 R 标识：用 TextView 画，避免 PNG 透明通道在徽标里被压成黑块。 */
+    private FrameLayout createRootFastBadge() {
+        FrameLayout badge = new FrameLayout(this);
+        badge.setTag("ok_badge");
+        badge.setBackground(Ui.okBadgeBg(this));
+        TextView r = new TextView(this);
+        r.setText("R");
+        r.setTypeface(android.graphics.Typeface.SERIF, android.graphics.Typeface.BOLD);
+        r.setTextSize(14);
+        r.setGravity(Gravity.CENTER);
+        r.setTextColor(Ui.okBadgeIconColor(this));
+        badge.addView(r, new FrameLayout.LayoutParams(
+                Ui.dp(this, 22), Ui.dp(this, 22), Gravity.CENTER));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 30), Ui.dp(this, 30));
+        lp.rightMargin = Ui.dp(this, 12);
+        badge.setLayoutParams(lp);
+        return badge;
+    }
+
+    /**
+     * Root极速特权：划卡冻结 / 锁屏冻结 / 回后台冻结。
+     * 标签名单与延时复用 LSPosed 配置；开关独立保存，避免隐藏 LSPosed 时把 Root极速一起关掉。
+     * 执行者是后台 uid=0 的 jin_fast 守护进程，不需要凚在后台。
+     */
+    private void addRootFastZoneSection(LinearLayout box) {
+        // 划卡冻结
+        final boolean swipeOn = com.jin.freeze.core.RootFastLite.swipeEnabled(this);
+        final LinearLayout swipeRow = okRow(R.drawable.ic_plan_time,
+                lspChannelName("划卡"), null,
+                swipeOn ? "已开启" : "已关闭",
+                swipeOn ? getColor(R.color.blue) : null, null);
+        final TextView swipeSummary = new TextView(this);
+        swipeSummary.setTextSize(11);
+        swipeSummary.setTextColor(getColor(R.color.text_secondary));
+        swipeSummary.setSingleLine(true);
+        swipeSummary.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        swipeSummary.setText(tagSummaryText());
+        final LinearLayout swipeChild = tagRowView(swipeSummary, false);
+        swipeChild.setTag("ok_raw");
+        swipeChild.setPadding(Ui.dp(this, 42), 0, 0, Ui.dp(this, 2));
+        swipeChild.setVisibility(swipeOn ? View.VISIBLE : View.GONE);
+        swipeRow.setOnClickListener(v -> {
+            boolean next = !com.jin.freeze.core.RootFastLite.swipeEnabled(this);
+            Runnable apply = () -> {
+                com.jin.freeze.core.RootFastLite.setSwipeEnabled(this, next);
+                SwipeFreeze.syncAsync(this);
+                okSetValue(v, next ? "已开启" : "已关闭", null);
+                swipeChild.setVisibility(next ? View.VISIBLE : View.GONE);
+            };
+            if (next) {
+                showEnableHint("lsp_swipe", rootFastSwipeHint(), apply, null);
+            } else {
+                apply.run();
+            }
+        });
+        box.addView(swipeRow);
+        box.addView(swipeChild);
+
+        // 锁屏冻结（含锁屏延时）
+        final boolean lockOn = com.jin.freeze.core.RootFastLite.lockEnabled(this);
+        final LinearLayout lockRow = okRow(R.drawable.ic_plan_time,
+                lspChannelName("锁屏"), null,
+                lockOn ? "已开启" : "已关闭",
+                lockOn ? getColor(R.color.blue) : null, null);
+        final LinearLayout lockChild = new LinearLayout(this);
+        lockChild.setOrientation(LinearLayout.VERTICAL);
+        lockChild.setTag("ok_raw");
+        lockChild.setPadding(Ui.dp(this, 42), 0, 0, Ui.dp(this, 4));
+        final TextView lockSummary = new TextView(this);
+        lockSummary.setTextSize(11);
+        lockSummary.setTextColor(getColor(R.color.text_secondary));
+        lockSummary.setSingleLine(true);
+        lockSummary.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        lockSummary.setText(lockTagSummaryText());
+        lockChild.addView(tagRowView(lockSummary, true));
+        lockChild.addView(delaySliderRow("锁屏后延时", SwipeFreeze.lockDelaySeconds(this),
+                false, 0, s -> {
+                    SwipeFreeze.setLockDelaySeconds(FreezeListActivity.this, s);
+                    SwipeFreeze.syncAsync(FreezeListActivity.this);
+                }));
+        lockChild.setVisibility(lockOn ? View.VISIBLE : View.GONE);
+        lockRow.setOnClickListener(v -> {
+            boolean next = !com.jin.freeze.core.RootFastLite.lockEnabled(this);
+            Runnable apply = () -> {
+                com.jin.freeze.core.RootFastLite.setLockEnabled(this, next);
+                SwipeFreeze.syncAsync(this);
+                okSetValue(v, next ? "已开启" : "已关闭", null);
+                lockChild.setVisibility(next ? View.VISIBLE : View.GONE);
+            };
+            if (next) {
+                showEnableHint("lsp_lock", rootFastLockHint(), apply, null);
+            } else {
+                apply.run();
+            }
+        });
+        box.addView(lockRow);
+        box.addView(lockChild);
+
+        // 回后台冻结（后台定时，含回后台延时）
+        final boolean bgOn = com.jin.freeze.core.RootFastLite.bgEnabled(this);
+        final LinearLayout bgRow = okRow(R.drawable.ic_plan_time,
+                lspChannelName("后台定时"), null,
+                bgOn ? "已开启" : "已关闭",
+                bgOn ? getColor(R.color.blue) : null, null);
+        final LinearLayout bgChild = new LinearLayout(this);
+        bgChild.setOrientation(LinearLayout.VERTICAL);
+        bgChild.setTag("ok_raw");
+        bgChild.setPadding(Ui.dp(this, 42), 0, 0, Ui.dp(this, 4));
+        final TextView bgSummary = new TextView(this);
+        bgSummary.setTextSize(11);
+        bgSummary.setTextColor(getColor(R.color.text_secondary));
+        bgSummary.setSingleLine(true);
+        bgSummary.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bgSummary.setText(bgTagSummaryText());
+        bgChild.addView(tagRowView(bgSummary, TAG_MODE_BG));
+        bgChild.addView(delaySliderRow("回后台延时", SwipeFreeze.bgDelaySeconds(this),
+                false, 0, s -> {
+                    SwipeFreeze.setBgDelaySeconds(FreezeListActivity.this, s);
+                    SwipeFreeze.syncAsync(FreezeListActivity.this);
+                }));
+        bgChild.setVisibility(bgOn ? View.VISIBLE : View.GONE);
+        bgRow.setOnClickListener(v -> {
+            boolean next = !com.jin.freeze.core.RootFastLite.bgEnabled(this);
+            Runnable apply = () -> {
+                com.jin.freeze.core.RootFastLite.setBgEnabled(this, next);
+                SwipeFreeze.syncAsync(this);
+                okSetValue(v, next ? "已开启" : "已关闭", null);
+                bgChild.setVisibility(next ? View.VISIBLE : View.GONE);
+            };
+            if (next) {
+                showEnableHint("lsp_bg", rootFastBgHint(), apply, null);
+            } else {
+                apply.run();
+            }
+        });
+        box.addView(bgRow);
+        box.addView(bgChild);
     }
 
     /**
@@ -19185,7 +19810,7 @@ public class FreezeListActivity extends BaseActivity {
                 : mode == TAG_MODE_BG ? channelActionName("后台定时") + "标签"
                 : mode == TAG_MODE_TOMB ? "即停Lite标签"
                 : channelActionName("划卡") + "标签";
-        TextView heading = Ui.text(this, headingText, 16, Ui.TEXT_PRIMARY, true);
+        TextView heading = Ui.text(this, headingText, 15, Ui.TEXT_PRIMARY, true);
         root.addView(heading, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -19375,6 +20000,8 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     private void showLayoutDialog() {
+        // 计划任务：「当前计划」行的显隐与状态字在面板重建后刷新
+        onPlanActivityResume();
         // 一次性的「一开就展开」：内容、箭头、窗口高度都直接按展开态建，不再开小后补一次点击
         buildExpanded = expandLayoutOnShow;
         expandLayoutOnShow = false;
@@ -19386,6 +20013,9 @@ public class FreezeListActivity extends BaseActivity {
         // 否则「手动选 Dhizuku」重建设置页时，上一版建好的 Shizuku 卡片
         // 会因为在下面 mountCached 时字段仍非 null 被原样挂回来
         // （用户 15:26「我都切了 dhizuku，怎还显示 shizuku 特权」）。
+        rootFastSectionHead = null;
+        rootFastSectionBody = null;
+        lspHiddenBody = null;
         lspSectionHead = null;
         lspSectionBody = null;
         szSectionHead = null;
@@ -20069,6 +20699,24 @@ public class FreezeListActivity extends BaseActivity {
                 "应用名称、手势、最近打开与半屏行为");
         box.addView(personalHead);
         box.addView(personalBody);
+        // Root极速特权：只在授权方式选了 Root（极速）时显示，位置在 LSPosed特权 上面。
+        // 内容与 LSPosed特权里的划卡/锁屏/回后台冻结共用同一份 SwipeFreeze 开关与标签配置，
+        // 由后台 root 守护进程执行，凚不在后台也能生效。
+        LinearLayout rfBody = new LinearLayout(this);
+        rfBody.setOrientation(LinearLayout.VERTICAL);
+        TextView rfTitle = new TextView(this);
+        rfTitle.setText("RootFlash特权");
+        rfTitle.setTextSize(12);
+        rfTitle.setTextColor(getColor(R.color.text_primary));
+        rfTitle.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
+        final LinearLayout rfHead = collapsibleHead(rfTitle, rfBody,
+                KEY_SETTINGS_ROOTFAST_COLLAPSED, null, null,
+                0, "划卡冻结 / 锁屏冻结 / 回后台冻结，后台 root 进程执行");
+        rootFastSectionHead = rfHead;
+        rootFastSectionBody = rfBody;
+        rfHead.addView(createRootFastBadge(), 0);
+        addRootFastZoneSection(rfBody);
+
         // 专属LSPosed：划卡冻结与锁屏冻结整体成块，稍后排到手势功能栏之后；
         // 标题右侧箭头负责折叠，默认展开，标题点击仍是看说明
         LinearLayout lspBody = new LinearLayout(this);
@@ -20089,9 +20737,33 @@ public class FreezeListActivity extends BaseActivity {
         final TextView lspStatus = (TextView) lspStatusRow.getChildAt(1);
         lspStatus.setText("服务：读取中…");
         lspBody.addView(lspStatusRow);
-        addSwipeFreezeSection(lspBody);
-        addLockFreezeSection(lspBody);
-        addBgFreezeSection(lspBody);
+        // 划卡 / 锁屏 / 后台定时默认隐藏：长按「LSPosed特权」标题才显示；隐藏时不展开这些 LSPosed 开关
+        lspHiddenBody = new LinearLayout(this);
+        lspHiddenBody.setOrientation(LinearLayout.VERTICAL);
+        lspHiddenBody.setVisibility(View.GONE);
+        lspBody.addView(lspHiddenBody);
+        lspHead.setOnLongClickListener(v -> {
+            if (lspBody.getVisibility() != View.VISIBLE) {
+                lspHead.performClick();
+            }
+            boolean show = lspHiddenBody.getVisibility() != View.VISIBLE;
+            if (!show) {
+                // 隐藏时把 LSPosed 的划卡/锁屏/后台定时一并关闭，避免和 Root极速守护同时执行打架
+                SwipeFreeze.setEnabled(this, false);
+                SwipeFreeze.setLockEnabled(this, false);
+                SwipeFreeze.setBgFreezeEnabled(this, false);
+                SwipeFreeze.syncAsync(this);
+                closeLspControlRow(lspSwipeNameBox, lspSwipeChildBox);
+                closeLspControlRow(lspLockNameBox, lspLockChildBox);
+                closeLspControlRow(lspBgNameBox, lspBgChildBox);
+            }
+            lspHiddenBody.setVisibility(show ? View.VISIBLE : View.GONE);
+            toast(show ? "已显示 LSPosed 划卡 / 锁屏 / 后台定时" : "已隐藏并关闭 LSPosed 划卡 / 锁屏 / 后台定时");
+            return true;
+        });
+        addSwipeFreezeSection(lspHiddenBody);
+        addLockFreezeSection(lspHiddenBody);
+        addBgFreezeSection(lspHiddenBody);
         addTombLiteSection(lspBody);
         // 桌面始终显示冻结应用：关闭后，冻结中的列表应用从桌面查询里滤掉（LSPosed hook 桌面，不动应用状态）
         final boolean launcherShowInit = SwipeFreeze.launcherShowEnabled(this);
@@ -20813,6 +21485,16 @@ public class FreezeListActivity extends BaseActivity {
         } else {
             layoutKeepIconEntry = null;
         }
+        // 按标签定时：与「功能模式 / 当前方式 / 当前权限」同一套 okRow 样式（图标+标题+副标题+
+// 右侧状态字+箭头）。Dhizuku / 无权限时整行不显示；通道判定在后台线程做。
+        layoutPlanRow = okRow(R.drawable.ic_action_tag, "定时任务(beta)",
+                "按标签定时冻结 / 解冻所选标签的应用", "未设置", null,
+                v -> showPlanTaskHint(this::showTagPlanRecordListDialog));
+        okRowSmallTitle(layoutPlanRow);
+        okKeepArrow(layoutPlanRow);
+        okRowSpacing98Arrow(layoutPlanRow);
+        planStateView = (TextView) okFindByTag(layoutPlanRow, "ok_val");
+        layoutPlanRow.setVisibility(View.GONE);
         LinearLayout spHead = collapsibleHead(spTitle, spBody, KEY_SETTINGS_SP_COLLAPSED,
                 null, null,
                 R.drawable.ic_exec_mode, null);
@@ -21550,11 +22232,23 @@ public class FreezeListActivity extends BaseActivity {
                 okPermViews.add(scHead);
                 okPermViews.add(scBody);
             }
-            // LSPosed 特权排在隐藏应用列表下面（2026-12-06 口径）：
-            // 构建顺序即显示顺序，这里直接挂载+注册（旧 afterHl 定位在 hlBody
-            // 未挂进 box 时会算出 0，把块插到面板顶部）
-            if (lspFrameworkPresent() && geekMode
+            boolean rootFastMounted = false;
+            boolean lspMounted = false;
+            boolean szMounted = false;
+            // RootFlash特权：自动授权命中 RootFlash、或手动选 RootFlash 时都显示，排在 LSPosed特权上面
+            if (com.jin.freeze.core.PlanStore.channel(this)
+                    == com.jin.freeze.core.PlanStore.CH_ROOT_FAST
+                    && rootFastSectionHead != null && rootFastSectionBody != null) {
+                rootFastMounted = true;
+                mountCached(box, rootFastSectionHead);
+                mountCached(box, rootFastSectionBody);
+                okPermViews.add(rootFastSectionHead);
+                okPermViews.add(rootFastSectionBody);
+            }
+            // LSPosed特权：只要装有 LSPosed 就显示（不再要求极客模式 / 当前授权方式）
+            if (lspFrameworkPresent()
                     && lspSectionHead != null && lspSectionBody != null) {
+                lspMounted = true;
                 // 这两个区块是字段缓存的：切功能模式重建设置面板时，它们可能还挂在
                 // 上一版面板里，直接 addView 会抛「The specified child already has a parent」
                 // 而闪退（2026-12-09 用户反馈：极客转普通、选冻结/暂停时必崩）。先摘再挂。
@@ -21565,10 +22259,36 @@ public class FreezeListActivity extends BaseActivity {
             }
             // Shizuku 特权排在 LSPosed 特权之后（登记顺序决定 okArrangeAccordion 的重排结果）
             if (szSectionHead != null && szSectionBody != null) {
+                szMounted = true;
                 mountCached(box, szSectionHead);
                 mountCached(box, szSectionBody);
                 okPermViews.add(szSectionHead);
                 okPermViews.add(szSectionBody);
+            }
+            // 定时计划放入对应特权区块：RootFlash / Shizuku 放正文；LSPosed 跟随后长按隐藏项一起显隐
+            if (layoutPlanRow != null) {
+                android.view.ViewGroup planParent = (android.view.ViewGroup) layoutPlanRow.getParent();
+                if (planParent != null) {
+                    planParent.removeView(layoutPlanRow);
+                }
+                android.view.ViewGroup planTarget = null;
+                int planIndex = -1;
+                if (lspMounted && lspHiddenBody != null) {
+                    planTarget = lspHiddenBody;
+                    planIndex = 0;
+                } else if (rootFastMounted) {
+                    planTarget = rootFastSectionBody;
+                    planIndex = 0;
+                } else if (szMounted) {
+                    planTarget = szSectionBody;
+                }
+                if (planTarget != null) {
+                    if (planIndex >= 0) {
+                        planTarget.addView(layoutPlanRow, planIndex);
+                    } else {
+                        planTarget.addView(layoutPlanRow);
+                    }
+                }
             }
         }
 
@@ -23607,17 +24327,24 @@ public class FreezeListActivity extends BaseActivity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int side = Ui.dp(this, 16);
+        int side = Ui.dp(this, 10);
         root.setPadding(side, Ui.dp(this, 6), side, Ui.dp(this, 2));
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.text(this, "主副应用关联", 16, Ui.TEXT_PRIMARY, true);
+        TextView title = Ui.text(this, "主副应用关联", 15, Ui.TEXT_PRIMARY, true);
         header.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         final android.widget.ImageButton addBtn = whitelistHeaderBtn(R.drawable.ic_add, "添加");
-        addBtn.setOnClickListener(v -> showPairMainPicker());
+        addBtn.setOnClickListener(v -> {
+            // 只保留一个弹窗：点 ＋ 先收起关联列表，再弹主应用选择页；取消/完成后再回列表
+            AlertDialog cur = pairManagerDialog;
+            if (cur != null) {
+                cur.dismiss();
+            }
+            showPairMainPicker();
+        });
         header.addView(addBtn);
         final android.widget.ImageButton backBtn = whitelistHeaderBtn(R.drawable.ic_back, "返回");
         header.addView(backBtn);
@@ -23634,7 +24361,7 @@ public class FreezeListActivity extends BaseActivity {
         final Runnable[] syncFilter = new Runnable[1];
         for (int i = 0; i < filterNames.length; i++) {
             final int index = i;
-            TextView item = Ui.text(this, filterNames[i], 12, Ui.TEXT_SECONDARY, false);
+            TextView item = Ui.text(this, filterNames[i], 10, Ui.TEXT_SECONDARY, false);
             // 第一个筛选项去掉左内边距，文字左边与顶部标题「主副应用关联」对齐
             item.setPadding(i == 0 ? 0 : Ui.dp(this, 8), Ui.dp(this, 5),
                     Ui.dp(this, 8), Ui.dp(this, 5));
@@ -23673,6 +24400,34 @@ public class FreezeListActivity extends BaseActivity {
         sv.addView(col);
         root.addView(sv);
 
+        // 底部「多选 / 关闭（批量时变操作名）」：与「执行方式」弹窗的冻结/暂停同款按钮（12sp 蓝加粗、右下角）
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        TextView neutralBtn = Ui.text(this, "多选", 12, getColor(R.color.blue), true);
+        neutralBtn.setGravity(Gravity.CENTER);
+        neutralBtn.setSingleLine(true);
+        neutralBtn.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        // 关联列表没有应用图标，多选文字左缘对齐标题/列表文字（抵消按钮 10dp 左内边距）
+        neutralBtn.setTranslationX(-Ui.dp(this, 10));
+        footer.addView(neutralBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 28)));
+        // 弹簧把「返回」顶到最右，多选留在左边
+        View footerGap = new View(this);
+        footer.addView(footerGap, new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView negativeBtn = Ui.text(this, "关闭", 12, getColor(R.color.blue), true);
+        negativeBtn.setGravity(Gravity.CENTER);
+        negativeBtn.setSingleLine(true);
+        negativeBtn.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 28));
+        nlp.leftMargin = Ui.dp(this, 4);
+        footer.addView(negativeBtn, nlp);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.topMargin = Ui.dp(this, 4);
+        root.addView(footer, flp);
+
         // 当前列表：普通态看筛选；批量恢复/暂停只看可执行该项的关联，删除看全部。
         final java.util.function.Supplier<List<Pair>> shownPairs = () -> {
             List<Pair> out = new ArrayList<>();
@@ -23705,18 +24460,10 @@ public class FreezeListActivity extends BaseActivity {
             if (syncFilter[0] != null) {
                 syncFilter[0].run();
             }
-            if (holder[0] != null) {
-                android.widget.Button negative = holder[0].getButton(AlertDialog.BUTTON_NEGATIVE);
-                if (negative != null) {
-                    negative.setText(multi ? actionNames[batchAction[0]] : "关闭");
-                }
-                android.widget.Button neutral = holder[0].getButton(AlertDialog.BUTTON_NEUTRAL);
-                if (neutral != null) {
-                    int total = groupPairs(shownPairs.get()).size();
-                    neutral.setText(!multi ? "多选" : checked.isEmpty() ? "全选"
-                            : checked.size() >= total ? "全不选" : "反选");
-                }
-            }
+            int total = groupPairs(shownPairs.get()).size();
+            negativeBtn.setText(multi ? actionNames[batchAction[0]] : "关闭");
+            neutralBtn.setText(!multi ? "多选" : checked.isEmpty() ? "全选"
+                    : checked.size() >= total ? "全不选" : "反选");
 
             col.removeAllViews();
             List<PairGroup> list = groupPairs(shownPairs.get());
@@ -23814,8 +24561,6 @@ public class FreezeListActivity extends BaseActivity {
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setView(root)
-                .setNeutralButton("多选", null)
-                .setNegativeButton("返回", null)
                 .create();
         holder[0] = dialog;
         pairManagerDialog = dialog;
@@ -23845,7 +24590,7 @@ public class FreezeListActivity extends BaseActivity {
         Ui.roundAlertDialog(dialog);
         applySettingsAlignment(dialog);
 
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+        neutralBtn.setOnClickListener(v -> {
             if (batchAction[0] == actionNone) {
                 final String[] actionLabels = {"恢复", "删除", "暂停"};
                 // 标题与下面三项统一 16dp 左缩进，标题用小字号，选项用蓝色稍大字号
@@ -23853,17 +24598,17 @@ public class FreezeListActivity extends BaseActivity {
                 box.setOrientation(LinearLayout.VERTICAL);
                 box.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
 
-                TextView pickTitle = Ui.text(this, "选择批量操作", 16, Ui.TEXT_PRIMARY, true);
-                pickTitle.setPadding(Ui.dp(this, 16), Ui.dp(this, 10),
-                        Ui.dp(this, 16), Ui.dp(this, 6));
+                TextView pickTitle = Ui.text(this, "选择批量操作", 15, Ui.TEXT_PRIMARY, true);
+                pickTitle.setPadding(Ui.dp(this, 10), Ui.dp(this, 10),
+                        Ui.dp(this, 10), Ui.dp(this, 6));
                 box.addView(pickTitle);
 
                 final AlertDialog[] pickHolder = new AlertDialog[1];
                 for (int i = 0; i < actionLabels.length; i++) {
                     final int which = i;
                     TextView row = Ui.text(this, actionLabels[i], 14, Ui.BLUE, false);
-                    row.setPadding(Ui.dp(this, 16), Ui.dp(this, 10),
-                            Ui.dp(this, 16), Ui.dp(this, 10));
+                    row.setPadding(Ui.dp(this, 10), Ui.dp(this, 10),
+                            Ui.dp(this, 10), Ui.dp(this, 10));
                     android.util.TypedValue tv = new android.util.TypedValue();
                     getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true);
                     row.setBackgroundResource(tv.resourceId);
@@ -23907,7 +24652,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             renderList[0].run();
         });
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
+        negativeBtn.setOnClickListener(v -> {
             int action = batchAction[0];
             if (action == actionNone) {
                 pairManagerFromQuickPanel = false;
@@ -24016,6 +24761,7 @@ public class FreezeListActivity extends BaseActivity {
         final List<Item> source = new ArrayList<>(items);
         if (source.isEmpty()) {
             toast("冻结列表是空的");
+            showPairManager();
             return;
         }
         Map<String, List<String>> pairs = subPairs();
@@ -24027,17 +24773,52 @@ public class FreezeListActivity extends BaseActivity {
                     ? it.label : it.label + " → " + pairSubNames(subs);
         }
         final AlertDialog[] holder = new AlertDialog[1];
+        // 点了主应用：主选择页关掉交给副应用选择页接管，不再回关联列表
+        final boolean[] handled = {false};
+        // 默认宫格（图标在上、名称在下），右上角按钮切列表
+        final PickerChoiceView picker = new PickerChoiceView(source, names, null, null, null,
+                pos -> {
+                    handled[0] = true;
+                    if (holder[0] != null) {
+                        holder[0].dismiss();
+                    }
+                    showPairSubPicker(source.get(pos));
+                }, null);
+        final LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        final int side = Ui.dp(this, 10);
+        root.setPadding(side, Ui.dp(this, 6), side, Ui.dp(this, 2));
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        View spacer = new View(this); spacer.setVisibility(View.GONE);
+        
+        // 标题直接贴左，不再留 18dp 占位
+        TextView title = Ui.text(this, "选择主应用", 15, Ui.TEXT_PRIMARY, true);
+        title.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        header.addView(title, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        root.addView(header);
+        root.addView(picker.gridView);
         AlertDialog pick = new AlertDialog.Builder(this)
-                .setTitle("选择主应用")
-                .setView(buildAppPickList(source, names, pos -> showPairSubPicker(source.get(pos))))
-                .setNegativeButton("取消", null)
+                .setView(root)
                 .create();
         holder[0] = pick;
-        trackPairPicker(pick);
+        picker.attachFooter(root, pick::dismiss, false);
+        pairPickers.add(pick);
+        pick.setOnDismissListener(d -> {
+            pairPickers.remove(pick);
+            if (!handled[0] && !isFinishing() && !isDestroyed()) {
+                // 取消/返回：把关联应用列表放回来
+                showPairManager();
+            }
+        });
         pick.show();
         Ui.roundAlertDialog(pick);
         // 与「关联应用（点击看说明）」说明弹窗同一宽度
         applySettingsAlignment(pick);
+        picker.attach(header, title, pick);
     }
 
     /** 管理弹窗上的添加选择页：登记进来，手势返回只关这一页，完成添加后再整条链一起刷新。 */
@@ -24086,6 +24867,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         if (source.isEmpty()) {
             toast("冻结列表里没有可选的副应用");
+            showPairMainPicker();
             return;
         }
         final Set<String> checked = new HashSet<>();
@@ -24103,17 +24885,17 @@ public class FreezeListActivity extends BaseActivity {
 
         final LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        final int side = Ui.dp(this, 16);
+        final int side = Ui.dp(this, 10);
         root.setPadding(side, Ui.dp(this, 6), side, Ui.dp(this, 2));
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         // 占位，保持标题首字与列表图标对齐；单选态不显示确定按钮
-        View spacer = new View(this);
-        spacer.setVisibility(View.INVISIBLE);
-        header.addView(spacer, new LinearLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18)));
-        TextView title = Ui.text(this, "选择「" + main.label + "」的副应用", 16, Ui.TEXT_PRIMARY, true);
+        View spacer = new View(this); spacer.setVisibility(View.GONE);
+        
+        // 标题直接贴左，不再留 18dp 占位
+        TextView title = Ui.text(this, "选择「" + main.label + "」的副应用", 15, Ui.TEXT_PRIMARY, true);
         title.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         header.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -24122,101 +24904,22 @@ public class FreezeListActivity extends BaseActivity {
         okBtnRight.setVisibility(View.GONE);
         header.addView(okBtnRight);
         root.addView(header);
-        final int iconPx = Ui.dp(this, 28);
-        final android.util.TypedValue tv = new android.util.TypedValue();
-        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true);
-        final android.widget.BaseAdapter[] adapterRef = new android.widget.BaseAdapter[1];
-        final Runnable[] syncNeutral = new Runnable[1];
-        final java.util.function.IntConsumer[] toggleRef = new java.util.function.IntConsumer[1];
         final AlertDialog[] holder = new AlertDialog[1];
         final Runnable[] confirm = new Runnable[1];
         final int[] multi = {0};
-        android.widget.BaseAdapter adapter = new android.widget.BaseAdapter() {
-            @Override
-            public int getCount() {
-                return source.size();
-            }
-
-            @Override
-            public Object getItem(int position) {
-                return source.get(position);
-            }
-
-            @Override
-            public long getItemId(int position) {
-                return position;
-            }
-
-            @Override
-            public View getView(int position, View convertView, ViewGroup parent) {
-                LinearLayout row;
-                if (convertView instanceof LinearLayout && convertView.getTag() instanceof TextView) {
-                    row = (LinearLayout) convertView;
-                } else {
-                    row = new LinearLayout(FreezeListActivity.this);
-                    row.setOrientation(LinearLayout.HORIZONTAL);
-                    row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setPadding(Ui.dp(FreezeListActivity.this, 18), Ui.dp(FreezeListActivity.this, 8),
-                            Ui.dp(FreezeListActivity.this, 18), Ui.dp(FreezeListActivity.this, 8));
-                    row.setMinimumHeight(Ui.dp(FreezeListActivity.this, 48));
-                    row.setBackgroundResource(tv.resourceId);
-                    // 多选态才出现的左边方框
-                    TextView box = new TextView(FreezeListActivity.this);
-                    box.setTextSize(9);
-                    box.setTextColor(0xFFFFFFFF);
-                    box.setGravity(Gravity.CENTER);
-                    box.setBackgroundResource(R.drawable.bg_check_off);
-                    LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(
-                            Ui.dp(FreezeListActivity.this, 16), Ui.dp(FreezeListActivity.this, 16));
-                    boxLp.rightMargin = Ui.dp(FreezeListActivity.this, 12);
-                    row.addView(box, boxLp);
-                    ImageView icon = new ImageView(FreezeListActivity.this);
-                    row.addView(icon, new LinearLayout.LayoutParams(iconPx, iconPx));
-                    TextView name = Ui.text(FreezeListActivity.this, "", 14, Ui.TEXT_PRIMARY, false);
-                    name.setSingleLine(true);
-                    name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
-                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                    nameLp.leftMargin = Ui.dp(FreezeListActivity.this, 14);
-                    row.addView(name, nameLp);
-                    row.setTag(box);
-                }
-                TextView box = (TextView) row.getTag();
-                Item it = source.get(position);
-                ImageView icon = (ImageView) row.getChildAt(1);
-                Drawable d = null;
-                if (it.icon != null && it.icon.getConstantState() != null) {
-                    d = it.icon.getConstantState().newDrawable(getResources()).mutate();
-                }
-                icon.setImageDrawable(d != null ? d
-                        : androidx.core.content.ContextCompat.getDrawable(FreezeListActivity.this,
-                        android.R.drawable.sym_def_app_icon));
-                ((TextView) row.getChildAt(2)).setText(labels[position]);
-                boolean on = checked.contains(keys[position]);
-                box.setVisibility(multi[0] == 1 ? View.VISIBLE : View.GONE);
-                box.setBackgroundResource(on ? R.drawable.bg_check_on : R.drawable.bg_check_off);
-                box.setText(on ? "✓" : "");
-                final int pos = position;
-                row.setOnClickListener(v -> {
-                    if (multi[0] == 0) {
-                        // 单选态：点应用就是直接添加这一个（无需再点确认）
-                        checked.clear();
-                        checked.add(keys[pos]);
-                        confirm[0].run();
-                        return;
-                    }
-                    toggleRef[0].accept(pos);
-                });
-                box.setOnClickListener(v -> {
-                    if (multi[0] == 1) {
-                        toggleRef[0].accept(pos);
-                    } else {
-                        row.performClick();
-                    }
-                });
-                return row;
-            }
-        };
+        final java.util.function.IntConsumer[] toggleRef = new java.util.function.IntConsumer[1];
+        final Runnable[] syncNeutral = new Runnable[1];
+        final android.widget.BaseAdapter[] adapterRef = new android.widget.BaseAdapter[1];
+        // 默认宫格（图标在上、名称在下）；右上角按钮切列表，多选态勾选徽标/方框同步
+        final PickerChoiceView picker = new PickerChoiceView(source, labels, keys, checked, multi,
+                pos -> {
+                    // 单选态：点应用就是直接确认这一个（无需再点确认按钮）
+                    checked.clear();
+                    checked.add(keys[pos]);
+                    confirm[0].run();
+                },
+                pos -> toggleRef[0].accept(pos));
+        final android.widget.BaseAdapter adapter = picker.adapter;
         adapterRef[0] = adapter;
         toggleRef[0] = p -> {
             String key = keys[p];
@@ -24231,24 +24934,14 @@ public class FreezeListActivity extends BaseActivity {
             if (syncNeutral[0] != null) {
                 syncNeutral[0].run();
             }
+            picker.refreshAlign();
         };
-
-        android.widget.ListView lv = new android.widget.ListView(this);
-        lv.setDivider(null);
-        lv.setDividerHeight(0);
-        lv.setAdapter(adapter);
-        int maxH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.58f);
-        int h = Math.min(Ui.dp(this, 48) * Math.max(1, source.size()), maxH);
-        lv.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, h));
-        root.addView(lv);
+        
+        root.addView(picker.gridView);
 
         // 左下角：单选态「多选」→ 进入多选态；未勾任何框「全选」；部分勾选「反选」；全选「全不选」
         syncNeutral[0] = () -> {
-            if (holder[0] == null) {
-                return;
-            }
-            android.widget.Button nb = holder[0].getButton(AlertDialog.BUTTON_NEUTRAL);
+            TextView nb = picker.multiBtn;
             if (nb == null) {
                 return;
             }
@@ -24261,8 +24954,11 @@ public class FreezeListActivity extends BaseActivity {
             } else {
                 nb.setText("反选");
             }
+            picker.refreshAlign();
         };
 
+        // 关联完成后由 confirm 自己回管理页；取消/返回在 onDismiss 里退回选主应用
+        final boolean[] done = {false};
         confirm[0] = () -> {
             final List<String> chosen = new ArrayList<>();
             for (String k : keys) {
@@ -24294,27 +24990,38 @@ public class FreezeListActivity extends BaseActivity {
                 toast("已关联 " + main.label + " → " + pairSubNames(chosen)
                         + "（共 " + chosen.size() + " 个）");
             }
+            done[0] = true;
             closePairFlow();
         };
 
         final AlertDialog pick = new AlertDialog.Builder(this)
                 .setView(root)
-                .setNeutralButton("多选", null)
-                .setNegativeButton("取消", null)
                 .create();
         holder[0] = pick;
+        // 底部自绘「多选 / 返回」，位置直接按图标左缘与内容右缘对齐
+        picker.attachFooter(root, pick::dismiss, true);
         okBtnRight.setOnClickListener(v -> confirm[0].run());
-        trackPairPicker(pick);
+        pairPickers.add(pick);
+        pick.setOnDismissListener(d -> {
+            pairPickers.remove(pick);
+            if (!done[0] && !isFinishing() && !isDestroyed()) {
+                // 取消/返回：回到选主应用那一步
+                showPairMainPicker();
+            }
+        });
         pick.show();
         Ui.roundAlertDialog(pick);
         applySettingsAlignment(pick);
-        pick.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+        // 标题左缘对齐应用图标、多选左缘对齐应用图标、返回右缘对齐列表/宫格切换图标
+        picker.attach(header, title, pick);
+        picker.multiBtn.setOnClickListener(v -> {
             if (multi[0] == 0) {
                 // 进入多选态：左侧出现方框、右上角出现打勾确认，左下角文案从「多选」变「全选」
                 multi[0] = 1;
                 okBtnRight.setVisibility(View.VISIBLE);
                 adapter.notifyDataSetChanged();
                 syncNeutral[0].run();
+                picker.refreshAlign();
                 return;
             }
             if (checked.isEmpty()) {
@@ -24333,6 +25040,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             adapter.notifyDataSetChanged();
             syncNeutral[0].run();
+            picker.refreshAlign();
         });
     }
 
@@ -27175,11 +27883,9 @@ public class FreezeListActivity extends BaseActivity {
         final Set<String> checked = new HashSet<>();
         final Runnable[] renderList = new Runnable[1];
         final AlertDialog[] dlgHolder = new AlertDialog[1];
+        final TextView[] neutralRef = new TextView[1];
         final java.util.function.IntConsumer syncNeutral = total -> {
-            if (dlgHolder[0] == null) {
-                return;
-            }
-            android.widget.Button nb = dlgHolder[0].getButton(AlertDialog.BUTTON_NEUTRAL);
+            TextView nb = neutralRef[0];
             if (nb == null) {
                 return;
             }
@@ -27202,7 +27908,7 @@ public class FreezeListActivity extends BaseActivity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.text(this, "隐藏列表", 16, Ui.TEXT_PRIMARY, true);
+        TextView title = Ui.text(this, "隐藏列表", 15, Ui.TEXT_PRIMARY, true);
         header.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         final android.widget.ImageButton minusBtn =
@@ -27225,6 +27931,52 @@ public class FreezeListActivity extends BaseActivity {
         sv.addView(listBox, new android.widget.ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(sv);
+
+        // 底部「多选 / 返回」：与「执行方式」弹窗的冻结/暂停同款（12sp 蓝加粗、右下角）
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        TextView neutralBtn = Ui.text(this, "多选", 12, getColor(R.color.blue), true);
+        neutralBtn.setGravity(Gravity.CENTER);
+        neutralBtn.setSingleLine(true);
+        neutralBtn.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        neutralRef[0] = neutralBtn;
+        footer.addView(neutralBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 28)));
+        // 弹簧把「返回」顶到最右，多选留在左边
+        View footerGap = new View(this);
+        footer.addView(footerGap, new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView negativeBtn = Ui.text(this, "返回", 12, getColor(R.color.blue), true);
+        negativeBtn.setGravity(Gravity.CENTER);
+        negativeBtn.setSingleLine(true);
+        negativeBtn.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        negativeBtn.setOnClickListener(v -> {
+            hiddenManagerFromQuickPanel = false;
+            if (dlgHolder[0] != null) {
+                dlgHolder[0].dismiss();
+            }
+        });
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 28));
+        nlp.leftMargin = Ui.dp(this, 4);
+        footer.addView(negativeBtn, nlp);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.topMargin = Ui.dp(this, 4);
+        root.addView(footer, flp);
+        // 多选文字左缘对齐宫格第一列应用图标左缘
+        final int gridIconPx = Ui.dp(this, 40);
+        Runnable syncFooterAlign = () -> {
+            int cw = root.getWidth() - root.getPaddingLeft() - root.getPaddingRight();
+            if (cw <= 0) {
+                return;
+            }
+            int off = Math.max(0, ((cw / 5) - gridIconPx) / 2);
+            neutralBtn.setTranslationX(off - Ui.dp(FreezeListActivity.this, 10));
+        };
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob)
+                -> syncFooterAlign.run());
+        syncFooterAlign.run();
 
         final java.util.function.Consumer<List<String>> unhideAll = keys -> {
             if (keys == null || keys.isEmpty()) {
@@ -27389,12 +28141,17 @@ public class FreezeListActivity extends BaseActivity {
                 renderList[0].run();
             }
         });
-        plusBtn.setOnClickListener(v -> showHiddenAddPicker());
+        plusBtn.setOnClickListener(v -> {
+            // 只保留一个弹窗：点 ＋ 先收起隐藏列表，再弹添加页；取消/添加完再回列表
+            AlertDialog cur = hiddenManagerDialog;
+            if (cur != null) {
+                cur.dismiss();
+            }
+            showHiddenAddPicker();
+        });
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setView(root)
-                .setNeutralButton("多选", null)
-                .setNegativeButton("返回", (d, w) -> hiddenManagerFromQuickPanel = false)
                 .create();
         dlgHolder[0] = dialog;
         hiddenManagerDialog = dialog;
@@ -27421,7 +28178,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         Ui.roundAlertDialog(dialog);
         applySettingsAlignment(dialog);
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+        neutralBtn.setOnClickListener(v -> {
             if (mode[0] != modeMulti) {
                 mode[0] = modeMulti;
                 checked.clear();
@@ -27704,12 +28461,10 @@ public class FreezeListActivity extends BaseActivity {
         final Set<String> checked = new HashSet<>();
         final Runnable[] renderList = new Runnable[1];
         final AlertDialog[] dlgHolder = new AlertDialog[1];
+        final TextView[] neutralRef = new TextView[1];
         // 左下角按钮文案：普通态「多选」，多选态按勾选情况在全选 / 全不选 / 反选之间切换
         final java.util.function.IntConsumer syncNeutral = total -> {
-            if (dlgHolder[0] == null) {
-                return;
-            }
-            android.widget.Button nb = dlgHolder[0].getButton(AlertDialog.BUTTON_NEUTRAL);
+            TextView nb = neutralRef[0];
             if (nb == null) {
                 return;
             }
@@ -27733,7 +28488,7 @@ public class FreezeListActivity extends BaseActivity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.text(this, "白名单列表", 16, Ui.TEXT_PRIMARY, true);
+        TextView title = Ui.text(this, "白名单列表", 15, Ui.TEXT_PRIMARY, true);
         header.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         final android.widget.ImageButton minusBtn =
@@ -27756,6 +28511,52 @@ public class FreezeListActivity extends BaseActivity {
         sv.addView(listBox, new android.widget.ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(sv);
+
+        // 底部「多选 / 返回」：与「执行方式」弹窗的冻结/暂停同款（12sp 蓝加粗、右下角）
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        TextView neutralBtn = Ui.text(this, "多选", 12, getColor(R.color.blue), true);
+        neutralBtn.setGravity(Gravity.CENTER);
+        neutralBtn.setSingleLine(true);
+        neutralBtn.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        neutralRef[0] = neutralBtn;
+        footer.addView(neutralBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 28)));
+        // 弹簧把「返回」顶到最右，多选留在左边
+        View footerGap = new View(this);
+        footer.addView(footerGap, new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView negativeBtn = Ui.text(this, "返回", 12, getColor(R.color.blue), true);
+        negativeBtn.setGravity(Gravity.CENTER);
+        negativeBtn.setSingleLine(true);
+        negativeBtn.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        negativeBtn.setOnClickListener(v -> {
+            whitelistManagerFromQuickPanel = false;
+            if (dlgHolder[0] != null) {
+                dlgHolder[0].dismiss();
+            }
+        });
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 28));
+        nlp.leftMargin = Ui.dp(this, 4);
+        footer.addView(negativeBtn, nlp);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.topMargin = Ui.dp(this, 4);
+        root.addView(footer, flp);
+        // 多选文字左缘对齐宫格第一列应用图标左缘
+        final int gridIconPx = Ui.dp(this, 40);
+        Runnable syncFooterAlign = () -> {
+            int cw = root.getWidth() - root.getPaddingLeft() - root.getPaddingRight();
+            if (cw <= 0) {
+                return;
+            }
+            int off = Math.max(0, ((cw / 5) - gridIconPx) / 2);
+            neutralBtn.setTranslationX(off - Ui.dp(FreezeListActivity.this, 10));
+        };
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob)
+                -> syncFooterAlign.run());
+        syncFooterAlign.run();
 
         // 单删模式：点行右侧的红减号立即移出该应用
         final java.util.function.Consumer<String> removeOne = key -> {
@@ -27920,12 +28721,17 @@ public class FreezeListActivity extends BaseActivity {
                 renderList[0].run();
             }
         });
-        plusBtn.setOnClickListener(v -> showWhitelistAddPicker());
+        plusBtn.setOnClickListener(v -> {
+            // 只保留一个弹窗：点 ＋ 先收起白名单列表，再弹添加页；取消/添加完再回列表
+            AlertDialog cur = whitelistManagerDialog;
+            if (cur != null) {
+                cur.dismiss();
+            }
+            showWhitelistAddPicker();
+        });
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setView(root)
-                .setNeutralButton("多选", null)
-                .setNegativeButton("返回", (d, w) -> whitelistManagerFromQuickPanel = false)
                 .create();
         dlgHolder[0] = dialog;
         whitelistManagerDialog = dialog;
@@ -27955,7 +28761,7 @@ public class FreezeListActivity extends BaseActivity {
         Ui.roundAlertDialog(dialog);
         applySettingsAlignment(dialog);
         // 左下角按钮：普通态进入多选；多选态按勾选情况执行全选 / 全不选 / 反选
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+        neutralBtn.setOnClickListener(v -> {
             if (mode[0] != modeMulti) {
                 mode[0] = modeMulti;
                 checked.clear();
@@ -27998,11 +28804,9 @@ public class FreezeListActivity extends BaseActivity {
         final Set<String> checked = new HashSet<>();
         final Runnable[] renderList = new Runnable[1];
         final AlertDialog[] dlgHolder = new AlertDialog[1];
+        final TextView[] neutralRef = new TextView[1];
         final java.util.function.IntConsumer syncNeutral = total -> {
-            if (dlgHolder[0] == null) {
-                return;
-            }
-            android.widget.Button nb = dlgHolder[0].getButton(AlertDialog.BUTTON_NEUTRAL);
+            TextView nb = neutralRef[0];
             if (nb == null) {
                 return;
             }
@@ -28025,7 +28829,7 @@ public class FreezeListActivity extends BaseActivity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.text(this, managerTitle, 16, Ui.TEXT_PRIMARY, true);
+        TextView title = Ui.text(this, managerTitle, 15, Ui.TEXT_PRIMARY, true);
         header.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         final android.widget.ImageButton minusBtn =
@@ -28208,7 +29012,14 @@ public class FreezeListActivity extends BaseActivity {
                 renderList[0].run();
             }
         });
-        plusBtn.setOnClickListener(v -> showTombSetPickDialog(systemMode, renderList[0]));
+        plusBtn.setOnClickListener(v -> {
+            // 只保留一个弹窗：点 ＋ 先收起即停名单，再弹选择页；保存/取消后都回名单
+            if (dlgHolder[0] != null) {
+                dlgHolder[0].dismiss();
+            }
+            showTombSetPickDialog(systemMode, () -> showTombSetManager(systemMode),
+                    () -> showTombSetManager(systemMode));
+        });
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setView(root)
@@ -28267,6 +29078,20 @@ public class FreezeListActivity extends BaseActivity {
         renderList[0].run();
     }
 
+    /** 底部「多选/全选」按钮：系统按钮默认左侧留白偏大，收一点让它贴近内容左缘。 */
+    private void pullAlertNeutralLeft(AlertDialog dialog) {
+        if (dialog == null) {
+            return;
+        }
+        android.widget.Button nb = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        if (nb == null) {
+            return;
+        }
+        nb.setMinWidth(0);
+        nb.setMinimumWidth(0);
+        nb.setTranslationX(-Ui.dp(this, 12));
+    }
+
     /** 白名单列表标题行的小图标按钮：32dp 点击区，图形跟随正文色。 */
     private android.widget.ImageButton whitelistHeaderBtn(int drawable, String desc) {
         android.widget.ImageButton btn = new android.widget.ImageButton(this);
@@ -28274,10 +29099,359 @@ public class FreezeListActivity extends BaseActivity {
         btn.setImageTintList(ColorStateList.valueOf(getColor(R.color.text_primary)));
         btn.setBackground(null);
         btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        btn.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
+        // 列表页头部的 ＋/− 符号收小一档（按钮触点仍保持 32dp）
+        int iconPad = (drawable == R.drawable.ic_add || drawable == R.drawable.ic_minus) ? 8 : 6;
+        btn.setPadding(Ui.dp(this, iconPad), Ui.dp(this, iconPad),
+                Ui.dp(this, iconPad), Ui.dp(this, iconPad));
         btn.setContentDescription(desc);
         btn.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 32), Ui.dp(this, 32)));
         return btn;
+    }
+
+    /**
+     * 选择应用（添加白名单 / 添加隐藏 / 关联主副应用）共用的选择视图：
+     * 默认宫格（图标在上、名称在下），右上角按钮切到列表；多选态勾选时宫格图标右上角显示打勾徽标，
+     * 列表沿用原来的「图标 + 名称」行（多选态左侧带小方框）。
+     */
+    private final class PickerChoiceView {
+        final List<Item> source;
+        final String[] labels;
+        final String[] keys;
+        final Set<String> checked;
+        final int[] multi;
+        final java.util.function.IntConsumer singlePick;
+        final java.util.function.IntConsumer togglePick;
+        final int maxH;
+        final int iconPx;
+        /** 宫格图标尺寸（用户反馈 46dp 太大，缩到 34dp）。 */
+        final int gridIconPx;
+        /** 宫格 tile 高度（与图标一起缩）。 */
+        final int tilePx;
+        // 只保留列表选择（去掉宫格与切换按钮）
+        boolean grid = false;
+        final android.widget.GridView gridView;
+        android.widget.ImageButton toggleBtn;
+        final android.widget.BaseAdapter adapter;
+        LinearLayout headerRef;
+        AlertDialog dialogRef;
+        LinearLayout footerRef;
+        TextView multiBtn;
+        TextView backBtn;
+
+        PickerChoiceView(List<Item> source, String[] labels, String[] keys, Set<String> checked,
+                         int[] multi, java.util.function.IntConsumer singlePick,
+                         java.util.function.IntConsumer togglePick) {
+            this.source = source;
+            this.labels = labels;
+            this.keys = keys;
+            this.checked = checked;
+            this.multi = multi;
+            this.singlePick = singlePick;
+            this.togglePick = togglePick;
+            this.maxH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.58f);
+            this.iconPx = Ui.dp(FreezeListActivity.this, 28);
+            this.gridIconPx = Ui.dp(FreezeListActivity.this, 34);
+            this.tilePx = Ui.dp(FreezeListActivity.this, 78);
+            this.adapter = new android.widget.BaseAdapter() {
+                @Override
+                public int getCount() {
+                    return PickerChoiceView.this.source.size();
+                }
+
+                @Override
+                public Object getItem(int position) {
+                    return PickerChoiceView.this.source.get(position);
+                }
+
+                @Override
+                public long getItemId(int position) {
+                    return position;
+                }
+
+                @Override
+                public View getView(int position, View convertView, ViewGroup parent) {
+                    return grid ? buildTile(position) : buildRow(position, convertView);
+                }
+            };
+            gridView = new android.widget.GridView(FreezeListActivity.this);
+            gridView.setSelector(new android.graphics.drawable.ColorDrawable(0x00000000));
+            gridView.setVerticalScrollBarEnabled(false);
+            gridView.setStretchMode(android.widget.GridView.STRETCH_COLUMN_WIDTH);
+            gridView.setAdapter(adapter);
+            gridView.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0));
+            gridView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> refreshAlign());
+            applyMode();
+        }
+
+        /** 绑定标题行，用于让标题、底部按钮对齐应用图标。 */
+        void attach(LinearLayout header, TextView title, AlertDialog d) {
+            headerRef = header;
+            dialogRef = d;
+            refreshAlign();
+        }
+
+        /** 第一列应用图标左缘相对弹窗内容左缘的偏移。 */
+        int iconLeftOffset() {
+            if (grid) {
+                int gap = Ui.dp(FreezeListActivity.this, 6);
+                int gw = gridView.getWidth();
+                if (gw <= 0) {
+                    gw = getResources().getDisplayMetrics().widthPixels;
+                }
+                int colW = Math.max(0, (gw - gap * 3) / 4);
+                // tile 左右各 2dp padding 后图标居中：(colW - icon) / 2
+                return Math.max(0, (colW - gridIconPx) / 2);
+            }
+            // 列表行左 padding 8dp；进入多选后标题与「多选/全选」固定不动，不跟随方框右移
+            return Ui.dp(FreezeListActivity.this, 8);
+        }
+
+        /** 标题与底部按钮跟随当前状态（单选/多选）的图标位置对齐。 */
+        void refreshAlign() {
+            if (headerRef != null) {
+                headerRef.setPadding(iconLeftOffset(), 0, 0, 0);
+            }
+            if (footerRef != null) {
+                footerRef.setPadding(0, 0, 0, 0);
+            }
+            if (multiBtn != null) {
+                // 按钮自带 10dp 左内边距，反向抵消后文字左缘对齐应用图标
+                multiBtn.setTranslationX(iconLeftOffset()
+                        - Ui.dp(FreezeListActivity.this, 10));
+            }
+        }
+
+        /** 底部按钮行：与「执行方式」弹窗的冻结/暂停同一套（12sp 蓝加粗、28dp 高、10dp 左右留白、右下角排列）。 */
+        void attachFooter(LinearLayout root, Runnable onBack, boolean withMulti) {
+            LinearLayout footer = new LinearLayout(FreezeListActivity.this);
+            footer.setOrientation(LinearLayout.HORIZONTAL);
+            footer.setGravity(Gravity.CENTER_VERTICAL);
+            footerRef = footer;
+            if (withMulti) {
+                multiBtn = Ui.text(FreezeListActivity.this, "多选", 12,
+                        getColor(R.color.blue), true);
+                multiBtn.setGravity(Gravity.CENTER);
+                multiBtn.setSingleLine(true);
+                multiBtn.setMinWidth(0);
+                multiBtn.setMinimumWidth(0);
+                multiBtn.setMinHeight(0);
+                multiBtn.setMinimumHeight(0);
+                multiBtn.setPadding(Ui.dp(FreezeListActivity.this, 10), 0,
+                        Ui.dp(FreezeListActivity.this, 10), 0);
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Ui.dp(FreezeListActivity.this, 28));
+                footer.addView(multiBtn, mlp);
+            }
+            // 弹簧把「返回」顶到最右，多选留在左边
+            View footerGap = new View(FreezeListActivity.this);
+            footer.addView(footerGap, new LinearLayout.LayoutParams(0, 1, 1f));
+            backBtn = Ui.text(FreezeListActivity.this, "返回", 12,
+                    getColor(R.color.blue), true);
+            backBtn.setGravity(Gravity.CENTER);
+            backBtn.setSingleLine(true);
+            backBtn.setMinWidth(0);
+            backBtn.setMinimumWidth(0);
+            backBtn.setMinHeight(0);
+            backBtn.setMinimumHeight(0);
+            backBtn.setPadding(Ui.dp(FreezeListActivity.this, 10), 0,
+                    Ui.dp(FreezeListActivity.this, 10), 0);
+            backBtn.setOnClickListener(v -> {
+                if (onBack != null) {
+                    onBack.run();
+                }
+            });
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Ui.dp(FreezeListActivity.this, 28));
+            if (withMulti) {
+                blp.leftMargin = Ui.dp(FreezeListActivity.this, 4);
+            }
+            footer.addView(backBtn, blp);
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            flp.topMargin = Ui.dp(FreezeListActivity.this, 4);
+            root.addView(footer, flp);
+            refreshAlign();
+        }
+
+        boolean isMulti() {
+            return multi != null && multi[0] == 1;
+        }
+
+        boolean isChecked(int position) {
+            return checked != null && keys != null && position >= 0 && position < keys.length
+                    && checked.contains(keys[position]);
+        }
+
+        /** 右上角宫格/列表切换按钮：默认宫格，图标显示「点了会切到的那种视图」（与选择应用页一致）。 */
+        android.widget.ImageButton makeToggleButton() {
+            final android.widget.ImageButton btn =
+                    whitelistHeaderBtn(R.drawable.ic_view_list, "切换到列表");
+            toggleBtn = btn;
+            btn.setOnClickListener(v -> {
+                grid = !grid;
+                applyMode();
+            });
+            return btn;
+        }
+
+        void applyMode() {
+            int gap = Ui.dp(FreezeListActivity.this, 6);
+            int rows = grid ? (source.size() + 3) / 4 : source.size();
+            int unit = grid ? tilePx : Ui.dp(FreezeListActivity.this, 48);
+            int h = Math.min(unit * Math.max(1, rows)
+                    + (grid ? gap * Math.max(0, rows - 1) : 0), maxH);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) gridView.getLayoutParams();
+            lp.height = h;
+            gridView.setLayoutParams(lp);
+            gridView.setNumColumns(grid ? 4 : 1);
+            gridView.setHorizontalSpacing(grid ? gap : 0);
+            gridView.setVerticalSpacing(grid ? gap : 0);
+            if (toggleBtn != null) {
+                toggleBtn.setImageResource(grid ? R.drawable.ic_view_list : R.drawable.ic_qp_grid_compact);
+                toggleBtn.setContentDescription(grid ? "切换到列表" : "切换到宫格");
+            }
+            adapter.notifyDataSetChanged();
+            refreshAlign();
+        }
+
+        View buildTile(int position) {
+            Item it = source.get(position);
+            boolean on = isChecked(position);
+            LinearLayout tile = new LinearLayout(FreezeListActivity.this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(Gravity.CENTER_HORIZONTAL);
+            tile.setPadding(Ui.dp(FreezeListActivity.this, 2), Ui.dp(FreezeListActivity.this, 8),
+                    Ui.dp(FreezeListActivity.this, 2), Ui.dp(FreezeListActivity.this, 6));
+            tile.setLayoutParams(new android.widget.GridView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, tilePx));
+            tile.setBackgroundResource(on && isMulti()
+                    ? R.drawable.bg_card_selected : R.drawable.bg_card);
+
+            FrameLayout iconBox = new FrameLayout(FreezeListActivity.this);
+            tile.addView(iconBox, new LinearLayout.LayoutParams(
+                    gridIconPx, gridIconPx));
+            ImageView icon = new ImageView(FreezeListActivity.this);
+            Drawable d = null;
+            if (it.icon != null && it.icon.getConstantState() != null) {
+                d = it.icon.getConstantState().newDrawable(getResources()).mutate();
+            }
+            icon.setImageDrawable(d != null ? d
+                    : androidx.core.content.ContextCompat.getDrawable(FreezeListActivity.this,
+                    android.R.drawable.sym_def_app_icon));
+            android.graphics.drawable.GradientDrawable round =
+                    new android.graphics.drawable.GradientDrawable();
+            round.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            round.setColor(0x00000000);
+            round.setCornerRadius(Math.max(Ui.dp(FreezeListActivity.this, 6),
+                    (int) (gridIconPx * 0.18f)));
+            icon.setBackground(round);
+            icon.setClipToOutline(true);
+            iconBox.addView(icon, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            TextView badge = new TextView(FreezeListActivity.this);
+            badge.setTextSize(9);
+            badge.setTextColor(0xFFFFFFFF);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackgroundResource(on ? R.drawable.bg_check_on : R.drawable.bg_check_off);
+            badge.setText(on ? "✓" : "");
+            badge.setVisibility(isMulti() ? View.VISIBLE : View.GONE);
+            iconBox.addView(badge, new FrameLayout.LayoutParams(
+                    Ui.dp(FreezeListActivity.this, 14), Ui.dp(FreezeListActivity.this, 14),
+                    Gravity.TOP | Gravity.END));
+
+            TextView name = Ui.text(FreezeListActivity.this, labels[position], 11,
+                    Ui.TEXT_PRIMARY, false);
+            name.setGravity(Gravity.CENTER);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            nlp.topMargin = Ui.dp(FreezeListActivity.this, 4);
+            tile.addView(name, nlp);
+
+            final int pos = position;
+            tile.setOnClickListener(v -> {
+                if (isMulti()) {
+                    togglePick.accept(pos);
+                } else {
+                    singlePick.accept(pos);
+                }
+            });
+            return tile;
+        }
+
+        View buildRow(int position, View convertView) {
+            final int pos = position;
+            LinearLayout row;
+            if (convertView instanceof LinearLayout && convertView.getTag() instanceof TextView) {
+                row = (LinearLayout) convertView;
+            } else {
+                row = new LinearLayout(FreezeListActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(Ui.dp(FreezeListActivity.this, 8), Ui.dp(FreezeListActivity.this, 8),
+                        Ui.dp(FreezeListActivity.this, 16), Ui.dp(FreezeListActivity.this, 8));
+                row.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(FreezeListActivity.this, 48)));
+                final android.util.TypedValue tv = new android.util.TypedValue();
+                getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true);
+                row.setBackgroundResource(tv.resourceId);
+                // 多选态才出现的左边方框
+                TextView box = new TextView(FreezeListActivity.this);
+                box.setTextSize(9);
+                box.setTextColor(0xFFFFFFFF);
+                box.setGravity(Gravity.CENTER);
+                box.setBackgroundResource(R.drawable.bg_check_off);
+                LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(
+                        Ui.dp(FreezeListActivity.this, 16), Ui.dp(FreezeListActivity.this, 16));
+                boxLp.rightMargin = Ui.dp(FreezeListActivity.this, 8);
+                row.addView(box, boxLp);
+                ImageView icon = new ImageView(FreezeListActivity.this);
+                row.addView(icon, new LinearLayout.LayoutParams(iconPx, iconPx));
+                TextView name = Ui.text(FreezeListActivity.this, "", 14, Ui.TEXT_PRIMARY, false);
+                name.setSingleLine(true);
+                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                nameLp.leftMargin = Ui.dp(FreezeListActivity.this, 14);
+                row.addView(name, nameLp);
+                row.setTag(box);
+            }
+            TextView box = (TextView) row.getTag();
+            Item it = source.get(position);
+            ImageView icon = (ImageView) row.getChildAt(1);
+            Drawable d = null;
+            if (it.icon != null && it.icon.getConstantState() != null) {
+                d = it.icon.getConstantState().newDrawable(getResources()).mutate();
+            }
+            icon.setImageDrawable(d != null ? d
+                    : androidx.core.content.ContextCompat.getDrawable(FreezeListActivity.this,
+                    android.R.drawable.sym_def_app_icon));
+            ((TextView) row.getChildAt(2)).setText(labels[position]);
+            boolean on = isChecked(position);
+            box.setVisibility(isMulti() ? View.VISIBLE : View.GONE);
+            box.setBackgroundResource(on ? R.drawable.bg_check_on : R.drawable.bg_check_off);
+            box.setText(on ? "✓" : "");
+            row.setOnClickListener(v -> {
+                if (isMulti()) {
+                    togglePick.accept(pos);
+                } else {
+                    singlePick.accept(pos);
+                }
+            });
+            box.setOnClickListener(v -> {
+                if (isMulti()) {
+                    togglePick.accept(pos);
+                } else {
+                    row.performClick();
+                }
+            });
+            return row;
+        }
     }
 
     /** 限制最大高度的滚动容器：内容少时按内容收缩，内容多时在弹窗内滚动，标题行保持固定。 */
@@ -28307,6 +29481,8 @@ public class FreezeListActivity extends BaseActivity {
         }
         if (source.isEmpty()) {
             toast("冻结列表里没有可加入的应用");
+            // 管理页已在点 ＋ 时收起，这里要把它放回来，不能只剩一个空屏
+            showWhitelistManager();
             return;
         }
         final String[] labels = new String[source.size()];
@@ -28319,17 +29495,17 @@ public class FreezeListActivity extends BaseActivity {
 
         final LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        final int side = Ui.dp(this, 16);
+        final int side = Ui.dp(this, 10);
         root.setPadding(side, Ui.dp(this, 6), side, Ui.dp(this, 2));
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         // 占位，保持标题首字与列表图标对齐；单选态不显示确定按钮
-        View spacer = new View(this);
-        spacer.setVisibility(View.INVISIBLE);
-        header.addView(spacer, new LinearLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18)));
-        TextView title = Ui.text(this, "添加白名单应用", 16, Ui.TEXT_PRIMARY, true);
+        View spacer = new View(this); spacer.setVisibility(View.GONE);
+        
+        // 标题直接贴左，不再留 18dp 占位
+        TextView title = Ui.text(this, "添加白名单应用", 15, Ui.TEXT_PRIMARY, true);
         title.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         header.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -28338,101 +29514,22 @@ public class FreezeListActivity extends BaseActivity {
         okBtnRight.setVisibility(View.GONE);
         header.addView(okBtnRight);
         root.addView(header);
-        final int iconPx = Ui.dp(this, 28);
-        final android.util.TypedValue tv = new android.util.TypedValue();
-        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true);
-        final android.widget.BaseAdapter[] adapterRef = new android.widget.BaseAdapter[1];
-        final Runnable[] syncNeutral = new Runnable[1];
-        final java.util.function.IntConsumer[] toggleRef = new java.util.function.IntConsumer[1];
         final AlertDialog[] holder = new AlertDialog[1];
         final Runnable[] confirm = new Runnable[1];
         final int[] multi = {0};
-        android.widget.BaseAdapter adapter = new android.widget.BaseAdapter() {
-            @Override
-            public int getCount() {
-                return source.size();
-            }
-
-            @Override
-            public Object getItem(int position) {
-                return source.get(position);
-            }
-
-            @Override
-            public long getItemId(int position) {
-                return position;
-            }
-
-            @Override
-            public View getView(int position, View convertView, ViewGroup parent) {
-                LinearLayout row;
-                if (convertView instanceof LinearLayout && convertView.getTag() instanceof TextView) {
-                    row = (LinearLayout) convertView;
-                } else {
-                    row = new LinearLayout(FreezeListActivity.this);
-                    row.setOrientation(LinearLayout.HORIZONTAL);
-                    row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setPadding(Ui.dp(FreezeListActivity.this, 18), Ui.dp(FreezeListActivity.this, 8),
-                            Ui.dp(FreezeListActivity.this, 18), Ui.dp(FreezeListActivity.this, 8));
-                    row.setMinimumHeight(Ui.dp(FreezeListActivity.this, 48));
-                    row.setBackgroundResource(tv.resourceId);
-                    // 多选态才出现的左边方框
-                    TextView box = new TextView(FreezeListActivity.this);
-                    box.setTextSize(9);
-                    box.setTextColor(0xFFFFFFFF);
-                    box.setGravity(Gravity.CENTER);
-                    box.setBackgroundResource(R.drawable.bg_check_off);
-                    LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(
-                            Ui.dp(FreezeListActivity.this, 16), Ui.dp(FreezeListActivity.this, 16));
-                    boxLp.rightMargin = Ui.dp(FreezeListActivity.this, 12);
-                    row.addView(box, boxLp);
-                    ImageView icon = new ImageView(FreezeListActivity.this);
-                    row.addView(icon, new LinearLayout.LayoutParams(iconPx, iconPx));
-                    TextView name = Ui.text(FreezeListActivity.this, "", 14, Ui.TEXT_PRIMARY, false);
-                    name.setSingleLine(true);
-                    name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
-                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                    nameLp.leftMargin = Ui.dp(FreezeListActivity.this, 14);
-                    row.addView(name, nameLp);
-                    row.setTag(box);
-                }
-                TextView box = (TextView) row.getTag();
-                Item it = source.get(position);
-                ImageView icon = (ImageView) row.getChildAt(1);
-                Drawable d = null;
-                if (it.icon != null && it.icon.getConstantState() != null) {
-                    d = it.icon.getConstantState().newDrawable(getResources()).mutate();
-                }
-                icon.setImageDrawable(d != null ? d
-                        : androidx.core.content.ContextCompat.getDrawable(FreezeListActivity.this,
-                        android.R.drawable.sym_def_app_icon));
-                ((TextView) row.getChildAt(2)).setText(labels[position]);
-                boolean on = checked.contains(keys[position]);
-                box.setVisibility(multi[0] == 1 ? View.VISIBLE : View.GONE);
-                box.setBackgroundResource(on ? R.drawable.bg_check_on : R.drawable.bg_check_off);
-                box.setText(on ? "✓" : "");
-                final int pos = position;
-                row.setOnClickListener(v -> {
-                    if (multi[0] == 0) {
-                        // 单选态：点应用就是直接添加这一个（无需再点确认）
-                        checked.clear();
-                        checked.add(keys[pos]);
-                        confirm[0].run();
-                        return;
-                    }
-                    toggleRef[0].accept(pos);
-                });
-                box.setOnClickListener(v -> {
-                    if (multi[0] == 1) {
-                        toggleRef[0].accept(pos);
-                    } else {
-                        row.performClick();
-                    }
-                });
-                return row;
-            }
-        };
+        final java.util.function.IntConsumer[] toggleRef = new java.util.function.IntConsumer[1];
+        final Runnable[] syncNeutral = new Runnable[1];
+        final android.widget.BaseAdapter[] adapterRef = new android.widget.BaseAdapter[1];
+        // 默认宫格（图标在上、名称在下）；右上角按钮切列表，多选态勾选徽标/方框同步
+        final PickerChoiceView picker = new PickerChoiceView(source, labels, keys, checked, multi,
+                pos -> {
+                    // 单选态：点应用就是直接确认这一个（无需再点确认按钮）
+                    checked.clear();
+                    checked.add(keys[pos]);
+                    confirm[0].run();
+                },
+                pos -> toggleRef[0].accept(pos));
+        final android.widget.BaseAdapter adapter = picker.adapter;
         adapterRef[0] = adapter;
         toggleRef[0] = p -> {
             String key = keys[p];
@@ -28447,24 +29544,14 @@ public class FreezeListActivity extends BaseActivity {
             if (syncNeutral[0] != null) {
                 syncNeutral[0].run();
             }
+            picker.refreshAlign();
         };
-
-        android.widget.ListView lv = new android.widget.ListView(this);
-        lv.setDivider(null);
-        lv.setDividerHeight(0);
-        lv.setAdapter(adapter);
-        int maxH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.58f);
-        int h = Math.min(Ui.dp(this, 48) * Math.max(1, source.size()), maxH);
-        lv.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, h));
-        root.addView(lv);
+        
+        root.addView(picker.gridView);
 
         // 左下角：单选态「多选」→ 进入多选态；未勾任何框「全选」；部分勾选「反选」；全选「全不选」
         syncNeutral[0] = () -> {
-            if (holder[0] == null) {
-                return;
-            }
-            android.widget.Button nb = holder[0].getButton(AlertDialog.BUTTON_NEUTRAL);
+            TextView nb = picker.multiBtn;
             if (nb == null) {
                 return;
             }
@@ -28477,8 +29564,11 @@ public class FreezeListActivity extends BaseActivity {
             } else {
                 nb.setText("反选");
             }
+            picker.refreshAlign();
         };
 
+        // 添加完成后由 confirm 自己回管理页；取消/返回在 onDismiss 里回管理页
+        final boolean[] done = {false};
         confirm[0] = () -> {
             final List<String> chosen = new ArrayList<>();
             for (String k : keys) {
@@ -28498,6 +29588,7 @@ public class FreezeListActivity extends BaseActivity {
             rebindCells();
             toast(chosen.size() == 1 ? "已加入白名单 1 个应用"
                     : "已加入白名单 " + chosen.size() + " 个应用");
+            done[0] = true;
             holder[0].dismiss();
             if (whitelistManagerDialog != null) {
                 whitelistManagerDialog.dismiss();
@@ -28508,21 +29599,30 @@ public class FreezeListActivity extends BaseActivity {
 
         final AlertDialog pick = new AlertDialog.Builder(this)
                 .setView(root)
-                .setNeutralButton("多选", null)
-                .setNegativeButton("取消", null)
                 .create();
         holder[0] = pick;
+        // 底部自绘「多选 / 返回」，位置直接按图标左缘与内容右缘对齐
+        picker.attachFooter(root, pick::dismiss, true);
         okBtnRight.setOnClickListener(v -> confirm[0].run());
         pick.show();
         Ui.roundAlertDialog(pick);
         applySettingsAlignment(pick);
-        pick.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+        // 标题左缘对齐应用图标、多选左缘对齐应用图标、返回右缘对齐列表/宫格切换图标
+        picker.attach(header, title, pick);
+        pick.setOnDismissListener(d -> {
+            if (!done[0] && !isFinishing() && !isDestroyed()) {
+                // 取消/返回：把白名单列表放回来
+                showWhitelistManager();
+            }
+        });
+        picker.multiBtn.setOnClickListener(v -> {
             if (multi[0] == 0) {
                 // 进入多选态：左侧出现方框、右上角出现打勾确认，左下角文案从「多选」变「全选」
                 multi[0] = 1;
                 okBtnRight.setVisibility(View.VISIBLE);
                 adapter.notifyDataSetChanged();
                 syncNeutral[0].run();
+                picker.refreshAlign();
                 return;
             }
             if (checked.isEmpty()) {
@@ -28541,6 +29641,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             adapter.notifyDataSetChanged();
             syncNeutral[0].run();
+            picker.refreshAlign();
         });
     }
 
@@ -28557,6 +29658,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         if (source.isEmpty()) {
             toast("冻结列表里没有可隐藏的应用");
+            showHiddenManager();
             return;
         }
         final String[] labels = new String[source.size()];
@@ -28569,17 +29671,17 @@ public class FreezeListActivity extends BaseActivity {
 
         final LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        final int side = Ui.dp(this, 16);
+        final int side = Ui.dp(this, 10);
         root.setPadding(side, Ui.dp(this, 6), side, Ui.dp(this, 2));
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         // 占位，保持标题首字与列表图标对齐；单选态不显示确定按钮
-        View spacer = new View(this);
-        spacer.setVisibility(View.INVISIBLE);
-        header.addView(spacer, new LinearLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18)));
-        TextView title = Ui.text(this, "添加隐藏应用", 16, Ui.TEXT_PRIMARY, true);
+        View spacer = new View(this); spacer.setVisibility(View.GONE);
+        
+        // 标题直接贴左，不再留 18dp 占位
+        TextView title = Ui.text(this, "添加隐藏应用", 15, Ui.TEXT_PRIMARY, true);
         title.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         header.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -28588,101 +29690,22 @@ public class FreezeListActivity extends BaseActivity {
         okBtnRight.setVisibility(View.GONE);
         header.addView(okBtnRight);
         root.addView(header);
-        final int iconPx = Ui.dp(this, 28);
-        final android.util.TypedValue tv = new android.util.TypedValue();
-        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true);
-        final android.widget.BaseAdapter[] adapterRef = new android.widget.BaseAdapter[1];
-        final Runnable[] syncNeutral = new Runnable[1];
-        final java.util.function.IntConsumer[] toggleRef = new java.util.function.IntConsumer[1];
         final AlertDialog[] holder = new AlertDialog[1];
         final Runnable[] confirm = new Runnable[1];
         final int[] multi = {0};
-        android.widget.BaseAdapter adapter = new android.widget.BaseAdapter() {
-            @Override
-            public int getCount() {
-                return source.size();
-            }
-
-            @Override
-            public Object getItem(int position) {
-                return source.get(position);
-            }
-
-            @Override
-            public long getItemId(int position) {
-                return position;
-            }
-
-            @Override
-            public View getView(int position, View convertView, ViewGroup parent) {
-                LinearLayout row;
-                if (convertView instanceof LinearLayout && convertView.getTag() instanceof TextView) {
-                    row = (LinearLayout) convertView;
-                } else {
-                    row = new LinearLayout(FreezeListActivity.this);
-                    row.setOrientation(LinearLayout.HORIZONTAL);
-                    row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setPadding(Ui.dp(FreezeListActivity.this, 18), Ui.dp(FreezeListActivity.this, 8),
-                            Ui.dp(FreezeListActivity.this, 18), Ui.dp(FreezeListActivity.this, 8));
-                    row.setMinimumHeight(Ui.dp(FreezeListActivity.this, 48));
-                    row.setBackgroundResource(tv.resourceId);
-                    // 多选态才出现的左边方框
-                    TextView box = new TextView(FreezeListActivity.this);
-                    box.setTextSize(9);
-                    box.setTextColor(0xFFFFFFFF);
-                    box.setGravity(Gravity.CENTER);
-                    box.setBackgroundResource(R.drawable.bg_check_off);
-                    LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(
-                            Ui.dp(FreezeListActivity.this, 16), Ui.dp(FreezeListActivity.this, 16));
-                    boxLp.rightMargin = Ui.dp(FreezeListActivity.this, 12);
-                    row.addView(box, boxLp);
-                    ImageView icon = new ImageView(FreezeListActivity.this);
-                    row.addView(icon, new LinearLayout.LayoutParams(iconPx, iconPx));
-                    TextView name = Ui.text(FreezeListActivity.this, "", 14, Ui.TEXT_PRIMARY, false);
-                    name.setSingleLine(true);
-                    name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
-                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                    nameLp.leftMargin = Ui.dp(FreezeListActivity.this, 14);
-                    row.addView(name, nameLp);
-                    row.setTag(box);
-                }
-                TextView box = (TextView) row.getTag();
-                Item it = source.get(position);
-                ImageView icon = (ImageView) row.getChildAt(1);
-                Drawable d = null;
-                if (it.icon != null && it.icon.getConstantState() != null) {
-                    d = it.icon.getConstantState().newDrawable(getResources()).mutate();
-                }
-                icon.setImageDrawable(d != null ? d
-                        : androidx.core.content.ContextCompat.getDrawable(FreezeListActivity.this,
-                        android.R.drawable.sym_def_app_icon));
-                ((TextView) row.getChildAt(2)).setText(labels[position]);
-                boolean on = checked.contains(keys[position]);
-                box.setVisibility(multi[0] == 1 ? View.VISIBLE : View.GONE);
-                box.setBackgroundResource(on ? R.drawable.bg_check_on : R.drawable.bg_check_off);
-                box.setText(on ? "✓" : "");
-                final int pos = position;
-                row.setOnClickListener(v -> {
-                    if (multi[0] == 0) {
-                        // 单选态：点应用就是直接添加这一个（无需再点确认）
-                        checked.clear();
-                        checked.add(keys[pos]);
-                        confirm[0].run();
-                        return;
-                    }
-                    toggleRef[0].accept(pos);
-                });
-                box.setOnClickListener(v -> {
-                    if (multi[0] == 1) {
-                        toggleRef[0].accept(pos);
-                    } else {
-                        row.performClick();
-                    }
-                });
-                return row;
-            }
-        };
+        final java.util.function.IntConsumer[] toggleRef = new java.util.function.IntConsumer[1];
+        final Runnable[] syncNeutral = new Runnable[1];
+        final android.widget.BaseAdapter[] adapterRef = new android.widget.BaseAdapter[1];
+        // 默认宫格（图标在上、名称在下）；右上角按钮切列表，多选态勾选徽标/方框同步
+        final PickerChoiceView picker = new PickerChoiceView(source, labels, keys, checked, multi,
+                pos -> {
+                    // 单选态：点应用就是直接确认这一个（无需再点确认按钮）
+                    checked.clear();
+                    checked.add(keys[pos]);
+                    confirm[0].run();
+                },
+                pos -> toggleRef[0].accept(pos));
+        final android.widget.BaseAdapter adapter = picker.adapter;
         adapterRef[0] = adapter;
         toggleRef[0] = p -> {
             String key = keys[p];
@@ -28697,24 +29720,14 @@ public class FreezeListActivity extends BaseActivity {
             if (syncNeutral[0] != null) {
                 syncNeutral[0].run();
             }
+            picker.refreshAlign();
         };
-
-        android.widget.ListView lv = new android.widget.ListView(this);
-        lv.setDivider(null);
-        lv.setDividerHeight(0);
-        lv.setAdapter(adapter);
-        int maxH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.58f);
-        int h = Math.min(Ui.dp(this, 48) * Math.max(1, source.size()), maxH);
-        lv.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, h));
-        root.addView(lv);
+        
+        root.addView(picker.gridView);
 
         // 左下角：单选态「多选」→ 进入多选态；未勾任何框「全选」；部分勾选「反选」；全选「全不选」
         syncNeutral[0] = () -> {
-            if (holder[0] == null) {
-                return;
-            }
-            android.widget.Button nb = holder[0].getButton(AlertDialog.BUTTON_NEUTRAL);
+            TextView nb = picker.multiBtn;
             if (nb == null) {
                 return;
             }
@@ -28727,8 +29740,11 @@ public class FreezeListActivity extends BaseActivity {
             } else {
                 nb.setText("反选");
             }
+            picker.refreshAlign();
         };
 
+        // 隐藏完成后由 confirm 自己回管理页；取消/返回在 onDismiss 里回管理页
+        final boolean[] done = {false};
         confirm[0] = () -> {
             if (working) {
                 toast("正在执行其他操作，请稍后再试");
@@ -28777,6 +29793,7 @@ public class FreezeListActivity extends BaseActivity {
                     }
                     SwipeFreeze.syncAsync(this);
                     refreshHiddenEntry();
+                    done[0] = true;
                     if (holder[0] != null) {
                         holder[0].dismiss();
                     }
@@ -28797,21 +29814,30 @@ public class FreezeListActivity extends BaseActivity {
 
         final AlertDialog pick = new AlertDialog.Builder(this)
                 .setView(root)
-                .setNeutralButton("多选", null)
-                .setNegativeButton("取消", null)
                 .create();
         holder[0] = pick;
+        // 底部自绘「多选 / 返回」，位置直接按图标左缘与内容右缘对齐
+        picker.attachFooter(root, pick::dismiss, true);
         okBtnRight.setOnClickListener(v -> confirm[0].run());
         pick.show();
         Ui.roundAlertDialog(pick);
         applySettingsAlignment(pick);
-        pick.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+        // 标题左缘对齐应用图标、多选左缘对齐应用图标、返回右缘对齐列表/宫格切换图标
+        picker.attach(header, title, pick);
+        pick.setOnDismissListener(d -> {
+            if (!done[0] && !isFinishing() && !isDestroyed()) {
+                // 取消/返回：把隐藏列表放回来
+                showHiddenManager();
+            }
+        });
+        picker.multiBtn.setOnClickListener(v -> {
             if (multi[0] == 0) {
                 // 进入多选态：左侧出现方框、右上角出现打勾确认，左下角文案从「多选」变「全选」
                 multi[0] = 1;
                 okBtnRight.setVisibility(View.VISIBLE);
                 adapter.notifyDataSetChanged();
                 syncNeutral[0].run();
+                picker.refreshAlign();
                 return;
             }
             if (checked.isEmpty()) {
@@ -28830,6 +29856,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             adapter.notifyDataSetChanged();
             syncNeutral[0].run();
+            picker.refreshAlign();
         });
     }
 
@@ -32814,7 +33841,7 @@ public class FreezeListActivity extends BaseActivity {
      * 左内边距与选项行完全一致（20dp），首字左缘直接对齐圆圈左缘。
      */
     private TextView makeDotDialogTitle(String text) {
-        TextView tv = Ui.text(this, text, 16, Ui.TEXT_PRIMARY, true);
+        TextView tv = Ui.text(this, text, 15, Ui.TEXT_PRIMARY, true);
         int padH = Ui.dp(this, 20);
         tv.setPadding(padH, Ui.dp(this, 16), padH, Ui.dp(this, 2));
         tv.setTag("dot_dialog_title");
@@ -35330,7 +36357,7 @@ public class FreezeListActivity extends BaseActivity {
         int padH = Ui.dp(this, 14);
         card.setPadding(padH, Ui.dp(this, 10), padH, Ui.dp(this, 4));
 
-        TextView titleView = Ui.text(this, title, 14, Ui.TEXT_PRIMARY, true);
+        TextView titleView = Ui.text(this, title, 15, Ui.TEXT_PRIMARY, true);
         titleView.setTag("compact_title");
         android.widget.ImageView backBtn = null;
         if (onBack == null) {
@@ -35362,7 +36389,7 @@ public class FreezeListActivity extends BaseActivity {
         if (desc != null && desc.length() > 0) {
             // 「xx：」前缀按说明卡片的黑体样式加粗提亮，普通用户一眼能分清两种模式
             TextView descView = Ui.text(this, emphDescPrefix(desc),
-                    10.5f, Ui.TEXT_SECONDARY, false);
+                    10, Ui.TEXT_SECONDARY, false);
             descView.setTag("compact_desc");
             descView.setLineSpacing(Ui.dp(this, 1), 1f);
             card.addView(descView, topMargin(4));
@@ -35539,7 +36566,11 @@ public class FreezeListActivity extends BaseActivity {
     private String privilegeValue() {
         String pref = AuthMode.get(this);
         if (AuthMode.ROOT.equals(pref)) {
-            return PrivShell.peek() == PrivShell.Mode.ROOT ? "自选·Root" : "自选·Root（未授权）";
+            return PrivShell.peek() == PrivShell.Mode.ROOT ? "自选·RootLite" : "自选·RootLite（未授权）";
+        }
+        if (AuthMode.ROOT_FAST.equals(pref)) {
+            return PrivShell.peek() == PrivShell.Mode.ROOT
+                    ? "自选·RootFlash" : "自选·RootFlash（未授权）";
         }
         if (AuthMode.SHIZUKU.equals(pref)) {
             return PrivShell.peek() == PrivShell.Mode.SHIZUKU
@@ -35554,7 +36585,7 @@ public class FreezeListActivity extends BaseActivity {
             return "检测中";
         }
         if (mode == PrivShell.Mode.ROOT) {
-            return lsposed ? "Root、LSPosed" : "Root";
+            return lsposed ? "RootFlash、LSPosed" : "RootFlash";
         }
         // 以当前真正拿到并能执行的权限为准：Shizuku 优先于「仅 LSPosed」的提示，
         // 否则撤掉 root 改授权 Shizuku 后会一直显示「LSPosed，仍需Root权限」
@@ -35591,7 +36622,7 @@ public class FreezeListActivity extends BaseActivity {
         String pref = AuthMode.get(this);
         if (!AuthMode.AUTO.equals(pref)) {
             boolean ok;
-            if (AuthMode.ROOT.equals(pref)) {
+            if (AuthMode.ROOT.equals(pref) || AuthMode.ROOT_FAST.equals(pref)) {
                 ok = PrivShell.peek() == PrivShell.Mode.ROOT;
             } else if (AuthMode.SHIZUKU.equals(pref)) {
                 ok = PrivShell.peek() == PrivShell.Mode.SHIZUKU;
@@ -35690,7 +36721,7 @@ public class FreezeListActivity extends BaseActivity {
                 true, AuthMode.AUTO.equals(current),
                 () -> applyAuthMode(AuthMode.AUTO, refresh, d));
 
-        addAuthModeRow(card, "Root 授权",
+        addAuthModeRow(card, "RootLite",
                 rootGranted ? "已授权" : "未授权",
                 rootGranted, AuthMode.ROOT.equals(current),
                 () -> {
@@ -35701,10 +36732,21 @@ public class FreezeListActivity extends BaseActivity {
                     }
                 });
 
+        addAuthModeRow(card, "RootFlash",
+                rootGranted ? "已授权" : "未安装",
+                rootGranted, AuthMode.ROOT_FAST.equals(current),
+                () -> {
+                    if (rootGranted) {
+                        applyAuthMode(AuthMode.ROOT_FAST, refresh, d);
+                    } else {
+                        toast("请到 Root 管理器授予凚 root 权限，再重试");
+                    }
+                });
+
         String shizukuStatus = !ShizukuGate.installed(this) ? "未安装"
                 : shizukuGranted ? "已授权"
                 : ShizukuGate.available(this) ? "未授权" : "未运行";
-        addAuthModeRow(card, "Shizuku 授权", shizukuStatus, shizukuGranted,
+        addAuthModeRow(card, "Shizuku", shizukuStatus, shizukuGranted,
                 AuthMode.SHIZUKU.equals(current),
                 () -> {
                     if (shizukuGranted) {
@@ -35728,7 +36770,7 @@ public class FreezeListActivity extends BaseActivity {
         String dhizukuStatus = !DhizukuGate.installed(this) ? "未安装"
                 : dhizukuGranted ? "已授权"
                 : DhizukuGate.available(this) ? "未授权" : "未运行";
-        addAuthModeRow(card, "Dhizuku 授权", dhizukuStatus, dhizukuGranted,
+        addAuthModeRow(card, "Dhizuku", dhizukuStatus, dhizukuGranted,
                 AuthMode.DHIZUKU.equals(current),
                 () -> {
                     if (dhizukuGranted) {
@@ -35843,7 +36885,13 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 保存并切换授权方式；通道真的变了会走现有 ChannelGuard 提示。 */
     private void applyAuthMode(String mode, Runnable refresh, AlertDialog d) {
+        String oldPref = AuthMode.get(this);
         AuthMode.set(this, mode);
+        applyPrivilegePolicy(oldPref, mode);
+        if (AuthMode.ROOT_FAST.equals(oldPref) && !AuthMode.ROOT_FAST.equals(mode)) {
+            // 切出 Root（极速）：停掉后台 root 守护，避免旧计划继续执行
+            com.jin.freeze.core.RootFastLite.stopAsync();
+        }
         PrivShell.reset();
         DhizukuGate.refresh(this);
         // Dhizuku 只能暂停：切到这个通道，「当前方式」当场落到暂停。
@@ -35874,6 +36922,9 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 // 设置页与长按图标的选项都按新通道重算，不能只刷新标题
                 refreshAuthDependentUi();
+                // 通道变了：副标题的计划激活快照作废，重刷时会到 IO 线程补算
+                planActComputed = false;
+                updateDianzangSubtitle();
                 checkChannelChangeAsync(true, 0);
                 if (fallback) {
                     toast("所选授权不可用，已自动切回自动授权");
@@ -36058,9 +37109,9 @@ public class FreezeListActivity extends BaseActivity {
             }
             // 手动授权方式：只申请/提示用户选中的那一种，不再按自动顺序乱弹
             String pref = AuthMode.get(this);
-            if (AuthMode.ROOT.equals(pref)) {
+            if (AuthMode.ROOT.equals(pref) || AuthMode.ROOT_FAST.equals(pref)) {
                 main.post(() -> showPrivilegeMissingDialog(
-                        "当前选择 Root 授权，请在 Root 管理器授予凚 root 权限后重试。"));
+                        "当前选择 " + AuthMode.label(pref) + " 授权，请在 Root 管理器授予凚 root 权限后重试。"));
                 return;
             }
             if (AuthMode.SHIZUKU.equals(pref)) {
@@ -37377,4 +38428,1549 @@ public class FreezeListActivity extends BaseActivity {
                 && !low.contains("failure") && !low.contains("denied")
                 && !low.contains("无输出") && !low.contains("超时");
     }
+
+    // ===================== 计划任务（定时冻结 / 定时解冻） =====================
+
+    /** 打开凚 / 计划变更后：重新激活计划并刷新「当前计划」行与首页提示。 */
+    private void onPlanActivityResume() {
+        final Context app = getApplicationContext();
+        Thread t = new Thread(() -> {
+            try {
+                com.jin.freeze.core.ScheduleEngine.arm(app);
+            } catch (Throwable ignored) {
+            }
+            int chv = com.jin.freeze.core.PlanStore.CH_NONE;
+            String sum = "未设置";
+            boolean active = false;
+            try {
+                chv = com.jin.freeze.core.PlanStore.channel(app);
+                sum = com.jin.freeze.core.PlanStore.summary(app);
+                active = com.jin.freeze.core.PlanStore.hasEnabled(app);
+            } catch (Throwable ignored) {
+            }
+            final int ch = chv;
+            final String s = sum;
+            final boolean act = active;
+            runOnUiThread(() -> applyPlanUi(ch, s, act));
+        }, "jin-plan-ui");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void applyPlanUi(int channel, String summary, boolean hasEnabled) {
+        if (layoutPlanRow != null) {
+            if (channel == com.jin.freeze.core.PlanStore.CH_NONE) {
+                layoutPlanRow.setVisibility(View.GONE);
+            } else {
+                layoutPlanRow.setVisibility(View.VISIBLE);
+                if (planStateView != null) {
+                    planStateView.setText(summary);
+                }
+            }
+        }
+        if (planBadge == null) {
+            planBadge = findViewById(R.id.plan_badge);
+        }
+        if (planBadge != null) {
+            // 首页不再显示「计划已开启」提示
+            planBadge.setVisibility(View.GONE);
+        }
+        // 后台线程刚算过 channel，直接写进副标题用的快照，免得主线程再探一次
+        planActSnapshot = channel != com.jin.freeze.core.PlanStore.CH_NONE;
+        planActComputed = true;
+        planActAt = android.os.SystemClock.uptimeMillis();
+        // 全屏副标题 Root 右侧的计划任务小标识跟着计划开关刷新
+        updateDianzangSubtitle();
+    }
+
+    /** 计划任务当前通道是否真的生效：无可用通道 / LSPosed 不在线 / Shizuku 不可用都算未生效。 */
+    private boolean planActiveEffective() {
+        try {
+            int ch = com.jin.freeze.core.PlanStore.channel(this);
+            if (ch == com.jin.freeze.core.PlanStore.CH_NONE) {
+                return false;
+            }
+            if (ch == com.jin.freeze.core.PlanStore.CH_LSPOSED) {
+                return Boolean.TRUE.equals(lsposedAlive);
+            }
+            if (ch == com.jin.freeze.core.PlanStore.CH_SHIZUKU) {
+                return ShizukuGate.available(this);
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 计划任务已开启但激活未生效时的提示：与 LSPosed 未激活弹窗同款。 */
+    private void showPlanInactiveDialog() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        int side = Ui.dp(this, 16);
+        col.setPadding(side, Ui.dp(this, 2), side, Ui.dp(this, 2));
+        TextView message = new TextView(this);
+        message.setText("未激活成功。\n\n请在Shizuku、Dhizuku或root授权凚后，强制停止凚，再打开凚，即可激活，如未激活成功，请再次检查授权状态。");
+        message.setTextSize(13);
+        message.setLineSpacing(Ui.dp(this, 2), 1f);
+        message.setTextColor(getColor(R.color.text_primary));
+        message.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+        col.addView(message);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("计划任务未激活")
+                .setView(col)
+                .setNegativeButton("知道了", null)
+                .create();
+        dialog.show();
+        Ui.roundAlertDialog(dialog);
+        applySettingsAlignment(dialog);
+    }
+
+    private void afterPlanChanged() {
+        onPlanActivityResume();
+    }
+
+    private String newPlanId() {
+        return "p" + System.currentTimeMillis();
+    }
+
+    private com.jin.freeze.core.PlanStore.Plan clonePlan(com.jin.freeze.core.PlanStore.Plan src) {
+        com.jin.freeze.core.PlanStore.Plan p = new com.jin.freeze.core.PlanStore.Plan();
+        p.id = src.id;
+        p.action = src.action;
+        p.target = src.target;
+        p.apps = new ArrayList<>(src.apps);
+        p.tags = new ArrayList<>(src.tags);
+        p.repeat = src.repeat;
+        p.hour = src.hour;
+        p.minute = src.minute;
+        p.year = src.year;
+        p.month = src.month;
+        p.day = src.day;
+        p.weekdays = src.weekdays;
+        p.enabled = src.enabled;
+        return p;
+    }
+
+    private String planTitle(com.jin.freeze.core.PlanStore.Plan p) {
+        String act = p.isFreeze() ? "冻结" : "解冻";
+        String tgt;
+        if (p.byTags()) {
+            StringBuilder sb = new StringBuilder();
+            java.util.List<com.jin.freeze.core.SwipeFreeze.Tag> tags =
+                    com.jin.freeze.core.SwipeFreeze.allTags(this);
+            for (com.jin.freeze.core.SwipeFreeze.Tag tag : tags) {
+                if (p.tags != null && p.tags.contains(tag.id)) {
+                    if (sb.length() > 0) {
+                        sb.append("、");
+                    }
+                    sb.append(tag.name);
+                }
+            }
+            tgt = "按标签(" + (sb.length() == 0 ? "无" : sb.toString()) + ")";
+        } else {
+            tgt = "按应用(" + (p.apps == null ? 0 : p.apps.size()) + "个)";
+        }
+        String rep = com.jin.freeze.core.PlanStore.planLabel(p);
+        String time = String.format(Locale.ROOT, "%02d:%02d", p.hour, p.minute);
+        String date = "";
+        if (com.jin.freeze.core.PlanStore.REPEAT_ONCE.equals(p.repeat)) {
+            date = String.format(Locale.ROOT, "%04d-%02d-%02d ", p.year, p.month, p.day);
+        }
+        return act + " · " + tgt + " · " + rep + " " + date + time
+                + (p.enabled ? "" : "（已停用）");
+    }
+
+    /** 按标签定时配置：选择标签 / 定时模式 / 定时时间，三行都在同一个弹窗界面里。 */
+    private void showTagScheduleDialog() {
+        planCfgNewRecord = false;
+        planCfgEditPrefix = null;
+        planCfgFromList = false;
+        showTagScheduleDialog(false);
+    }
+
+    /** keepDraft=true 时保留当前草稿（从子弹窗返回重开用，不再从已保存计划覆盖）。 */
+    private void showTagScheduleDialog(boolean keepDraft) {
+        showTagScheduleDialog(keepDraft, null);
+    }
+
+    private void showTagScheduleDialog(boolean keepDraft, final android.app.Dialog replace) {
+        // 读取已有配置（两条：冻结 + 解冻，按标签）
+        if (!keepDraft) {
+            planCfgEnabled = false;
+            planCfgNote = "";
+            planCfgTags.clear();
+            planCfgRepeat = "";
+            planCfgWeekdays = com.jin.freeze.core.PlanStore.WD_WORKDAY;
+            planCfgFreezeSet = false;
+            planCfgUnfreezeSet = false;
+            java.util.List<com.jin.freeze.core.PlanStore.Plan> all =
+                    com.jin.freeze.core.PlanStore.load(this);
+            com.jin.freeze.core.PlanStore.Plan fp = null, up = null;
+            if (planCfgNewRecord) {
+                planCfgEditPrefix = null;
+                planCfgNote = "";
+            } else {
+                java.util.LinkedHashMap<String, com.jin.freeze.core.PlanStore.Plan[]> groups =
+                        new java.util.LinkedHashMap<>();
+                for (com.jin.freeze.core.PlanStore.Plan p : all) {
+                    if (!p.byTags()) {
+                        continue;
+                    }
+                    String key = planRecordKey(p);
+                    com.jin.freeze.core.PlanStore.Plan[] pair = groups.get(key);
+                    if (pair == null) {
+                        pair = new com.jin.freeze.core.PlanStore.Plan[2];
+                        groups.put(key, pair);
+                    }
+                    if (p.isFreeze() && pair[0] == null) {
+                        pair[0] = p;
+                    } else if (!p.isFreeze() && pair[1] == null) {
+                        pair[1] = p;
+                    }
+                }
+                String want = planCfgEditPrefix;
+                if (want != null && groups.containsKey(want)) {
+                    com.jin.freeze.core.PlanStore.Plan[] pair = groups.get(want);
+                    fp = pair[0];
+                    up = pair[1];
+                } else if (!groups.isEmpty()) {
+                    String pickKey = groups.keySet().iterator().next();
+                    // 主弹窗优先编辑当前正在执行的那条记录
+                    for (String k : groups.keySet()) {
+                        com.jin.freeze.core.PlanStore.Plan[] g = groups.get(k);
+                        if ((g[0] != null && g[0].enabled)
+                                || (g[1] != null && g[1].enabled)) {
+                            pickKey = k;
+                            break;
+                        }
+                    }
+                    planCfgEditPrefix = pickKey;
+                    com.jin.freeze.core.PlanStore.Plan[] pair = groups.get(pickKey);
+                    fp = pair[0];
+                    up = pair[1];
+                } else {
+                    planCfgEditPrefix = null;
+                }
+            }
+            com.jin.freeze.core.PlanStore.Plan seed = fp != null ? fp : up;
+            planCfgEnabled = (fp != null && fp.enabled) || (up != null && up.enabled);
+            if (seed != null) {
+                planCfgNote = seed.note == null ? "" : seed.note;
+                if (seed.tags != null) {
+                    planCfgTags.addAll(seed.tags);
+                }
+                if (seed.repeat != null) {
+                    planCfgRepeat = seed.repeat;
+                    planCfgWeekdays = seed.weekdays;
+                }
+            }
+            if (fp != null) {
+                planCfgFH = fp.hour;
+                planCfgFM = fp.minute;
+                planCfgFY = fp.year;
+                planCfgFMo = fp.month;
+                planCfgFD = fp.day;
+                planCfgFreezeSet = true;
+            }
+            if (up != null) {
+                planCfgUH = up.hour;
+                planCfgUM = up.minute;
+                planCfgUY = up.year;
+                planCfgUMo = up.month;
+                planCfgUD = up.day;
+                planCfgUnfreezeSet = true;
+            }
+        }
+
+        int padH = Ui.dp(this, 18);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(padH, Ui.dp(this, 16), padH, Ui.dp(this, 10));
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("计划任务");
+        title.setTextSize(15);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setTextColor(getColor(R.color.text_primary));
+        titleRow.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 标题右侧开关：控制计划任务开启 / 关闭
+        FrameLayout swWrap = new FrameLayout(this);
+        int swPad = Ui.dp(this, 8);
+        swWrap.setPadding(swPad, swPad, swPad, swPad);
+        final FrameLayout swBox = new FrameLayout(this);
+        final Runnable[] syncSwitch = new Runnable[1];
+        syncSwitch[0] = () -> {
+            swBox.removeAllViews();
+            swBox.addView(okSwitchView(planCfgEnabled),
+                    new FrameLayout.LayoutParams(Ui.dp(this, 30), Ui.dp(this, 14)));
+        };
+        syncSwitch[0].run();
+        swWrap.addView(swBox, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        swWrap.setClickable(true);
+        swWrap.setOnClickListener(v -> {
+            planCfgEnabled = !planCfgEnabled;
+            syncSwitch[0].run();
+        });
+        if (!planCfgFromList) {
+            titleRow.addView(swWrap, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        card.addView(titleRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final LinearLayout[] rows = new LinearLayout[4];
+        final Runnable[] refreshHolder = new Runnable[1];
+        final android.app.Dialog[] dlgHolder = new android.app.Dialog[1];
+        rows[0] = okRow(R.drawable.ic_action_tag, "选择标签", null,
+                "未选择", null, v -> {
+                    // 共用一个弹窗，直接切内容，不关窗不闪烁
+                    pickPlanCfgTags(refreshHolder[0], () -> showTagScheduleDialog(true));
+                });
+        rows[1] = okRow(R.drawable.ic_plan_mode, "定时模式", null,
+                "未设置", null, v -> {
+                    // 共用一个弹窗，直接切内容（红线：不可叠两个弹窗）
+                    pickPlanCfgMode(refreshHolder[0], () -> showTagScheduleDialog(true));
+                });
+        rows[2] = okRow(R.drawable.ic_plan_time, "定时时间", null,
+                "未设置", null, v -> {
+                    // 共用一个弹窗依次切到冻结/解冻时间
+                    pickPlanCfgFreezeTime(refreshHolder[0], () -> showTagScheduleDialog(true));
+                });
+        rows[3] = okRow(R.drawable.ic_action_tag, "更多列表", null,
+                "管理记录", null, v -> {
+                    // 先显示列表再关本弹窗，避免中间露出设置页
+                    showTagPlanRecordListDialog(dlgHolder[0]);
+                });
+        for (int i = 0; i < rows.length; i++) {
+            // 从「更多列表」进入添加/编辑记录时，不再重复显示「更多列表」入口
+            if (i == 3 && planCfgFromList) {
+                continue;
+            }
+            okRowSmallTitle(rows[i]);
+            card.addView(rows[i], new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        final Runnable refresh = () -> {
+            if (rows[0] != null) {
+                okSetValue(rows[0], planCfgTagText());
+            }
+            if (rows[1] != null) {
+                okSetValue(rows[1], planCfgRepeatText());
+            }
+            if (rows[2] != null) {
+                okSetValue(rows[2], planCfgTimeText());
+            }
+        };
+        refreshHolder[0] = refresh;
+        refresh.run();
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        TextView cancel = new TextView(this);
+        cancel.setText("返回");
+        cancel.setTextSize(13);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setMinHeight(Ui.dp(this, 44));
+        cancel.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 4), 0);
+        cancel.setTextColor(getColor(R.color.blue));
+        TextView ok = new TextView(this);
+        ok.setText("确定");
+        ok.setTextSize(13);
+        ok.setTypeface(null, android.graphics.Typeface.BOLD);
+        ok.setGravity(Gravity.CENTER);
+        ok.setMinHeight(Ui.dp(this, 44));
+        ok.setPadding(Ui.dp(this, 12), 0, 0, 0);
+        ok.setTextColor(getColor(R.color.blue));
+        btnRow.addView(cancel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        btnRow.addView(ok, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(btnRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        android.app.Dialog d = planFlowShow(card);
+        dlgHolder[0] = d;
+        Runnable backAction = () -> {
+            // 返回上一页：从计划列表进来的无缝回列表，其余回到设置页
+            if (planCfgFromList) {
+                showTagPlanRecordListDialog(d);
+            } else {
+                d.dismiss();
+            }
+        };
+        planFlowBack = backAction;
+        cancel.setOnClickListener(v -> backAction.run());
+        ok.setOnClickListener(v -> {
+            if (!planCfgFromList && !planCfgEnabled) {
+                // 关闭任务：已有计划保留配置但全部停用
+                java.util.List<com.jin.freeze.core.PlanStore.Plan> old =
+                        com.jin.freeze.core.PlanStore.load(this);
+                if (!old.isEmpty()) {
+                    for (com.jin.freeze.core.PlanStore.Plan p : old) {
+                        p.enabled = false;
+                    }
+                    com.jin.freeze.core.PlanStore.save(this, old);
+                }
+                toast("计划任务已关闭");
+                d.dismiss();
+                afterPlanChanged();
+                return;
+            }
+            if (planCfgTags.isEmpty()) {
+                toast("请先选择标签");
+                return;
+            }
+            if (planCfgRepeat == null || planCfgRepeat.isEmpty()) {
+                toast("请选择定时模式");
+                return;
+            }
+            if (!planCfgFreezeSet || !planCfgUnfreezeSet) {
+                toast("请设置冻结时间和解冻时间");
+                return;
+            }
+            if (com.jin.freeze.core.PlanStore.REPEAT_ONCE.equals(planCfgRepeat)) {
+                // 仅一次不选日期：自动取最近一次冻结时间，解冻时间排在冻结之后
+                java.util.Calendar now = java.util.Calendar.getInstance();
+                java.util.Calendar cf = (java.util.Calendar) now.clone();
+                cf.set(java.util.Calendar.HOUR_OF_DAY, planCfgFH);
+                cf.set(java.util.Calendar.MINUTE, planCfgFM);
+                cf.set(java.util.Calendar.SECOND, 0);
+                cf.set(java.util.Calendar.MILLISECOND, 0);
+                if (cf.getTimeInMillis() <= now.getTimeInMillis()) {
+                    cf.add(java.util.Calendar.DAY_OF_MONTH, 1);
+                }
+                planCfgFY = cf.get(java.util.Calendar.YEAR);
+                planCfgFMo = cf.get(java.util.Calendar.MONTH) + 1;
+                planCfgFD = cf.get(java.util.Calendar.DAY_OF_MONTH);
+                java.util.Calendar cu = (java.util.Calendar) now.clone();
+                cu.set(java.util.Calendar.HOUR_OF_DAY, planCfgUH);
+                cu.set(java.util.Calendar.MINUTE, planCfgUM);
+                cu.set(java.util.Calendar.SECOND, 0);
+                cu.set(java.util.Calendar.MILLISECOND, 0);
+                while (cu.getTimeInMillis() <= cf.getTimeInMillis()) {
+                    cu.add(java.util.Calendar.DAY_OF_MONTH, 1);
+                }
+                planCfgUY = cu.get(java.util.Calendar.YEAR);
+                planCfgUMo = cu.get(java.util.Calendar.MONTH) + 1;
+                planCfgUD = cu.get(java.util.Calendar.DAY_OF_MONTH);
+            }
+            java.util.List<com.jin.freeze.core.PlanStore.Plan> next = new ArrayList<>();
+            java.util.List<com.jin.freeze.core.PlanStore.Plan> oldAll =
+                    com.jin.freeze.core.PlanStore.load(this);
+            if (planCfgEditPrefix != null) {
+                for (com.jin.freeze.core.PlanStore.Plan p : oldAll) {
+                    if (!p.byTags() || planCfgEditPrefix.equals(planRecordKey(p))) {
+                        if (!p.byTags()) {
+                            next.add(p);
+                        }
+                        continue;
+                    }
+                    next.add(p);
+                }
+            } else {
+                // 新增记录：保留全部已有记录（含标签计划），只把新记录追加进列表
+                next.addAll(oldAll);
+            }
+            String pid = newPlanId();
+            java.util.List<com.jin.freeze.core.PlanStore.Plan> next2 = new ArrayList<>(next);
+            com.jin.freeze.core.PlanStore.Plan f = new com.jin.freeze.core.PlanStore.Plan();
+            f.id = pid + "f";
+            f.action = com.jin.freeze.core.PlanStore.ACTION_FREEZE;
+            f.target = com.jin.freeze.core.PlanStore.TARGET_TAGS;
+            f.tags = new ArrayList<>(planCfgTags);
+            f.repeat = planCfgRepeat;
+            f.weekdays = planCfgWeekdays;
+            f.hour = planCfgFH;
+            f.minute = planCfgFM;
+            f.year = planCfgFY;
+            f.month = planCfgFMo;
+            f.day = planCfgFD;
+            boolean recEnabled = !planCfgFromList || (!planCfgNewRecord && planCfgEnabled);
+            f.enabled = recEnabled;
+            f.note = planCfgNote;
+            next2.add(f);
+            com.jin.freeze.core.PlanStore.Plan u = new com.jin.freeze.core.PlanStore.Plan();
+            u.id = pid + "u";
+            u.action = com.jin.freeze.core.PlanStore.ACTION_UNFREEZE;
+            u.target = com.jin.freeze.core.PlanStore.TARGET_TAGS;
+            u.tags = new ArrayList<>(planCfgTags);
+            u.repeat = planCfgRepeat;
+            u.weekdays = planCfgWeekdays;
+            u.hour = planCfgUH;
+            u.minute = planCfgUM;
+            u.year = planCfgUY;
+            u.month = planCfgUMo;
+            u.day = planCfgUD;
+            u.enabled = recEnabled;
+            u.note = planCfgNote;
+            next2.add(u);
+            com.jin.freeze.core.PlanStore.save(this, next2);
+            toast("计划已保存");
+            afterPlanChanged();
+            if (planCfgFromList) {
+                showTagPlanRecordListDialog(d);
+            } else {
+                d.dismiss();
+            }
+        });
+    }
+
+    private String planRecordKey(com.jin.freeze.core.PlanStore.Plan p) {
+        String id = p == null || p.id == null ? "" : p.id;
+        if (id.length() > 1 && (id.endsWith("f") || id.endsWith("u"))) {
+            return id.substring(0, id.length() - 1);
+        }
+        return id;
+    }
+
+    /** 计划任务「列表」：查看 / 添加 / 编辑 / 删除多条计划记录，保存后按列表全部执行。 */
+    private void showTagPlanRecordListDialog() {
+        showTagPlanRecordListDialog(null);
+    }
+
+    private void showTagPlanRecordListDialog(final android.app.Dialog replace) {
+        int padH = Ui.dp(this, 18);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(padH, Ui.dp(this, 16), padH, Ui.dp(this, 10));
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("计划列表");
+        title.setTextSize(15);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setTextColor(getColor(R.color.text_primary));
+        titleRow.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final android.widget.ImageView add = new android.widget.ImageView(this);
+        add.setImageResource(R.drawable.ic_add);
+        add.setImageTintList(android.content.res.ColorStateList.valueOf(
+                getColor(R.color.text_primary)));
+        add.setBackground(null);
+        add.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        add.setContentDescription("添加计划");
+        add.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 26), Ui.dp(this, 26));
+        alp.leftMargin = Ui.dp(this, 6);
+        titleRow.addView(add, alp);
+        final android.widget.ImageView back = new android.widget.ImageView(this);
+        back.setImageResource(R.drawable.ic_back);
+        back.setImageTintList(android.content.res.ColorStateList.valueOf(
+                getColor(R.color.text_primary)));
+        back.setBackground(null);
+        back.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        back.setContentDescription("返回");
+        back.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 26), Ui.dp(this, 26));
+        blp.leftMargin = Ui.dp(this, 6);
+        titleRow.addView(back, blp);
+        card.addView(titleRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(list);
+
+        java.util.LinkedHashMap<String, com.jin.freeze.core.PlanStore.Plan[]> groups =
+                new java.util.LinkedHashMap<>();
+        for (com.jin.freeze.core.PlanStore.Plan p : com.jin.freeze.core.PlanStore.load(this)) {
+            if (!p.byTags()) {
+                continue;
+            }
+            String key = planRecordKey(p);
+            com.jin.freeze.core.PlanStore.Plan[] pair = groups.get(key);
+            if (pair == null) {
+                pair = new com.jin.freeze.core.PlanStore.Plan[2];
+                groups.put(key, pair);
+            }
+            if (p.isFreeze() && pair[0] == null) {
+                pair[0] = p;
+            } else if (!p.isFreeze() && pair[1] == null) {
+                pair[1] = p;
+            }
+        }
+
+        final android.app.Dialog[] listDlg = new android.app.Dialog[1];
+        if (groups.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无记录，点「添加记录」新增");
+            empty.setTextSize(12);
+            empty.setTextColor(getColor(R.color.text_secondary));
+            empty.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14));
+            list.addView(empty);
+        }
+        java.util.List<String> keys = new ArrayList<>(groups.keySet());
+        // 每条记录当前的开关状态；点滑块只原地刷新开关图，不重建弹窗、不动文字
+        final java.util.Map<String, Boolean> enabledState = new java.util.HashMap<>();
+        final java.util.List<Runnable> switchSyncs = new java.util.ArrayList<>();
+        for (int i = 0; i < keys.size(); i++) {
+            final String key = keys.get(i);
+            final com.jin.freeze.core.PlanStore.Plan[] pair = groups.get(key);
+            com.jin.freeze.core.PlanStore.Plan seed = pair[0] != null ? pair[0] : pair[1];
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            final boolean isCurrent = seed != null && seed.enabled;
+            enabledState.put(key, isCurrent);
+            TextView t1 = new TextView(this);
+            String note = seed == null || seed.note == null ? "" : seed.note.trim();
+            String base = note.isEmpty() ? "未备注" : note;
+            t1.setText(base);
+            t1.setTextSize(13);
+            t1.setTextColor(getColor(R.color.text_primary));
+            TextView t2 = new TextView(this);
+            t2.setText(planRecordTagsText(seed) + "\n" + planRecordSummary(pair));
+            t2.setTextSize(11);
+            t2.setTextColor(getColor(R.color.text_secondary));
+            info.addView(t1);
+            info.addView(t2);
+            row.addView(info, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            // 右侧开关滑块：开启=这条计划为当前执行，关闭=停用这条记录
+            FrameLayout swWrap = new FrameLayout(this);
+            int swPad = Ui.dp(this, 10);
+            // 滑块右缘和标题栏的返回箭头对齐
+            swWrap.setPadding(swPad, swPad, Ui.dp(this, 5), swPad);
+            final FrameLayout swBox = new FrameLayout(this);
+            final Runnable syncSwitch = () -> {
+                swBox.removeAllViews();
+                boolean on = Boolean.TRUE.equals(enabledState.get(key));
+                swBox.addView(okSwitchView(on),
+                        new FrameLayout.LayoutParams(Ui.dp(this, 30), Ui.dp(this, 14)));
+            };
+            switchSyncs.add(syncSwitch);
+            syncSwitch.run();
+            swWrap.addView(swBox, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            swWrap.setClickable(true);
+            swWrap.setOnClickListener(v -> {
+                boolean currently = Boolean.TRUE.equals(enabledState.get(key));
+                boolean targetOn = !currently;
+                java.util.List<com.jin.freeze.core.PlanStore.Plan> all =
+                        com.jin.freeze.core.PlanStore.load(this);
+                for (com.jin.freeze.core.PlanStore.Plan p : all) {
+                    if (p.byTags()) {
+                        // 打开某条时只启用它；关闭当前条时全部停用
+                        p.enabled = targetOn && key.equals(planRecordKey(p));
+                    }
+                }
+                com.jin.freeze.core.PlanStore.save(this, all);
+                for (String k : enabledState.keySet()) {
+                    enabledState.put(k, targetOn && key.equals(k));
+                }
+                // 只原地换开关图，不重建弹窗、不闪屏、不移位
+                for (Runnable r : switchSyncs) {
+                    r.run();
+                }
+                afterPlanChanged();
+            });
+            row.addView(swWrap);
+
+            // 长按后原滑块位置换成两个标识：备注（笔）/ 删除
+            LinearLayout actionRow = new LinearLayout(this);
+            actionRow.setOrientation(LinearLayout.HORIZONTAL);
+            actionRow.setGravity(Gravity.CENTER_VERTICAL);
+            actionRow.setVisibility(View.GONE);
+            ImageButton remarkBtn = settingsRowIconBtn(R.drawable.ic_action_edit, "备注");
+            remarkBtn.setOnClickListener(v -> {
+                showPlanRemarkDialog(key, note, listDlg[0]);
+            });
+            actionRow.addView(remarkBtn);
+            ImageButton delBtn = settingsRowIconBtn(R.drawable.ic_action_delete, "删除");
+            delBtn.setImageTintList(ColorStateList.valueOf(getColor(R.color.danger)));
+            delBtn.setOnClickListener(v -> {
+                java.util.List<com.jin.freeze.core.PlanStore.Plan> all =
+                        com.jin.freeze.core.PlanStore.load(this);
+                java.util.List<com.jin.freeze.core.PlanStore.Plan> remain = new ArrayList<>();
+                for (com.jin.freeze.core.PlanStore.Plan p : all) {
+                    if (!p.byTags() || !key.equals(planRecordKey(p))) {
+                        remain.add(p);
+                    }
+                }
+                com.jin.freeze.core.PlanStore.save(this, remain);
+                afterPlanChanged();
+                showTagPlanRecordListDialog(listDlg[0]);
+            });
+            actionRow.addView(delBtn);
+            row.addView(actionRow);
+
+            // 点击记录行：进入编辑当前计划
+            row.setClickable(true);
+            row.setOnClickListener(v -> {
+                planCfgFromList = true;
+                planCfgNewRecord = false;
+                planCfgEditPrefix = key;
+                showTagScheduleDialog(false, listDlg[0]);
+            });
+            // 长按记录行：隐藏滑块，在原位置显示备注 / 删除标识
+            row.setLongClickable(true);
+            row.setOnLongClickListener(v -> {
+                swWrap.setVisibility(View.GONE);
+                actionRow.setVisibility(View.VISIBLE);
+                return true;
+            });
+            list.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        android.widget.LinearLayout.LayoutParams svLp = new android.widget.LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        svLp.topMargin = Ui.dp(this, 6);
+        card.addView(sv, svLp);
+
+        android.app.Dialog d = planFlowShow(card);
+        listDlg[0] = d;
+        planFlowBack = () -> d.dismiss();
+        back.setOnClickListener(v -> d.dismiss());
+        add.setOnClickListener(v -> {
+            if (keys.size() >= 8) {
+                toast("最多添加 8 条计划");
+                return;
+            }
+            planCfgFromList = true;
+            planCfgNewRecord = true;
+            planCfgEditPrefix = null;
+            showTagScheduleDialog(false, d);
+        });
+    }
+
+    /** 长按计划记录弹出的操作菜单：编辑 / 备注 / 删除。 */
+    private void showPlanRecordActions(final String key, final String note,
+                                       final com.jin.freeze.core.PlanStore.Plan[] pair,
+                                       final int index) {
+        String[] ops = {"编辑", "备注", "删除"};
+        final boolean[] acted = {false};
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle(note == null || note.trim().isEmpty() ? "未备注" : note.trim())
+                .setItems(ops, (dlg, which) -> {
+                    acted[0] = true;
+                    if (which == 0) {
+                        main.postDelayed(() -> {
+                            planCfgFromList = true;
+                            planCfgNewRecord = false;
+                            planCfgEditPrefix = key;
+                            showTagScheduleDialog(false);
+                        }, 120);
+                    } else if (which == 1) {
+                        showPlanRemarkDialog(key, note);
+                    } else if (which == 2) {
+                        java.util.List<com.jin.freeze.core.PlanStore.Plan> all =
+                                com.jin.freeze.core.PlanStore.load(this);
+                        java.util.List<com.jin.freeze.core.PlanStore.Plan> remain = new ArrayList<>();
+                        for (com.jin.freeze.core.PlanStore.Plan p : all) {
+                            if (!p.byTags() || !key.equals(planRecordKey(p))) {
+                                remain.add(p);
+                            }
+                        }
+                        com.jin.freeze.core.PlanStore.save(this, remain);
+                        afterPlanChanged();
+                        showTagPlanRecordListDialog();
+                    }
+                })
+                .setOnDismissListener(dlg -> {
+                    if (!acted[0]) {
+                        showTagPlanRecordListDialog();
+                    }
+                })
+                .create();
+        d.show();
+        Ui.roundAlertDialog(d);
+        applySettingsAlignment(d);
+    }
+
+    /** 编辑某条记录的备注（显示在「记录 1」那一行）。 */
+    private void showPlanRemarkDialog(final String key, final String current) {
+        showPlanRemarkDialog(key, current, null);
+    }
+
+    private void showPlanRemarkDialog(final String key, final String current,
+                                      final android.app.Dialog replace) {
+        int padH = Ui.dp(this, 18);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(padH, Ui.dp(this, 16), padH, Ui.dp(this, 10));
+        TextView title = new TextView(this);
+        title.setText("备注");
+        title.setTextSize(15);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setTextColor(getColor(R.color.text_primary));
+        card.addView(title);
+        android.widget.EditText et = new android.widget.EditText(this);
+        et.setText(current == null ? "" : current);
+        et.setSingleLine(true);
+        et.setHint("输入备注");
+        et.setTextSize(13);
+        et.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        et.setFocusable(true);
+        et.setFocusableInTouchMode(true);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        elp.topMargin = Ui.dp(this, 10);
+        card.addView(et, elp);
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        TextView cancel = new TextView(this);
+        cancel.setText("取消");
+        cancel.setTextSize(13);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setMinHeight(Ui.dp(this, 44));
+        cancel.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 4), 0);
+        cancel.setTextColor(getColor(R.color.blue));
+        TextView ok = new TextView(this);
+        ok.setText("确定");
+        ok.setTextSize(13);
+        ok.setTypeface(null, android.graphics.Typeface.BOLD);
+        ok.setGravity(Gravity.CENTER);
+        ok.setMinHeight(Ui.dp(this, 44));
+        ok.setPadding(Ui.dp(this, 12), 0, 0, 0);
+        ok.setTextColor(getColor(R.color.blue));
+        btnRow.addView(cancel);
+        btnRow.addView(ok);
+        card.addView(btnRow);
+        android.app.Dialog d = planFlowShow(card);
+        Runnable remarkBack = () -> {
+            hidePlanKeyboard(et);
+            showTagPlanRecordListDialog();
+        };
+        planFlowBack = remarkBack;
+        cancel.setOnClickListener(v -> remarkBack.run());
+        ok.setOnClickListener(v -> {
+            String note = et.getText() == null ? "" : et.getText().toString().trim();
+            java.util.List<com.jin.freeze.core.PlanStore.Plan> all =
+                    com.jin.freeze.core.PlanStore.load(this);
+            for (com.jin.freeze.core.PlanStore.Plan p : all) {
+                if (p.byTags() && key.equals(planRecordKey(p))) {
+                    p.note = note;
+                }
+            }
+            com.jin.freeze.core.PlanStore.save(this, all);
+            hidePlanKeyboard(et);
+            showTagPlanRecordListDialog();
+        });
+        try {
+            d.getWindow().clearFlags(
+                    android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            d.getWindow().setSoftInputMode(
+                    android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                            | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN);
+        } catch (Throwable ignored) {
+        }
+        et.setFocusable(true);
+        et.setFocusableInTouchMode(true);
+        et.requestFocus();
+        d.getWindow().getDecorView().post(() -> et.requestFocus());
+        Runnable showIme = () -> {
+            try {
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager)
+                                getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.showSoftInput(et, 0);
+                }
+            } catch (Throwable ignored) {
+            }
+        };
+        et.postDelayed(showIme, 150);
+        et.postDelayed(showIme, 400);
+    }
+
+    private void hidePlanKeyboard(View v) {
+        try {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager)
+                            getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null && v != null && v.getWindowToken() != null) {
+                imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private String planRecordTagsText(com.jin.freeze.core.PlanStore.Plan p) {
+        if (p == null || p.tags == null || p.tags.isEmpty()) {
+            return "未设定标签";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (com.jin.freeze.core.SwipeFreeze.Tag t :
+                com.jin.freeze.core.SwipeFreeze.allTags(this)) {
+            if (p.tags.contains(t.id)) {
+                if (sb.length() > 0) {
+                    sb.append("、");
+                }
+                sb.append(t.name);
+            }
+        }
+        return sb.length() == 0 ? "未设定标签" : sb.toString();
+    }
+
+    private String planRecordSummary(com.jin.freeze.core.PlanStore.Plan[] pair) {
+        com.jin.freeze.core.PlanStore.Plan fp = pair[0];
+        com.jin.freeze.core.PlanStore.Plan up = pair[1];
+        com.jin.freeze.core.PlanStore.Plan seed = fp != null ? fp : up;
+        String mode = seed == null ? "未设定" : com.jin.freeze.core.PlanStore.planLabel(seed);
+        String ft = fp == null ? "--:--" : String.format(java.util.Locale.getDefault(),
+                "%02d:%02d", fp.hour, fp.minute);
+        String ut = up == null ? "--:--" : String.format(java.util.Locale.getDefault(),
+                "%02d:%02d", up.hour, up.minute);
+        return mode + "  冻结 " + ft + " → 解冻 " + ut;
+    }
+
+    private String planCfgTagText() {
+        if (planCfgTags == null || planCfgTags.isEmpty()) {
+            return "未选择";
+        }
+        java.util.List<com.jin.freeze.core.SwipeFreeze.Tag> tags =
+                com.jin.freeze.core.SwipeFreeze.allTags(this);
+        StringBuilder sb = new StringBuilder();
+        for (com.jin.freeze.core.SwipeFreeze.Tag t : tags) {
+            if (planCfgTags.contains(t.id)) {
+                if (sb.length() > 0) {
+                    sb.append("、");
+                }
+                sb.append(t.name);
+            }
+        }
+        return sb.length() == 0 ? "未选择" : sb.toString();
+    }
+
+    private String planCfgRepeatText() {
+        if (com.jin.freeze.core.PlanStore.REPEAT_DAILY.equals(planCfgRepeat)) {
+            return "每天";
+        }
+        if (com.jin.freeze.core.PlanStore.REPEAT_ONCE.equals(planCfgRepeat)) {
+            return "仅一次";
+        }
+        if (com.jin.freeze.core.PlanStore.REPEAT_WEEKLY.equals(planCfgRepeat)) {
+            int m = planCfgWeekdays & 0x7F;
+            if (m == com.jin.freeze.core.PlanStore.WD_WORKDAY) {
+                return "工作日";
+            }
+            if (m == com.jin.freeze.core.PlanStore.WD_WEEKEND) {
+                return "周末";
+            }
+            return "每周";
+        }
+        return "未设置";
+    }
+
+    private String planCfgTimeText() {
+        if (!planCfgFreezeSet && !planCfgUnfreezeSet) {
+            return "未设置";
+        }
+        String f = planCfgFreezeSet
+                ? String.format(Locale.ROOT, "%02d:%02d", planCfgFH, planCfgFM) : "未设置";
+        String u = planCfgUnfreezeSet
+                ? String.format(Locale.ROOT, "%02d:%02d", planCfgUH, planCfgUM) : "未设置";
+        return "冻结 " + f + " · 解冻 " + u;
+    }
+
+    /** 选择标签：沿用 LSPosed「按标签」那套小弹窗（标题 + 小字说明 + 复选框列表 + 确认）。 */
+    private void pickPlanCfgTags(final Runnable refresh, final Runnable onClosed) {
+        final java.util.List<com.jin.freeze.core.SwipeFreeze.Tag> tags =
+                com.jin.freeze.core.SwipeFreeze.allTags(this);
+        if (tags.isEmpty()) {
+            toast("还没有标签，先在设置里给应用打标签");
+            return;
+        }
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int padH = Ui.dp(this, 16);
+        root.setPadding(padH, Ui.dp(this, 6), padH, Ui.dp(this, 2));
+
+        TextView heading = Ui.text(this, "选择标签", 15, Ui.TEXT_PRIMARY, true);
+        root.addView(heading, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView hint = new TextView(this);
+        hint.setText("所选标签的应用到点冻结 / 解冻");
+        hint.setTextSize(10);
+        hint.setTextColor(getColor(R.color.text_secondary));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = Ui.dp(this, 5);
+        root.addView(hint, hlp);
+
+        final boolean[] checked = new boolean[tags.size()];
+        LinearLayout tagList = new LinearLayout(this);
+        tagList.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < tags.size(); i++) {
+            checked[i] = planCfgTags.contains(tags.get(i).id);
+            CheckBox box = new CheckBox(this);
+            box.setText(tags.get(i).name);
+            box.setTextSize(11);
+            box.setMinimumHeight(Ui.dp(this, 34));
+            box.setChecked(checked[i]);
+            final int idx = i;
+            box.setOnCheckedChangeListener((btn, isChecked) -> checked[idx] = isChecked);
+            tagList.addView(box);
+        }
+
+        android.widget.ScrollView scroller = new android.widget.ScrollView(this);
+        scroller.addView(tagList);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                tags.size() > 8 ? Ui.dp(this, 300) : ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Ui.dp(this, 5);
+        root.addView(scroller, slp);
+
+        addPlanDialogFooter(root,
+                () -> {
+                    if (onClosed != null) {
+                        onClosed.run();
+                    }
+                },
+                () -> {
+                    planCfgTags.clear();
+                    for (int i = 0; i < tags.size(); i++) {
+                        if (checked[i]) {
+                            planCfgTags.add(tags.get(i).id);
+                        }
+                    }
+                    if (refresh != null) {
+                        refresh.run();
+                    }
+                    if (onClosed != null) {
+                        onClosed.run();
+                    }
+                });
+        planFlowShow(root);
+        planFlowBack = () -> {
+            if (onClosed != null) {
+                onClosed.run();
+            }
+        };
+    }
+
+    /** 选择标签/定时模式弹窗底部按钮：与滚轮时间弹窗的「返回 / 确定」同尺寸同字号。 */
+    private void addPlanDialogFooter(LinearLayout root, final Runnable onBack, final Runnable onOk) {
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        TextView back = new TextView(this);
+        back.setText("返回");
+        back.setTextSize(13);
+        back.setGravity(Gravity.CENTER);
+        back.setMinHeight(Ui.dp(this, 44));
+        back.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
+        back.setTextColor(getColor(R.color.blue));
+        TextView ok = new TextView(this);
+        ok.setText("确认");
+        ok.setTextSize(13);
+        ok.setTypeface(null, android.graphics.Typeface.BOLD);
+        ok.setGravity(Gravity.CENTER);
+        ok.setMinHeight(Ui.dp(this, 44));
+        ok.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
+        ok.setTextColor(getColor(R.color.blue));
+        back.setOnClickListener(v -> {
+            if (onBack != null) {
+                onBack.run();
+            }
+        });
+        ok.setOnClickListener(v -> {
+            if (onOk != null) {
+                onOk.run();
+            }
+        });
+        footer.addView(back, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        footer.addView(ok, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.topMargin = Ui.dp(this, 4);
+        root.addView(footer, flp);
+    }
+
+    /** 定时模式：与「选择标签」同款小弹窗和字号，宽度与主弹窗一致。 */
+    private void pickPlanCfgMode(final Runnable refresh, final Runnable onClosed) {
+        final String[] items = {"每天", "工作日（周一至周五）", "周末（周六、周日）", "仅一次"};
+        int cur = 0;
+        if (com.jin.freeze.core.PlanStore.REPEAT_ONCE.equals(planCfgRepeat)) {
+            cur = 3;
+        } else if (com.jin.freeze.core.PlanStore.REPEAT_WEEKLY.equals(planCfgRepeat)) {
+            int m = planCfgWeekdays & 0x7F;
+            cur = m == com.jin.freeze.core.PlanStore.WD_WEEKEND ? 2 : 1;
+        }
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int padH = Ui.dp(this, 16);
+        root.setPadding(padH, Ui.dp(this, 6), padH, Ui.dp(this, 2));
+
+        TextView heading = Ui.text(this, "定时模式", 15, Ui.TEXT_PRIMARY, true);
+        root.addView(heading, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView hint = new TextView(this);
+        hint.setText("选择重复周期");
+        hint.setTextSize(10);
+        hint.setTextColor(getColor(R.color.text_secondary));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = Ui.dp(this, 5);
+        root.addView(hint, hlp);
+
+        final int[] picked = {cur};
+        android.widget.RadioGroup group = new android.widget.RadioGroup(this);
+        group.setOrientation(android.widget.RadioGroup.VERTICAL);
+        for (int i = 0; i < items.length; i++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(this);
+            rb.setId(i + 1);
+            rb.setText(items[i]);
+            rb.setTextSize(11);
+            rb.setMinimumHeight(Ui.dp(this, 34));
+            rb.setChecked(i == cur);
+            group.addView(rb);
+        }
+        group.setOnCheckedChangeListener((g, id) -> picked[0] = id - 1);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.topMargin = Ui.dp(this, 5);
+        root.addView(group, glp);
+
+        addPlanDialogFooter(root,
+                () -> {
+                    if (onClosed != null) {
+                        onClosed.run();
+                    }
+                },
+                () -> {
+                    int which = picked[0];
+            if (which == 0) {
+                planCfgRepeat = com.jin.freeze.core.PlanStore.REPEAT_DAILY;
+            } else if (which == 1) {
+                planCfgRepeat = com.jin.freeze.core.PlanStore.REPEAT_WEEKLY;
+                planCfgWeekdays = com.jin.freeze.core.PlanStore.WD_WORKDAY;
+            } else if (which == 2) {
+                planCfgRepeat = com.jin.freeze.core.PlanStore.REPEAT_WEEKLY;
+                planCfgWeekdays = com.jin.freeze.core.PlanStore.WD_WEEKEND;
+            } else {
+                planCfgRepeat = com.jin.freeze.core.PlanStore.REPEAT_ONCE;
+                if (planCfgFY <= 0 || planCfgUY <= 0) {
+                    java.util.Calendar c = java.util.Calendar.getInstance();
+                    int y = c.get(java.util.Calendar.YEAR);
+                    int mo = c.get(java.util.Calendar.MONTH) + 1;
+                    int da = c.get(java.util.Calendar.DAY_OF_MONTH);
+                    if (planCfgFY <= 0) {
+                        planCfgFY = y;
+                        planCfgFMo = mo;
+                        planCfgFD = da;
+                    }
+                    if (planCfgUY <= 0) {
+                        planCfgUY = y;
+                        planCfgUMo = mo;
+                        planCfgUD = da;
+                    }
+                }
+            }
+            if (refresh != null) {
+                        refresh.run();
+                    }
+                    if (onClosed != null) {
+                        onClosed.run();
+                    }
+                });
+        planFlowShow(root);
+        planFlowBack = () -> {
+            if (onClosed != null) {
+                onClosed.run();
+            }
+        };
+    }
+
+    /** 定时时间：先设冻结时间，再设解冻时间。 */
+    private void pickPlanCfgFreezeTime(final Runnable refresh, final Runnable onClosed) {
+        // 仅一次也不需要选日期：按所选时间自动取最近一次，直接进滚轮选时间
+        pickPlanCfgFreezeClock(refresh, onClosed);
+    }
+
+    /** 滚动选择时间（时/分滚轮）：标题为「冻结时间」/「解冻时间」。 */
+    private void showWheelTimeDialog(final String title, final int hour, final int minute,
+                                     final java.util.function.BiConsumer<Integer, Integer> onSet,
+                                     final Runnable onCancel) {
+        LinearLayout root = (LinearLayout) getLayoutInflater()
+                .inflate(R.layout.dialog_wheel_time, null);
+        TextView tvTitle = root.findViewById(R.id.wheel_time_title);
+        tvTitle.setText(title);
+        final android.widget.TimePicker tp = root.findViewById(R.id.wheel_time_picker);
+        tp.setIs24HourView(true);
+        tp.setHour(hour);
+        tp.setMinute(minute);
+        final android.app.Dialog d = planFlowShow(root);
+        TextView cancel = root.findViewById(R.id.wheel_time_cancel);
+        TextView ok = root.findViewById(R.id.wheel_time_ok);
+        Runnable wheelBack = () -> {
+            if (onCancel != null) {
+                onCancel.run();
+            }
+        };
+        cancel.setOnClickListener(v -> wheelBack.run());
+        ok.setOnClickListener(v -> {
+            int h = tp.getHour();
+            int m = tp.getMinute();
+            if (onSet != null) {
+                onSet.accept(h, m);
+            }
+        });
+        planFlowBack = wheelBack;
+    }
+
+    private void pickPlanCfgFreezeClock(final Runnable refresh, final Runnable onClosed) {
+        // 未设置过时，滚轮默认停在当前时间
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        int h0 = planCfgFreezeSet ? planCfgFH : now.get(java.util.Calendar.HOUR_OF_DAY);
+        int m0 = planCfgFreezeSet ? planCfgFM : now.get(java.util.Calendar.MINUTE);
+        showWheelTimeDialog("先选冻结时间", h0, m0, (h, m) -> {
+            planCfgFH = h;
+            planCfgFM = m;
+            planCfgFreezeSet = true;
+            if (refresh != null) {
+                refresh.run();
+            }
+            pickPlanCfgUnfreezeTime(refresh, onClosed);
+        }, onClosed);
+    }
+
+    private void pickPlanCfgUnfreezeTime(final Runnable refresh, final Runnable onClosed) {
+        // 仅一次也不需要选日期：直接进滚轮选解冻时间
+        pickPlanCfgUnfreezeClock(refresh, onClosed);
+    }
+
+    private void pickPlanCfgUnfreezeClock(final Runnable refresh, final Runnable onClosed) {
+        // 未设置过时，滚轮默认停在当前时间
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        int h0 = planCfgUnfreezeSet ? planCfgUH : now.get(java.util.Calendar.HOUR_OF_DAY);
+        int m0 = planCfgUnfreezeSet ? planCfgUM : now.get(java.util.Calendar.MINUTE);
+        showWheelTimeDialog("解冻时间", h0, m0, (h, m) -> {
+            planCfgUH = h;
+            planCfgUM = m;
+            planCfgUnfreezeSet = true;
+            if (refresh != null) {
+                refresh.run();
+            }
+            if (onClosed != null) {
+                onClosed.run();
+            }
+        }, () -> {
+            // 解冻时间的「返回」回到冻结时间选择页
+            pickPlanCfgFreezeClock(refresh, onClosed);
+        });
+    }
+
+    private void showPlanListDialog() {
+        final java.util.List<com.jin.freeze.core.PlanStore.Plan> plans =
+                com.jin.freeze.core.PlanStore.load(this);
+        String[] items = new String[plans.size()];
+        for (int i = 0; i < plans.size(); i++) {
+            items[i] = planTitle(plans.get(i));
+        }
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("按标签定时")
+                .setItems(items, (dlg, which) -> {
+                    if (which >= 0 && which < plans.size()) {
+                        showPlanItemMenu(plans.get(which));
+                    }
+                })
+                .setPositiveButton("新增计划", (dlg, w) -> {
+                    planDraft = new com.jin.freeze.core.PlanStore.Plan();
+                    planDraft.id = newPlanId();
+                    planDraft.target = com.jin.freeze.core.PlanStore.TARGET_TAGS;
+                    askPlanAction();
+                })
+                .setNegativeButton("关闭", null)
+                .create();
+        d.show();
+        Ui.roundAlertDialog(d);
+    }
+
+    private void showPlanItemMenu(final com.jin.freeze.core.PlanStore.Plan p) {
+        String[] ops = {"编辑", p.enabled ? "停用" : "启用", "删除"};
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle(planTitle(p))
+                .setItems(ops, (dlg, which) -> {
+                    if (which == 0) {
+                        planDraft = clonePlan(p);
+                        askPlanAction();
+                    } else if (which == 1) {
+                        java.util.List<com.jin.freeze.core.PlanStore.Plan> all =
+                                com.jin.freeze.core.PlanStore.load(this);
+                        for (com.jin.freeze.core.PlanStore.Plan q : all) {
+                            if (q.id != null && q.id.equals(p.id)) {
+                                q.enabled = !p.enabled;
+                            }
+                        }
+                        com.jin.freeze.core.PlanStore.save(this, all);
+                        afterPlanChanged();
+                        showPlanListDialog();
+                    } else if (which == 2) {
+                        AlertDialog sure = new AlertDialog.Builder(this)
+                                .setMessage("删除这条计划？")
+                                .setPositiveButton("删除", (d2, w2) -> {
+                                    java.util.List<com.jin.freeze.core.PlanStore.Plan> all =
+                                            com.jin.freeze.core.PlanStore.load(this);
+                                    java.util.List<com.jin.freeze.core.PlanStore.Plan> next =
+                                            new ArrayList<>();
+                                    for (com.jin.freeze.core.PlanStore.Plan q : all) {
+                                        if (q.id == null || !q.id.equals(p.id)) {
+                                            next.add(q);
+                                        }
+                                    }
+                                    com.jin.freeze.core.PlanStore.save(this, next);
+                                    afterPlanChanged();
+                                    showPlanListDialog();
+                                })
+                                .setNegativeButton("取消", null)
+                                .create();
+                        sure.show();
+                        Ui.roundAlertDialog(sure);
+                    }
+                })
+                .setNegativeButton("返回", (dlg, w) -> showPlanListDialog())
+                .create();
+        d.show();
+        Ui.roundAlertDialog(d);
+    }
+
+    private void askPlanAction() {
+        if (planDraft == null) {
+            planDraft = new com.jin.freeze.core.PlanStore.Plan();
+            planDraft.id = newPlanId();
+        }
+        String[] items = {"冻结（停用 / 暂停）", "解冻（恢复）"};
+        int cur = planDraft.isFreeze() ? 0 : 1;
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("计划动作")
+                .setSingleChoiceItems(items, cur, (dlg, which) -> {
+                    dlg.dismiss();
+                    planDraft.action = which == 0
+                            ? com.jin.freeze.core.PlanStore.ACTION_FREEZE
+                            : com.jin.freeze.core.PlanStore.ACTION_UNFREEZE;
+                    // 按标签定时：跳过目标类型选择，直接选标签
+                    planDraft.target = com.jin.freeze.core.PlanStore.TARGET_TAGS;
+                    planDraft.apps = new ArrayList<>();
+                    askPlanTags();
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        d.show();
+        Ui.roundAlertDialog(d);
+    }
+
+    private void askPlanTarget() {
+        String[] items = {"按应用选择", "按标签选择"};
+        int cur = planDraft.byTags() ? 1 : 0;
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("计划目标")
+                .setSingleChoiceItems(items, cur, (dlg, which) -> {
+                    dlg.dismiss();
+                    if (which == 0) {
+                        planDraft.target = com.jin.freeze.core.PlanStore.TARGET_APPS;
+                        planDraft.tags = new ArrayList<>();
+                        Intent it = new Intent(this, AppFreezeActivity.class);
+                        it.putExtra(AppFreezeActivity.EXTRA_PICK, true);
+                        it.putExtra(AppFreezeActivity.EXTRA_PICK_SYSTEM, true);
+                        planAppPicker.launch(it);
+                    } else {
+                        planDraft.target = com.jin.freeze.core.PlanStore.TARGET_TAGS;
+                        planDraft.apps = new ArrayList<>();
+                        askPlanTags();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        d.show();
+        Ui.roundAlertDialog(d);
+    }
+
+    private void askPlanTags() {
+        final java.util.List<com.jin.freeze.core.SwipeFreeze.Tag> tags =
+                com.jin.freeze.core.SwipeFreeze.allTags(this);
+        if (tags.isEmpty()) {
+            toast("还没有标签，先在设置里给应用打标签");
+            return;
+        }
+        final String[] names = new String[tags.size()];
+        final boolean[] checked = new boolean[tags.size()];
+        for (int i = 0; i < tags.size(); i++) {
+            names[i] = tags.get(i).name;
+            checked[i] = planDraft.tags != null && planDraft.tags.contains(tags.get(i).id);
+        }
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("选择标签（至少一个）")
+                .setMultiChoiceItems(names, checked, (dlg, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("确定", (dlg, w) -> {
+                    ArrayList<String> picked = new ArrayList<>();
+                    for (int i = 0; i < tags.size(); i++) {
+                        if (checked[i]) {
+                            picked.add(tags.get(i).id);
+                        }
+                    }
+                    if (picked.isEmpty()) {
+                        toast("至少选一个标签");
+                        askPlanTags();
+                        return;
+                    }
+                    planDraft.tags = picked;
+                    askPlanRepeat();
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        d.show();
+        Ui.roundAlertDialog(d);
+    }
+
+    private void askPlanRepeat() {
+        String[] items = {"单次（指定日期与时间）", "每天", "工作日（周一至周五）",
+                "周末（周六、周日）", "每周自定义（勾选星期几）"};
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("重复周期")
+                .setItems(items, (dlg, which) -> {
+                    if (which == 0) {
+                        planDraft.repeat = com.jin.freeze.core.PlanStore.REPEAT_ONCE;
+                        askPlanDate();
+                    } else if (which == 1) {
+                        planDraft.repeat = com.jin.freeze.core.PlanStore.REPEAT_DAILY;
+                        askPlanTime();
+                    } else if (which == 2) {
+                        planDraft.repeat = com.jin.freeze.core.PlanStore.REPEAT_WEEKLY;
+                        planDraft.weekdays = com.jin.freeze.core.PlanStore.WD_WORKDAY;
+                        askPlanTime();
+                    } else if (which == 3) {
+                        planDraft.repeat = com.jin.freeze.core.PlanStore.REPEAT_WEEKLY;
+                        planDraft.weekdays = com.jin.freeze.core.PlanStore.WD_WEEKEND;
+                        askPlanTime();
+                    } else {
+                        planDraft.repeat = com.jin.freeze.core.PlanStore.REPEAT_WEEKLY;
+                        askCustomWeekdays();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        d.show();
+        Ui.roundAlertDialog(d);
+    }
+
+    private void askCustomWeekdays() {
+        final String[] names = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
+        final int[] bits = {
+                com.jin.freeze.core.PlanStore.WD_MON,
+                com.jin.freeze.core.PlanStore.WD_TUE,
+                com.jin.freeze.core.PlanStore.WD_WED,
+                com.jin.freeze.core.PlanStore.WD_THU,
+                com.jin.freeze.core.PlanStore.WD_FRI,
+                com.jin.freeze.core.PlanStore.WD_SAT,
+                com.jin.freeze.core.PlanStore.WD_SUN
+        };
+        final boolean[] checked = new boolean[7];
+        int mask = planDraft.weekdays & 0x7F;
+        if (mask == 0) {
+            mask = com.jin.freeze.core.PlanStore.WD_WORKDAY;
+        }
+        for (int i = 0; i < 7; i++) {
+            checked[i] = (mask & bits[i]) != 0;
+        }
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("每周（至少勾一天）")
+                .setMultiChoiceItems(names, checked, (dlg, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("确定", (dlg, w) -> {
+                    int m = 0;
+                    for (int i = 0; i < 7; i++) {
+                        if (checked[i]) {
+                            m |= bits[i];
+                        }
+                    }
+                    if (m == 0) {
+                        toast("至少勾选一天");
+                        askCustomWeekdays();
+                        return;
+                    }
+                    planDraft.weekdays = m;
+                    askPlanTime();
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        d.show();
+        Ui.roundAlertDialog(d);
+    }
+
+    private void askPlanDate() {
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        int y = planDraft.year > 0 ? planDraft.year : now.get(java.util.Calendar.YEAR);
+        int mo = planDraft.year > 0 ? planDraft.month : now.get(java.util.Calendar.MONTH) + 1;
+        int da = planDraft.year > 0 ? planDraft.day : now.get(java.util.Calendar.DAY_OF_MONTH);
+        android.app.DatePickerDialog dp = new android.app.DatePickerDialog(this,
+                (view, year, month, dayOfMonth) -> {
+                    planDraft.year = year;
+                    planDraft.month = month + 1;
+                    planDraft.day = dayOfMonth;
+                    askPlanTime();
+                }, y, Math.max(0, mo - 1), da);
+        dp.show();
+    }
+
+    private void askPlanTime() {
+        android.app.TimePickerDialog tp = new android.app.TimePickerDialog(this,
+                (view, hourOfDay, minute) -> {
+                    planDraft.hour = hourOfDay;
+                    planDraft.minute = minute;
+                    savePlanDraft();
+                }, planDraft.hour, planDraft.minute, true);
+        tp.show();
+    }
+
+    private void savePlanDraft() {
+        if (planDraft == null) {
+            return;
+        }
+        if (planDraft.byTags()) {
+            if (planDraft.tags == null || planDraft.tags.isEmpty()) {
+                toast("至少选一个标签");
+                return;
+            }
+        } else if (planDraft.apps == null || planDraft.apps.isEmpty()) {
+            toast("至少选一个应用");
+            return;
+        }
+        if (planDraft.id == null || planDraft.id.isEmpty()) {
+            planDraft.id = newPlanId();
+        }
+        if (planDraft.repeat == null) {
+            planDraft.repeat = com.jin.freeze.core.PlanStore.REPEAT_DAILY;
+        }
+        java.util.List<com.jin.freeze.core.PlanStore.Plan> all =
+                com.jin.freeze.core.PlanStore.load(this);
+        boolean replaced = false;
+        for (int i = 0; i < all.size(); i++) {
+            if (all.get(i).id != null && all.get(i).id.equals(planDraft.id)) {
+                all.set(i, planDraft);
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) {
+            all.add(planDraft);
+        }
+        com.jin.freeze.core.PlanStore.save(this, all);
+        toast("计划已保存");
+        planDraft = null;
+        afterPlanChanged();
+        showTagPlanRecordListDialog();
+    }
 }
+

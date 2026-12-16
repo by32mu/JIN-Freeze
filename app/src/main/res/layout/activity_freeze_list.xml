@@ -200,6 +200,18 @@
         <!-- /header_card：典藏卡片到此结束，下半部分（列表 / 底栏）保持默认 -->
         </LinearLayout>
 
+        <!-- 计划任务：首页「计划已开启 / 未激活」提示（先占位，样式位置后续美化） -->
+        <TextView
+            android:id="@+id/plan_badge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/count"
             android:layout_width="match_parent"

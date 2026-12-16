@@ -87,6 +87,73 @@ public final class JinHookConfig {
         final boolean launcherShow;
         /** 主副应用关联：主键 → 副键。启动主应用时副应用一起解冻。 */
         final Map<String, List<String>> pairs;
+        /** 计划任务（定时冻结/定时解冻）：由 ScheduleHook 读取并排系统闹钟。 */
+        final List<PlanSched> plans;
+
+        /** 一条计划任务（与 App 侧 PlanStore 的 hookJson 字段一致）。 */
+        public static final class PlanSched {
+            public String id = "";
+            /** freeze / unfreeze */
+            public String action = "freeze";
+            /** apps / tags */
+            public String target = "apps";
+            public List<String> apps = new ArrayList<>();
+            public List<String> tags = new ArrayList<>();
+            /** once / daily / weekly */
+            public String repeat = "daily";
+            public int hour = 8;
+            public int minute = 0;
+            public int year = 0;
+            public int month = 1;
+            public int day = 1;
+            public int weekdays = 31;
+            public boolean enabled = true;
+
+            public boolean isFreeze() {
+                return "freeze".equals(action);
+            }
+
+            /** 严格大于 now 的下一次触发时刻（毫秒）；单次已过期返回 -1。 */
+            public long nextFire(long now) {
+                java.util.Calendar at = java.util.Calendar.getInstance();
+                at.setTimeInMillis(now);
+                if ("once".equals(repeat)) {
+                    java.util.Calendar t = java.util.Calendar.getInstance();
+                    t.clear();
+                    t.set(Math.max(1970, year), Math.max(1, month) - 1, Math.max(1, day),
+                            hour, minute, 0);
+                    long ts = t.getTimeInMillis();
+                    return ts > now ? ts : -1L;
+                }
+                at.set(java.util.Calendar.HOUR_OF_DAY, hour);
+                at.set(java.util.Calendar.MINUTE, minute);
+                at.set(java.util.Calendar.SECOND, 0);
+                at.set(java.util.Calendar.MILLISECOND, 0);
+                if ("daily".equals(repeat)) {
+                    if (at.getTimeInMillis() <= now) {
+                        at.add(java.util.Calendar.DAY_OF_MONTH, 1);
+                    }
+                    return at.getTimeInMillis();
+                }
+                int mask = weekdays & 0x7F;
+                if (mask == 0) {
+                    mask = 31;
+                }
+                for (int i = 0; i <= 7; i++) {
+                    java.util.Calendar cand = (java.util.Calendar) at.clone();
+                    cand.add(java.util.Calendar.DAY_OF_MONTH, i);
+                    if (cand.getTimeInMillis() <= now) {
+                        continue;
+                    }
+                    int dow = cand.get(java.util.Calendar.DAY_OF_WEEK);
+                    int bit = dow == java.util.Calendar.SUNDAY ? 64 : (1 << (dow - java.util.Calendar.MONDAY));
+                    if ((mask & bit) != 0) {
+                        return cand.getTimeInMillis();
+                    }
+                }
+                return -1L;
+            }
+        }
 
         Snapshot(boolean enabled, boolean lockEnabled, int lockDelaySeconds,
                  Set<String> packages, Map<String, Set<String>> tags,
@@ -99,7 +166,9 @@ public final class JinHookConfig {
                  Set<String> tombSystem, String tombMode,
                  boolean protectCharging, boolean protectNotify, boolean launcherShow,
                  Map<String, List<String>> pairs,
-                 boolean shortcutThaw, int shortcutRefreeze) {
+                 boolean shortcutThaw, int shortcutRefreeze,
+                 List<PlanSched> plans) {
+            this.plans = plans == null ? new ArrayList<PlanSched>() : plans;
             this.enabled = enabled;
             this.lockEnabled = lockEnabled;
             this.lockDelaySeconds = lockDelaySeconds;
@@ -571,6 +640,54 @@ public final class JinHookConfig {
                 }
             }
         }
+        // 计划任务（定时冻结/定时解冻）
+        List<Snapshot.PlanSched> plans = new ArrayList<>();
+        JSONArray plansArr = root.optJSONArray("plans");
+        if (plansArr != null) {
+            for (int i = 0; i < plansArr.length(); i++) {
+                JSONObject po = plansArr.optJSONObject(i);
+                if (po == null) {
+                    continue;
+                }
+                Snapshot.PlanSched ps = new Snapshot.PlanSched();
+                ps.id = po.optString("id", "");
+                ps.action = "unfreeze".equals(po.optString("action", "")) ? "unfreeze" : "freeze";
+                ps.target = "tags".equals(po.optString("target", "")) ? "tags" : "apps";
+                JSONArray pa = po.optJSONArray("apps");
+                if (pa != null) {
+                    for (int j = 0; j < pa.length(); j++) {
+                        String k = pa.optString(j, "").trim();
+                        if (!k.isEmpty() && !ps.apps.contains(k)) {
+                            ps.apps.add(k);
+                        }
+                    }
+                }
+                JSONArray pt = po.optJSONArray("tags");
+                if (pt != null) {
+                    for (int j = 0; j < pt.length(); j++) {
+                        String k = pt.optString(j, "").trim();
+                        if (!k.isEmpty() && !ps.tags.contains(k)) {
+                            ps.tags.add(k);
+                        }
+                    }
+                }
+                ps.repeat = po.optString("repeat", "daily");
+                if (!"once".equals(ps.repeat) && !"weekly".equals(ps.repeat)) {
+                    ps.repeat = "daily";
+                }
+                ps.hour = Math.max(0, Math.min(23, po.optInt("h", 8)));
+                ps.minute = Math.max(0, Math.min(59, po.optInt("m", 0)));
+                ps.year = po.optInt("y", 0);
+                ps.month = Math.max(1, Math.min(12, po.optInt("mo", 1)));
+                ps.day = Math.max(1, Math.min(31, po.optInt("d", 1)));
+                ps.weekdays = po.optInt("wd", 31) & 0x7F;
+                if (ps.weekdays == 0) {
+                    ps.weekdays = 31;
+                }
+                ps.enabled = po.optBoolean("enabled", true);
+                plans.add(ps);
+            }
+        }
         return new Snapshot(enabled, lockEnabled, lockDelaySeconds,
                 Collections.unmodifiableSet(packages),
                 Collections.unmodifiableMap(tags), Collections.unmodifiableMap(labels),
@@ -583,7 +700,49 @@ public final class JinHookConfig {
                 root.optBoolean("protect_charging", false),
                 root.optBoolean("protect_notify", false),
                 root.optBoolean("launcher_show", false),
-                Collections.unmodifiableMap(pairs), shortcutThaw, shortcutRefreeze);
+                Collections.unmodifiableMap(pairs), shortcutThaw, shortcutRefreeze,
+                plans);
+    }
+
+    /**
+     * 计划任务的目标实例：按应用直接解析实例键；按标签与配置里的 tags 映射取交集。
+     */
+    static List<Instance> planTargets(Snapshot snap, Snapshot.PlanSched p) {
+        List<Instance> out = new ArrayList<>();
+        if (snap == null || p == null) {
+            return out;
+        }
+        if ("tags".equals(p.target)) {
+            if (p.tags == null || p.tags.isEmpty()) {
+                return out;
+            }
+            Set<String> want = new HashSet<>(p.tags);
+            for (String key : snap.packages) {
+                Set<String> appTags = snap.tags.get(key);
+                if (appTags == null) {
+                    continue;
+                }
+                boolean hit = false;
+                for (String t : want) {
+                    if (appTags.contains(t)) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if (hit) {
+                    out.add(parseInstance(key));
+                }
+            }
+        } else if (p.apps != null) {
+            Set<String> seen = new HashSet<>();
+            for (String key : p.apps) {
+                if (key == null || key.trim().isEmpty() || !seen.add(key.trim())) {
+                    continue;
+                }
+                out.add(parseInstance(key.trim()));
+            }
+        }
+        return out;
     }
 
     /** 消除启动白底开关：配置里显式打开才生效，默认关、完全走系统默认。 */

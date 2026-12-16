@@ -1,0 +1,227 @@
+package com.jin.freeze.core;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import com.jin.freeze.JinApp;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.HashSet;
+import java.util.Set;
+
+/**
+ * Root（极速）通道：用 root 身份通过 app_process 拉起常驻的 uid=0 守护进程
+ * （{@link com.jin.freeze.lite.RootFastDaemon}），配置与状态放 /data/system/jin_fast。
+ *
+ * 计划任务由守护进程每秒 tick 自己执行，不依赖凚 App 存活；
+ * 与 Shizuku 侧的 jin_lite 守护同一套实现，只是身份从 shell 换成 root。
+ */
+public final class RootFastLite {
+
+    private static final String DIR = "/data/system/jin_fast";
+    private static final String CONFIG = DIR + "/config.json";
+    private static final String STATUS = DIR + "/status.txt";
+    private static final String VERSION = DIR + "/version";
+    private static final String PREFS = "freeze_list";
+    private static final String KEY_KEEP_ICON = "keep_launcher_icon";
+    /** Root极速自己的划卡 / 锁屏 / 回后台开关：与 LSPosed 开关分开，避免隐藏 LSPosed 时把 Root极速一起关掉。 */
+    private static final String KEY_SWIPE = "root_fast_swipe_enabled";
+    private static final String KEY_LOCK = "root_fast_lock_enabled";
+    private static final String KEY_BG = "root_fast_bg_enabled";
+
+    private RootFastLite() {
+    }
+
+    /** Root极速划卡冻结开关；首次读取时从旧的共用配置继承一次，之后互不影响。 */
+    public static boolean swipeEnabled(Context context) {
+        return getBool(context, KEY_SWIPE, SwipeFreeze.enabled(context));
+    }
+
+    public static void setSwipeEnabled(Context context, boolean on) {
+        prefs(context).edit().putBoolean(KEY_SWIPE, on).apply();
+    }
+
+    /** Root极速锁屏冻结开关；首次读取时从旧的共用配置继承一次。 */
+    public static boolean lockEnabled(Context context) {
+        return getBool(context, KEY_LOCK, SwipeFreeze.lockEnabled(context));
+    }
+
+    public static void setLockEnabled(Context context, boolean on) {
+        prefs(context).edit().putBoolean(KEY_LOCK, on).apply();
+    }
+
+    /** Root极速回后台冻结开关；首次读取时从旧的共用配置继承一次。 */
+    public static boolean bgEnabled(Context context) {
+        return getBool(context, KEY_BG, SwipeFreeze.bgFreezeEnabled(context));
+    }
+
+    public static void setBgEnabled(Context context, boolean on) {
+        prefs(context).edit().putBoolean(KEY_BG, on).apply();
+    }
+
+    private static boolean getBool(Context context, String key, boolean legacyValue) {
+        SharedPreferences sp = prefs(context);
+        if (sp.contains(key)) {
+            return sp.getBoolean(key, false);
+        }
+        sp.edit().putBoolean(key, legacyValue).apply();
+        return legacyValue;
+    }
+
+    /** 异步把当前计划/配置推给 root 守护并确保它在跑（可在主线程调用）。 */
+    public static void syncAsync(final Context context) {
+        if (context == null) {
+            return;
+        }
+        final Context app = context.getApplicationContext();
+        JinApp.IO.execute(() -> syncBlocking(app));
+    }
+
+    /** 在 IO 线程调用：写配置 + 拉起/复用 root 守护。 */
+    public static synchronized boolean syncBlocking(Context app) {
+        if (app == null) {
+            return false;
+        }
+        try {
+            JSONObject root = new JSONObject();
+            Set<String> white = Whitelist.enabled(app)
+                    ? prefs(app).getStringSet("freeze_whitelist", null) : null;
+            Set<String> whitelist = white == null ? new HashSet<>() : new HashSet<>(white);
+            whitelist.add(app.getPackageName());
+            Set<String> hidden = HideSupport.hiddenIntentKeys(app);
+            // 划卡 / 锁屏 / 回后台冻结：与 LSPosed 同一份开关和标签配置，
+            // 由 root 守护进程独立监听任务栈/屏幕状态执行，凚不在后台也能生效
+            Set<String> swipe = SwipeFreeze.packagesForTags(app, SwipeFreeze.selectedTags(app));
+            Set<String> lock = SwipeFreeze.packagesForTags(app, SwipeFreeze.lockSelectedTags(app));
+            Set<String> bg = SwipeFreeze.packagesForTags(app, SwipeFreeze.bgSelectedTags(app));
+            boolean swipeOn = swipeEnabled(app);
+            boolean lockOn = lockEnabled(app);
+            boolean bgOn = bgEnabled(app);
+            int delay = SwipeFreeze.lockDelaySeconds(app);
+            int bgDelay = SwipeFreeze.bgDelaySeconds(app);
+            boolean suspend = SwipeFreeze.keepLauncherIcon(app);
+            root.put("swipe", new JSONArray(swipe));
+            root.put("lock", new JSONArray(lock));
+            root.put("bg", new JSONArray(bg));
+            root.put("white", new JSONArray(whitelist));
+            root.put("hidden", new JSONArray(hidden));
+            root.put("swipeOn", swipeOn);
+            root.put("lockOn", lockOn);
+            root.put("bgOn", bgOn);
+            root.put("delay", delay);
+            root.put("bgDelay", bgDelay);
+            root.put("suspend", suspend);
+            root.put("protectCharging", FreezeProtect.chargingEnabled(app));
+            root.put("protectNotify", FreezeProtect.notifyEnabled(app));
+            root.put("plans", PlanStore.liteJson(app));
+            String b64 = android.util.Base64.encodeToString(
+                    root.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
+            PrivShell.exec("mkdir -p " + DIR + " && echo " + b64
+                    + " | base64 -d > " + CONFIG, 8);
+            if (!PlanStore.hasEnabled(app)) {
+                stopBlocking();
+                return true;
+            }
+            ensureDaemon(app, 0);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static void ensureDaemon(Context app, int attempt) {
+        try {
+            final String vc = String.valueOf(serviceVersion(app));
+            if (daemonRunning()) {
+                PrivShell.Result v = PrivShell.exec(
+                        "cat " + VERSION + " 2>/dev/null", 4);
+                if (v.out != null && vc.equals(v.out.trim()) && statusFresh()) {
+                    return;
+                }
+                stopDaemon();
+            }
+            String apk = app.getPackageCodePath();
+            // setsid + nohup + &：脱离 App 会话，凚被划掉/杀进程后守护仍在
+            String cmd = "mkdir -p " + DIR
+                    + "; echo " + vc + " > " + VERSION
+                    + "; CLASSPATH=" + apk
+                    + " setsid nohup app_process /system/bin --nice-name=jin_fast"
+                    + " com.jin.freeze.lite.RootFastDaemon >/dev/null 2>&1 &";
+            PrivShell.exec(cmd, 8);
+            if (attempt < 2) {
+                try {
+                    Thread.sleep(800L);
+                } catch (InterruptedException ignored) {
+                }
+                if (!daemonRunning()) {
+                    ensureDaemon(app, attempt + 1);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean daemonRunning() {
+        PrivShell.Result r = PrivShell.exec(
+                "if pgrep -f 'jin_fas[t]' >/dev/null 2>&1; then echo yes; fi", 5);
+        return r.out != null && r.out.contains("yes");
+    }
+
+    private static boolean statusFresh() {
+        PrivShell.Result r = PrivShell.exec(
+                "stat -c %Y " + STATUS + " 2>/dev/null", 4);
+        try {
+            long ts = Long.parseLong(r.out == null ? "" : r.out.trim());
+            return System.currentTimeMillis() / 1000 - ts <= 15;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static void stopBlocking() {
+        // 用 su 直接收尾：切到 Shizuku/其它通道后 PrivShell 已不走 root，不能借它停守护
+        Process p = null;
+        try {
+            p = new ProcessBuilder("su", "-c",
+                    "pkill -f 'jin_fas[t]'; rm -f " + STATUS).redirectErrorStream(true).start();
+            p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Throwable ignored) {
+        } finally {
+            if (p != null) {
+                p.destroy();
+            }
+        }
+    }
+
+    /** 切出 Root（极速）时调用：停掉守护，避免旧计划继续在后台执行。 */
+    public static void stopAsync() {
+        JinApp.IO.execute(RootFastLite::stopBlocking);
+    }
+
+    public static void stopDaemon() {
+        stopBlocking();
+    }
+
+    private static int versionCode(Context app) {
+        try {
+            return app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionCode;
+        } catch (Throwable t) {
+            return 1;
+        }
+    }
+
+    private static int serviceVersion(Context app) {
+        try {
+            long stamp = new java.io.File(app.getPackageCodePath()).lastModified() / 60000L;
+            return versionCode(app) * 1000 + (int) (stamp % 1000);
+        } catch (Throwable t) {
+            return versionCode(app);
+        }
+    }
+
+    private static android.content.SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+}

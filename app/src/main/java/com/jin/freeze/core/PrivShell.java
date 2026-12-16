@@ -129,7 +129,7 @@ public final class PrivShell {
             }
             detecting = true;
             try {
-                if (AuthMode.ROOT.equals(pref)) {
+                if (AuthMode.ROOT.equals(pref) || AuthMode.ROOT_FAST.equals(pref)) {
                     cached = detectRootOnly();
                 } else if (AuthMode.SHIZUKU.equals(pref)) {
                     cached = detectShizukuOnly();
@@ -151,6 +151,7 @@ public final class PrivShell {
         Result r = runLocal(new String[]{"su", "-c", "id"}, 8);
         last = r;
         if (rootOk(r)) {
+            // 自动授权里的 Root 后端就是 Root极速；这里不改用户的授权偏好，仍保持「自动」
             return Mode.ROOT;
         }
         if (shizukuGranted()) {
@@ -263,6 +264,9 @@ public final class PrivShell {
         String pref = AuthMode.get();
         if (AuthMode.ROOT.equals(pref)) {
             return "Root";
+        }
+        if (AuthMode.ROOT_FAST.equals(pref)) {
+            return "Root极速";
         }
         if (AuthMode.SHIZUKU.equals(pref)) {
             return "Shizuku";
@@ -469,3 +473,5 @@ public final class PrivShell {
         }
     }
 }
+
+
