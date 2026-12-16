@@ -120,7 +120,9 @@ public final class RootFastLite {
                     root.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
             PrivShell.exec("mkdir -p " + DIR + " && echo " + b64
                     + " | base64 -d > " + CONFIG, 8);
-            if (!PlanStore.hasEnabled(app)) {
+            // 只要还有任一 RootFlash 功能开着（计划任务 / 划卡 / 锁屏 / 回后台），守护就必须常驻：
+            // 划卡、锁屏、回后台不依赖计划任务，不能因为「没有启用的计划」就把守护停掉。
+            if (!PlanStore.hasEnabled(app) && !swipeOn && !lockOn && !bgOn) {
                 stopBlocking();
                 return true;
             }

@@ -657,6 +657,10 @@ public class FreezeListActivity extends BaseActivity {
                 return;
             }
             lsposedAlive = true;
+            // LSPosed 已激活：划卡 / 锁屏 / 后台定时 / 定时任务不再隐藏（即使当前是 RootFlash 通道）
+            if (lspHiddenBody != null) {
+                lspHiddenBody.setVisibility(View.VISIBLE);
+            }
             // 模块会把「预启动底板是否已透明化」一起带回来：缓存下来给下次冷启动判断，
             // 本次若正盖着遮罩，说明没必要了，立刻回到设置的透明度
             boolean fixed = intent.getBooleanExtra(SwipeFreeze.EXTRA_PRESTARTUP_FIXED, false);
@@ -9407,7 +9411,9 @@ public class FreezeListActivity extends BaseActivity {
             SwipeFreeze.setBgFreezeEnabled(this, false);
             SwipeFreeze.syncAsync(this);
             if (lspHiddenBody != null) {
-                lspHiddenBody.setVisibility(View.GONE);
+                // 只有 LSPosed 未激活且是 RootFlash 特权时才隐藏；LSPosed 已激活则保持显示
+                lspHiddenBody.setVisibility(Boolean.TRUE.equals(lsposedAlive)
+                        ? View.VISIBLE : View.GONE);
             }
         }
     }
@@ -20737,7 +20743,8 @@ public class FreezeListActivity extends BaseActivity {
         final TextView lspStatus = (TextView) lspStatusRow.getChildAt(1);
         lspStatus.setText("服务：读取中…");
         lspBody.addView(lspStatusRow);
-        // 划卡 / 锁屏 / 后台定时默认隐藏：长按「LSPosed特权」标题才显示；隐藏时不展开这些 LSPosed 开关
+        // 仅 LSPosed 特权存在时（非 RootFlash 通道）默认直接显示，不受长按隐藏限制；
+        // 只有 RootFlash 通道激活时才默认隐藏、长按「LSPosed特权」标题显示
         lspHiddenBody = new LinearLayout(this);
         lspHiddenBody.setOrientation(LinearLayout.VERTICAL);
         lspHiddenBody.setVisibility(View.GONE);
@@ -20745,6 +20752,17 @@ public class FreezeListActivity extends BaseActivity {
         lspHead.setOnLongClickListener(v -> {
             if (lspBody.getVisibility() != View.VISIBLE) {
                 lspHead.performClick();
+            }
+            boolean lspOn = Boolean.TRUE.equals(lsposedAlive);
+            if (com.jin.freeze.core.PlanStore.channel(this)
+                    != com.jin.freeze.core.PlanStore.CH_ROOT_FAST || lspOn) {
+                // 只有「LSPosed 未激活且当前是 RootFlash 特权」才允许隐藏这些项；
+                // 仅 LSPosed 特权 / LSPosed 已激活时，划卡 / 锁屏 / 后台定时 / 定时任务保持显示
+                lspHiddenBody.setVisibility(View.VISIBLE);
+                toast(lspOn
+                        ? "LSPosed 已激活，划卡 / 锁屏 / 后台定时 / 定时任务保持显示"
+                        : "仅 LSPosed 特权，划卡 / 锁屏 / 后台定时 / 定时任务保持显示");
+                return true;
             }
             boolean show = lspHiddenBody.getVisibility() != View.VISIBLE;
             if (!show) {
@@ -20962,6 +20980,12 @@ public class FreezeListActivity extends BaseActivity {
                 setStatusDotColor(lspStatusDot, active ? DOT_GREEN : DOT_RED);
                 lspStatus.setText(active ? "服务运行中"
                         : "服务未运行：需在 LSPosed 里启用凚并重启");
+                if (lspHiddenBody != null) {
+                    // 只有 LSPosed 未激活且当前挂着 RootFlash 特权区块时才隐藏这几项
+                    boolean rootFast = rootFastSectionHead != null
+                            && rootFastSectionHead.getParent() != null;
+                    lspHiddenBody.setVisibility(rootFast && !active ? View.GONE : View.VISIBLE);
+                }
             });
         });
         // 消除启动白底：不再限制机型，弹窗里提示仅在 HyperOS4 验证过
@@ -22256,6 +22280,12 @@ public class FreezeListActivity extends BaseActivity {
                 mountCached(box, lspSectionBody);
                 okPermViews.add(lspSectionHead);
                 okPermViews.add(lspSectionBody);
+                // 只有「LSPosed 未激活且当前是 RootFlash 特权」才默认隐藏；其余情况（仅 LSPosed 特权 / LSPosed 已激活）
+                // 划卡 / 锁屏 / 后台定时 / 定时任务直接显示
+                if (lspHiddenBody != null) {
+                    boolean lspOn = Boolean.TRUE.equals(lsposedAlive);
+                    lspHiddenBody.setVisibility(rootFastMounted && !lspOn ? View.GONE : View.VISIBLE);
+                }
             }
             // Shizuku 特权排在 LSPosed 特权之后（登记顺序决定 okArrangeAccordion 的重排结果）
             if (szSectionHead != null && szSectionBody != null) {
@@ -22265,7 +22295,7 @@ public class FreezeListActivity extends BaseActivity {
                 okPermViews.add(szSectionHead);
                 okPermViews.add(szSectionBody);
             }
-            // 定时计划放入对应特权区块：RootFlash / Shizuku 放正文；LSPosed 跟随后长按隐藏项一起显隐
+            // 定时计划放入对应特权区块：RootFlash / Shizuku 放正文；仅 LSPosed 时放 LSPosed 显式显示区
             if (layoutPlanRow != null) {
                 android.view.ViewGroup planParent = (android.view.ViewGroup) layoutPlanRow.getParent();
                 if (planParent != null) {
@@ -22273,11 +22303,11 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 android.view.ViewGroup planTarget = null;
                 int planIndex = -1;
-                if (lspMounted && lspHiddenBody != null) {
-                    planTarget = lspHiddenBody;
-                    planIndex = 0;
-                } else if (rootFastMounted) {
+                if (rootFastMounted) {
                     planTarget = rootFastSectionBody;
+                    planIndex = 0;
+                } else if (lspMounted && lspHiddenBody != null) {
+                    planTarget = lspHiddenBody;
                     planIndex = 0;
                 } else if (szMounted) {
                     planTarget = szSectionBody;
@@ -30782,7 +30812,7 @@ public class FreezeListActivity extends BaseActivity {
                 + "· 隐藏应用：Root、Dhizuku、Shizuku(root) 支持，仍可在列表取消隐藏；\n"
                 + "· 隐私保护：进入凚需验证，可设 0-5 分钟免验证，快捷方式免验证；\n"
                 + "【自动化】\n"
-                + "· Shizuku/Dhizuku特权：划卡/锁屏/回后台定时自动冻结/暂停，LSPosed 支持隐藏；\n"
+                + "· Shizuku/RootFlash特权：划卡/锁屏/回后台定时/定时冻结/自动冻结/暂停；\n"
                 + "· 即停 Lite（Beta）：只冻结列表内已解冻且处于后台的应用，再次进入不重载；\n"
                 + "· 桌面图标常显：冻结后图标不消失、可直接打开；重启后消失，解冻再冻结可恢复；\n"
                 + "· 置灰图标静默打开：暂停后点桌面置灰图标直接打开，回后台不再暂停；\n"
@@ -34605,7 +34635,8 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 只认这一套格式；旧的纯文本名单不再解析。 */
     private static final String BACKUP_FORMAT = "fwbackup";
-    private static final int BACKUP_VERSION = 1;
+    /** v2：新增 quicklaunch（快捷方式配置）、automation（自动化特权）两段。 */
+    private static final int BACKUP_VERSION = 2;
     private static final String BACKUP_TEXT_PREFIX = "JIN:";
     private static final String BACKUP_DIR = "backup";
     /** 备份文件名前缀：JIN-yyyyMMdd-HHmmss.json，与文本前缀同一口径。 */
@@ -34620,9 +34651,46 @@ public class FreezeListActivity extends BaseActivity {
     private static final int RESTORE_PAIRS = 16;
     /** 只恢复隐藏应用：隐藏模式开关 + hide_keys 账本，并尽力补回系统隐藏位。 */
     private static final int RESTORE_HIDDEN = 32;
-    /** 全部恢复：配置 + 冻结列表 + 桌面快捷方式 + 白名单 + 关联应用 + 隐藏应用。 */
+    /** 只恢复自动化特权：划卡/锁屏/回后台冻结开关、标签、延时 + RootFlash 三个开关。 */
+    private static final int RESTORE_AUTOMATION = 64;
+    /** 只恢复快捷方式配置：快捷方式列表、自身快捷、磁贴、快捷目标与自定义 Shell 指令。 */
+    private static final int RESTORE_QUICKLAUNCH = 128;
+    /** 全部恢复：配置 + 自动化特权 + 冻结列表 + 白名单 + 关联应用 + 隐藏应用 + 快捷方式配置 + 桌面快捷方式。 */
     private static final int RESTORE_ALL = RESTORE_SETTINGS | RESTORE_FREEZE | RESTORE_SHORTCUTS
-            | RESTORE_WHITELIST | RESTORE_PAIRS | RESTORE_HIDDEN;
+            | RESTORE_WHITELIST | RESTORE_PAIRS | RESTORE_HIDDEN
+            | RESTORE_AUTOMATION | RESTORE_QUICKLAUNCH;
+
+    /** 自动化特权键：单独成段备份/恢复，不再混进「配置」。 */
+    private static final String[] BACKUP_AUTOMATION_KEYS = {
+            "swipe_freeze_enabled", "swipe_freeze_tags",
+            "lock_freeze_enabled", "lock_freeze_delay_seconds", "lock_freeze_tags",
+            "bg_freeze_enabled", "bg_freeze_delay_seconds", "bg_freeze_tags",
+            "root_fast_swipe_enabled", "root_fast_lock_enabled", "root_fast_bg_enabled"
+    };
+
+    private static boolean isAutomationKey(String key) {
+        if (key == null) {
+            return false;
+        }
+        for (String k : BACKUP_AUTOMATION_KEYS) {
+            if (k.equals(key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 运行态/诊断/一次性缓存键：不随备份恢复，避免换机后状态错乱。 */
+    private static boolean isRuntimeSettingKey(String key) {
+        if (key == null) {
+            return false;
+        }
+        return key.startsWith("diag_") || "last_channel".equals(key)
+                || "last_auth_word".equals(key) || "lsp_framework_present".equals(key)
+                || "prestartup_fixed".equals(key) || "purge_task_snapshot".equals(key)
+                || "shortcut_sig".equals(key) || key.startsWith("hint_dismiss_")
+                || key.startsWith("root_fast_restore_");
+    }
 
     /** 名单类键归 freeze 段，其余键归 settings 段，不重复备份。 */
     private static final String[] BACKUP_LIST_KEYS = {
@@ -34636,8 +34704,9 @@ public class FreezeListActivity extends BaseActivity {
     };
 
     /**
-     * 只备份凚自己的配置：划卡/锁屏冻结（LSPosed 模块）的开关与标签、暂停运行态、
-     * 壁纸本地资源（URI/缩放/模糊）都不进备份，避免碰别的模块或跨设备失效。
+     * 只备份凚自己的配置：自动化特权（划卡/锁屏/回后台冻结、RootFlash 开关）单独成段，
+     * 暂停运行态、运行诊断键、壁纸本地资源（URI/缩放/模糊）都不进配置段，
+     * 避免碰别的模块或跨设备失效。
      */
     private static boolean ownSettingKey(String key) {
         if (key == null) {
@@ -34648,13 +34717,117 @@ public class FreezeListActivity extends BaseActivity {
                 return false;
             }
         }
-        if ("swipe_freeze_enabled".equals(key) || "swipe_freeze_tags".equals(key)
-                || "lock_freeze_enabled".equals(key) || "lock_freeze_delay_seconds".equals(key)
-                || "lock_freeze_tags".equals(key)
-                || "suspended_pkgs".equals(key)) {
+        if (isAutomationKey(key) || "suspended_pkgs".equals(key)) {
+            return false;
+        }
+        if (isRuntimeSettingKey(key)) {
             return false;
         }
         return !key.contains("wallpaper");
+    }
+
+    /** 快捷方式配置里真正需要跨机保留的键；shortcut_type/pkg/cls/id/label 是一次性创建中转，不备份。 */
+    private static boolean ownQuickLaunchKey(String key) {
+        if (key == null) {
+            return false;
+        }
+        return key.startsWith("launch_") || "shortcut_records".equals(key)
+                || "self_shortcut_records".equals(key) || "tile_slots".equals(key)
+                || "root_force".equals(key);
+    }
+
+    /** 把一个 prefs 值按原类型打包成 {type,value}；不认识返回 null。 */
+    private static JSONObject typedPrefValue(Object v) throws Exception {
+        JSONObject one = new JSONObject();
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof Boolean) {
+            one.put("type", "boolean");
+        } else if (v instanceof Integer) {
+            one.put("type", "int");
+        } else if (v instanceof Long) {
+            one.put("type", "long");
+        } else if (v instanceof Float) {
+            one.put("type", "float");
+        } else if (v instanceof Set) {
+            one.put("type", "string_set");
+            JSONArray arr = new JSONArray();
+            for (Object o : (Set<?>) v) {
+                arr.put(String.valueOf(o));
+            }
+            one.put("value", arr);
+            return one;
+        } else {
+            one.put("type", "string");
+        }
+        one.put("value", v);
+        return one;
+    }
+
+    /** 按 {type,value} 原类型写回一个 key；成功返回 true。 */
+    private static boolean writeTypedPref(SharedPreferences.Editor e, String key, JSONObject one) {
+        if (key == null || key.isEmpty() || one == null) {
+            return false;
+        }
+        try {
+            switch (one.optString("type")) {
+                case "boolean":
+                    e.putBoolean(key, one.optBoolean("value"));
+                    break;
+                case "int":
+                    e.putInt(key, one.optInt("value"));
+                    break;
+                case "long":
+                    e.putLong(key, one.optLong("value"));
+                    break;
+                case "float":
+                    e.putFloat(key, (float) one.optDouble("value"));
+                    break;
+                case "string_set": {
+                    JSONArray arr = one.optJSONArray("value");
+                    Set<String> set = new HashSet<>();
+                    if (arr != null) {
+                        for (int i = 0; i < arr.length(); i++) {
+                            set.add(arr.optString(i, ""));
+                        }
+                    }
+                    e.putStringSet(key, set);
+                    break;
+                }
+                default:
+                    e.putString(key, one.optString("value"));
+                    break;
+            }
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private int backupAutomationCount() {
+        int n = 0;
+        for (String key : BACKUP_AUTOMATION_KEYS) {
+            if (prefs().contains(key)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private int backupQuickLaunchCount() {
+        int n = 0;
+        SharedPreferences qp = getSharedPreferences("quick_launch", MODE_PRIVATE);
+        for (String key : qp.getAll().keySet()) {
+            if (ownQuickLaunchKey(key)) {
+                n++;
+            }
+        }
+        String shell = getSharedPreferences("shell_commands", MODE_PRIVATE).getString("list", "");
+        if (shell != null && !shell.trim().isEmpty() && !"[]".equals(shell.trim())) {
+            n++;
+        }
+        return n;
     }
 
     /** 备份入口：只扩展原来的按钮，不新开页面。 */
@@ -34670,6 +34843,8 @@ public class FreezeListActivity extends BaseActivity {
         final int shortcutCount = ShortcutPin.pinnedPackages(this).size();
         final int whiteCount = whitelistSet().size();
         final int pairCount = allPairs().size();
+        final int quickCount = backupQuickLaunchCount();
+        final int autoCount = backupAutomationCount();
         final AlertDialog[] ref = new AlertDialog[1];
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -34678,18 +34853,21 @@ public class FreezeListActivity extends BaseActivity {
                         + "时间.json），恢复时从文件列表选择");
         optFile.setOnClickListener(v -> {
             dismiss(ref);
-            saveBackupFile(json, listCount, settingCount, shortcutCount, whiteCount, pairCount);
+            saveBackupFile(json, listCount, settingCount, shortcutCount, whiteCount, pairCount,
+                    quickCount, autoCount);
         });
         content.addView(optFile);
         LinearLayout optText = optionRowCompact("生成文本",
                 "生成一串压缩后的短文本（自动复制），可存到备忘录 / 聊天里；恢复时粘回来即可");
         optText.setOnClickListener(v -> {
             dismiss(ref);
-            showBackupText(json, listCount, settingCount, shortcutCount, whiteCount, pairCount);
+            showBackupText(json, listCount, settingCount, shortcutCount, whiteCount, pairCount,
+                    quickCount, autoCount);
         });
         content.addView(optText, topMargin(6));
         ref[0] = compactCard("备份",
-                "冻结列表 " + Math.max(0, listCount) + " 个、设置 " + settingCount + " 项、桌面快捷方式 "
+                "冻结列表 " + Math.max(0, listCount) + " 个、设置 " + settingCount + " 项、快捷方式配置 "
+                        + quickCount + " 项、自动化特权 " + autoCount + " 项、桌面快捷方式 "
                         + shortcutCount + " 个、白名单 " + whiteCount + " 个、关联应用 "
                         + pairCount + " 组"
                         + (hiddenCount > 0 ? "、隐藏应用 " + hiddenCount + " 个" : "")
@@ -34726,7 +34904,7 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 文本备份：压缩 + Base64 成尽量短的一串，进剪贴板并展示出来。 */
     private void showBackupText(String json, int listCount, int settingCount, int shortcutCount,
-                                int whiteCount, int pairCount) {
+                                int whiteCount, int pairCount, int quickCount, int autoCount) {
         final String text = encodeBackupText(json);
         if (text == null) {
             toast("备份文本生成失败");
@@ -34745,7 +34923,8 @@ public class FreezeListActivity extends BaseActivity {
         int raw = json.length();
         int pct = raw == 0 ? 100 : Math.round(text.length() * 100f / raw);
         compactCard("备份文本（已复制）",
-                "冻结列表 " + listCount + " 个 + 设置 " + settingCount + " 项 + 快捷方式 "
+                "冻结列表 " + listCount + " 个 + 设置 " + settingCount + " 项 + 快捷方式配置 "
+                        + quickCount + " 项 + 自动化特权 " + autoCount + " 项 + 桌面快捷方式 "
                         + shortcutCount + " 个 + 白名单 " + whiteCount + " 个 + 关联应用 "
                         + pairCount + " 组\n"
                         + text.length() + " 字符（原始 " + raw + " 字符，约 " + pct + "%）",
@@ -34757,7 +34936,8 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 文件备份：内容与文本备份完全一致（JIN: 开头的压缩串），文件名沿用同一标识。 */
     private void saveBackupFile(final String json, final int listCount, final int settingCount,
-                                final int shortcutCount, final int whiteCount, final int pairCount) {
+                                final int shortcutCount, final int whiteCount, final int pairCount,
+                                final int quickCount, final int autoCount) {
         final String text = encodeBackupText(json);
         if (text == null) {
             toast("备份内容生成失败");
@@ -34811,7 +34991,8 @@ public class FreezeListActivity extends BaseActivity {
                     return;
                 }
                 compactCard("备份完成",
-                        "冻结列表 " + listCount + " 个 + 设置 " + settingCount + " 项 + 快捷方式 "
+                        "冻结列表 " + listCount + " 个 + 设置 " + settingCount + " 项 + 快捷方式配置 "
+                                + quickCount + " 项 + 自动化特权 " + autoCount + " 项 + 桌面快捷方式 "
                                 + shortcutCount + " 个 + 白名单 " + whiteCount + " 个 + 关联应用 "
                                 + pairCount + " 组\n" + savedPath,
                         null, new String[]{"关闭", "复制路径"}, new Runnable[]{null, () -> {
@@ -35318,6 +35499,10 @@ public class FreezeListActivity extends BaseActivity {
             JSONArray arr = hiddenObj.optJSONArray("keys");
             hiddenCount = arr == null ? hiddenObj.optInt("count", 0) : arr.length();
         }
+        JSONObject quickObj = data.optJSONObject("quicklaunch");
+        int quickCount = quickObj == null ? 0 : quickObj.optInt("count", 0);
+        JSONObject autoObj = data.optJSONObject("automation");
+        int autoCount = autoObj == null ? 0 : autoObj.optInt("count", 0);
         StringBuilder desc = new StringBuilder("来源：").append(source);
         String created = data.optString("createdAt", "");
         String ver = data.optString("appVersion", "");
@@ -35368,6 +35553,22 @@ public class FreezeListActivity extends BaseActivity {
             applyRestore(data, RESTORE_HIDDEN);
         });
         content.addView(onlyHidden, topMargin(6));
+        LinearLayout onlyAuto = optionRowCompact("只恢复自动化特权",
+                autoCount == 0 ? "这份备份里没有自动化特权记录"
+                        : autoCount + " 项（划卡/锁屏/回后台冻结开关、标签、延时与 RootFlash 三个开关）");
+        onlyAuto.setOnClickListener(v -> {
+            dismiss(ref);
+            applyRestore(data, RESTORE_AUTOMATION);
+        });
+        content.addView(onlyAuto, topMargin(6));
+        LinearLayout onlyQuick = optionRowCompact("只恢复快捷方式配置",
+                quickCount == 0 ? "这份备份里没有快捷方式配置记录"
+                        : quickCount + " 项（快捷方式列表、自身快捷、磁贴、快捷目标、自定义指令），覆盖当前配置，不动桌面图标");
+        onlyQuick.setOnClickListener(v -> {
+            dismiss(ref);
+            applyRestore(data, RESTORE_QUICKLAUNCH);
+        });
+        content.addView(onlyQuick, topMargin(6));
         LinearLayout onlyShortcuts = optionRowCompact("只恢复快捷方式",
                 shortcutCount == 0 ? "这份备份里没有桌面快捷方式记录"
                         : shortcutCount + " 个桌面图标，只补当前桌面缺少的，每个需在系统弹框确认");
@@ -35377,9 +35578,10 @@ public class FreezeListActivity extends BaseActivity {
         });
         content.addView(onlyShortcuts, topMargin(6));
         LinearLayout all = optionRowCompact("全部恢复",
-                "配置 " + setCount + " 项 + 冻结列表 " + listCount + " 个 + 白名单 "
-                        + whiteCount + " 个 + 关联应用 " + pairCount + " 组 + 隐藏应用 "
-                        + hiddenCount + " 个 + 快捷方式 " + shortcutCount + " 个");
+                "配置 " + setCount + " 项 + 自动化特权 " + autoCount + " 项 + 冻结列表 "
+                        + listCount + " 个 + 白名单 " + whiteCount + " 个 + 关联应用 "
+                        + pairCount + " 组 + 隐藏应用 " + hiddenCount + " 个 + 快捷方式配置 "
+                        + quickCount + " 项 + 桌面快捷方式 " + shortcutCount + " 个");
         all.setOnClickListener(v -> {
             dismiss(ref);
             applyRestore(data, RESTORE_ALL);
@@ -35400,6 +35602,8 @@ public class FreezeListActivity extends BaseActivity {
         boolean doWhitelist = (mode & RESTORE_WHITELIST) != 0;
         boolean doPairs = (mode & RESTORE_PAIRS) != 0;
         boolean doHidden = (mode & RESTORE_HIDDEN) != 0;
+        boolean doAutomation = (mode & RESTORE_AUTOMATION) != 0;
+        boolean doQuickLaunch = (mode & RESTORE_QUICKLAUNCH) != 0;
         int setCount = 0;
         int listCount = 0;
         int missing = 0;
@@ -35409,8 +35613,26 @@ public class FreezeListActivity extends BaseActivity {
         int shortcutRequested = 0;
         int whiteCount = -1;
         int pairCount = -1;
+        int autoCount = -1;
+        int quickCount = -1;
+        boolean plansRestored = false;
+        int planCount = 0;
+        JSONObject settingsObj = data.optJSONObject("settings");
         if (doSettings) {
-            setCount = writeBackupSettings(data.optJSONObject("settings"));
+            setCount = writeBackupSettings(settingsObj);
+            if (settingsObj != null && settingsObj.has("plans_json")) {
+                plansRestored = true;
+                try {
+                    planCount = new JSONArray(prefs().getString("plans_json", "[]")).length();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        if (doAutomation) {
+            autoCount = writeBackupAutomation(data.optJSONObject("automation"));
+        }
+        if (doQuickLaunch) {
+            quickCount = writeBackupQuickLaunch(data.optJSONObject("quicklaunch"));
         }
         if (doFreeze) {
             int[] r = writeBackupFreeze(data.optJSONObject("freeze"));
@@ -35445,6 +35667,29 @@ public class FreezeListActivity extends BaseActivity {
         StringBuilder msg = new StringBuilder();
         if (doSettings) {
             msg.append("配置 ").append(setCount).append(" 项");
+            if (plansRestored) {
+                msg.append("（计划任务 ").append(planCount).append(" 条，已重新激活）");
+            }
+        }
+        if (doAutomation) {
+            if (msg.length() > 0) {
+                msg.append('\n');
+            }
+            if (autoCount < 0) {
+                msg.append("备份里没有自动化特权记录，当前自动化特权未改动");
+            } else {
+                msg.append("自动化特权 ").append(autoCount).append(" 项");
+            }
+        }
+        if (doQuickLaunch) {
+            if (msg.length() > 0) {
+                msg.append('\n');
+            }
+            if (quickCount < 0) {
+                msg.append("备份里没有快捷方式配置记录，当前快捷方式配置未改动");
+            } else {
+                msg.append("快捷方式配置 ").append(quickCount).append(" 项（已覆盖当前配置）");
+            }
         }
         if (doFreeze) {
             if (msg.length() > 0) {
@@ -35502,7 +35747,13 @@ public class FreezeListActivity extends BaseActivity {
                         .append(" 个，请在桌面弹出的确认框里逐个确认");
             }
         }
-        final boolean settingsApplied = doSettings;
+        final boolean settingsApplied = doSettings || doAutomation;
+        if (plansRestored) {
+            // 恢复的计划任务要立即生效：同进程 planRearmDone 早已为 true，
+            // recreate 后 onResume 会直接跳过，这里主动重排闹钟并刷新计划 UI
+            planRearmDone = true;
+            onPlanActivityResume();
+        }
         compactCard("恢复完成", msg.toString(), null, new String[]{"完成"}, new Runnable[]{() -> {
             if (settingsApplied) {
                 // 布局参数在 onCreate 读取，重建一次让恢复的设置立即生效
@@ -35686,32 +35937,55 @@ public class FreezeListActivity extends BaseActivity {
                 if (!ownSettingKey(en.getKey())) {
                     continue;
                 }
-                Object v = en.getValue();
-                JSONObject one = new JSONObject();
-                if (v instanceof Boolean) {
-                    one.put("type", "boolean");
-                } else if (v instanceof Integer) {
-                    one.put("type", "int");
-                } else if (v instanceof Long) {
-                    one.put("type", "long");
-                } else if (v instanceof Float) {
-                    one.put("type", "float");
-                } else if (v instanceof Set) {
-                    one.put("type", "string_set");
-                    JSONArray arr = new JSONArray();
-                    for (Object o : (Set<?>) v) {
-                        arr.put(String.valueOf(o));
-                    }
-                    one.put("value", arr);
+                JSONObject one = typedPrefValue(en.getValue());
+                if (one != null) {
                     settings.put(en.getKey(), one);
-                    continue;
-                } else {
-                    one.put("type", "string");
                 }
-                one.put("value", v);
-                settings.put(en.getKey(), one);
             }
             root.put("settings", settings);
+
+            // 自动化特权：开关 + 标签 + 延时单独成段，恢复时可单独勾选
+            JSONObject autoItems = new JSONObject();
+            Map<String, ?> all = prefs().getAll();
+            int autoN = 0;
+            for (String key : BACKUP_AUTOMATION_KEYS) {
+                if (!all.containsKey(key)) {
+                    continue;
+                }
+                JSONObject one = typedPrefValue(all.get(key));
+                if (one != null) {
+                    autoItems.put(key, one);
+                    autoN++;
+                }
+            }
+            JSONObject automation = new JSONObject();
+            automation.put("count", autoN);
+            automation.put("items", autoItems);
+            root.put("automation", automation);
+
+            // 快捷方式配置：quick_launch（快捷方式列表 / 自身快捷 / 磁贴 / 快捷目标）+ 自定义 Shell 指令
+            JSONObject qlPrefs = new JSONObject();
+            SharedPreferences qp = getSharedPreferences("quick_launch", MODE_PRIVATE);
+            for (Map.Entry<String, ?> en : qp.getAll().entrySet()) {
+                if (!ownQuickLaunchKey(en.getKey())) {
+                    continue;
+                }
+                JSONObject one = typedPrefValue(en.getValue());
+                if (one != null) {
+                    qlPrefs.put(en.getKey(), one);
+                }
+            }
+            String shellRaw = getSharedPreferences("shell_commands", MODE_PRIVATE)
+                    .getString("list", "");
+            if (shellRaw == null) {
+                shellRaw = "";
+            }
+            boolean hasShell = !shellRaw.trim().isEmpty() && !"[]".equals(shellRaw.trim());
+            JSONObject quicklaunch = new JSONObject();
+            quicklaunch.put("count", qlPrefs.length() + (hasShell ? 1 : 0));
+            quicklaunch.put("prefs", qlPrefs);
+            quicklaunch.put("shell_commands", shellRaw);
+            root.put("quicklaunch", quicklaunch);
             return root.toString();
         } catch (Exception e) {
             return null;
@@ -35936,40 +36210,84 @@ public class FreezeListActivity extends BaseActivity {
             if (one == null) {
                 continue;
             }
-            try {
-                switch (one.optString("type")) {
-                    case "boolean":
-                        e.putBoolean(key, one.optBoolean("value"));
-                        break;
-                    case "int":
-                        e.putInt(key, one.optInt("value"));
-                        break;
-                    case "long":
-                        e.putLong(key, one.optLong("value"));
-                        break;
-                    case "float":
-                        e.putFloat(key, (float) one.optDouble("value"));
-                        break;
-                    case "string_set": {
-                        JSONArray arr = one.optJSONArray("value");
-                        Set<String> set = new HashSet<>();
-                        if (arr != null) {
-                            for (int i = 0; i < arr.length(); i++) {
-                                set.add(arr.optString(i, ""));
-                            }
-                        }
-                        e.putStringSet(key, set);
-                        break;
-                    }
-                    default:
-                        e.putString(key, one.optString("value"));
-                        break;
-                }
+            if (writeTypedPref(e, key, one)) {
                 n++;
-            } catch (Exception ignored) {
             }
         }
         e.apply();
+        return n;
+    }
+
+    /**
+     * 写回自动化特权：先清掉当前全部自动化特权键再按备份写回（缺键即默认），
+     * 写完后同步 SwipeFreeze / RootFastLite。返回写入项数；-1 表示备份里没有该段。
+     */
+    private int writeBackupAutomation(JSONObject automation) {
+        if (automation == null) {
+            return -1;
+        }
+        JSONObject items = automation.optJSONObject("items");
+        if (items == null) {
+            return -1;
+        }
+        SharedPreferences.Editor e = prefs().edit();
+        for (String key : BACKUP_AUTOMATION_KEYS) {
+            e.remove(key);
+        }
+        int n = 0;
+        Iterator<String> it = items.keys();
+        while (it.hasNext()) {
+            String key = it.next();
+            if (!isAutomationKey(key)) {
+                continue;
+            }
+            JSONObject one = items.optJSONObject(key);
+            if (writeTypedPref(e, key, one)) {
+                n++;
+            }
+        }
+        e.apply();
+        SwipeFreeze.syncAsync(this);
+        com.jin.freeze.core.RootFastLite.syncAsync(this);
+        return n;
+    }
+
+    /**
+     * 写回快捷方式配置：先清掉 quick_launch 当前全部键，再写入备份里的快捷方式记录 / 目标，
+     * 并写回自定义 Shell 指令列表。返回写入项数；-1 表示备份里没有该段。
+     */
+    private int writeBackupQuickLaunch(JSONObject quicklaunch) {
+        if (quicklaunch == null) {
+            return -1;
+        }
+        JSONObject qlPrefs = quicklaunch.optJSONObject("prefs");
+        if (qlPrefs == null) {
+            return -1;
+        }
+        SharedPreferences.Editor qe = getSharedPreferences("quick_launch", MODE_PRIVATE).edit();
+        qe.clear();
+        int n = 0;
+        Iterator<String> it = qlPrefs.keys();
+        while (it.hasNext()) {
+            String key = it.next();
+            if (!ownQuickLaunchKey(key)) {
+                continue;
+            }
+            JSONObject one = qlPrefs.optJSONObject(key);
+            if (writeTypedPref(qe, key, one)) {
+                n++;
+            }
+        }
+        qe.apply();
+        String shellRaw = quicklaunch.optString("shell_commands", "");
+        SharedPreferences.Editor se = getSharedPreferences("shell_commands", MODE_PRIVATE).edit();
+        if (shellRaw == null || shellRaw.trim().isEmpty() || "[]".equals(shellRaw.trim())) {
+            se.remove("list");
+        } else {
+            se.putString("list", shellRaw);
+            n++;
+        }
+        se.apply();
         return n;
     }
 
@@ -38721,6 +39039,12 @@ public class FreezeListActivity extends BaseActivity {
             titleRow.addView(swWrap, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
+        // 右上角关闭：直接关闭当前页面（整个计划弹窗），不保存/不返回上一级
+        android.widget.ImageView closeBtn = planHeaderCloseBtn();
+        LinearLayout.LayoutParams clp1 = new LinearLayout.LayoutParams(
+                Ui.dp(this, 26), Ui.dp(this, 26));
+        clp1.leftMargin = Ui.dp(this, 6);
+        titleRow.addView(closeBtn, clp1);
         card.addView(titleRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -38932,6 +39256,40 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /** 计划任务「列表」：查看 / 添加 / 编辑 / 删除多条计划记录，保存后按列表全部执行。 */
+    /** 计划任务 / 计划列表标题栏右上角的关闭（×）按钮：点一下直接关闭当前弹窗页面。 */
+    private android.widget.ImageView planHeaderCloseBtn() {
+        android.widget.ImageView close = new android.widget.ImageView(this);
+        close.setImageResource(R.drawable.ic_close);
+        close.setImageTintList(android.content.res.ColorStateList.valueOf(
+                getColor(R.color.text_primary)));
+        close.setBackground(null);
+        close.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        close.setContentDescription("关闭");
+        close.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
+        close.setOnClickListener(v -> {
+            // 直接关闭全部弹窗，回到首页：先关计划流程弹窗，再收起设置页（含宿主浮层）
+            try {
+                if (planFlowDialog != null && planFlowDialog.isShowing()) {
+                    planFlowDialog.dismiss();
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                Ui.dismissSettingsHost();
+            } catch (Throwable ignored) {
+            }
+            android.app.Dialog sd = settingsDialog;
+            settingsDialog = null;
+            if (sd != null && sd.isShowing()) {
+                try {
+                    sd.dismiss();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+        return close;
+    }
+
     private void showTagPlanRecordListDialog() {
         showTagPlanRecordListDialog(null);
     }
@@ -38976,6 +39334,12 @@ public class FreezeListActivity extends BaseActivity {
                 Ui.dp(this, 26), Ui.dp(this, 26));
         blp.leftMargin = Ui.dp(this, 6);
         titleRow.addView(back, blp);
+        // 右上角关闭：直接关闭当前页面（整个计划弹窗），不返回设置页
+        android.widget.ImageView closeBtn = planHeaderCloseBtn();
+        LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(
+                Ui.dp(this, 26), Ui.dp(this, 26));
+        clp2.leftMargin = Ui.dp(this, 6);
+        titleRow.addView(closeBtn, clp2);
         card.addView(titleRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
