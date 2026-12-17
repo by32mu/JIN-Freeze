@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 2.10.63-donghua：飘落雪花用的透明底凚 logo。
-     取自 ic_launcher_foreground 的雪花线条，但裁掉 108dp 自适应画布四周的透明安全区
-     （原内容占 30..78），用 48x48 viewport 承载，直接绘制到 bounds 就能铺满整块 bitmap，
-     可见大小与冰箱 SnowflakeBackground 的 60~210dp 一致，且不带任何深色底板。 -->
+     取自 ic_launcher_foreground 的雪花线条，裁掉 108dp 自适应画布四周的透明安全区。
+     主线条 30..78 两端各有 2 单位圆角帽（实际占到 28..80），view 视野必须留出边距，
+     否则上下两条臂的圆头会被 bitmap 边界裁成平口；这里用 56x56 viewport（26..82）。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp"
-    android:height="48dp"
-    android:viewportWidth="48"
-    android:viewportHeight="48">
+    android:width="56dp"
+    android:height="56dp"
+    android:viewportWidth="56"
+    android:viewportHeight="56">
 
     <group
-        android:translateX="-30"
-        android:translateY="-30">
+        android:translateX="-26"
+        android:translateY="-26">
 
         <group
             android:pivotX="54"

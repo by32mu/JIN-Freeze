@@ -132,18 +132,84 @@ public final class RootFastDaemon {
             Context context = createContext();
             final JinLiteService core = new JinLiteService(context);
             final Handler handler = new Handler(Looper.getMainLooper());
+            final File reqFile = new File(context.getFilesDir(), "jin_fast_req");
+            final File ackFile = new File(context.getFilesDir(), "jin_fast_ack");
             Runnable tick = new Runnable() {
                 @Override
                 public void run() {
                     loadConfig(context, core);
+                    handleFastRequest(core, reqFile, ackFile);
                     writeStatus(core);
                     handler.postDelayed(this, 2000L);
                 }
             };
             handler.post(tick);
+            // 极速请求监听：凚把请求写到自己的 files 目录（应用可直接写，不用 su），
+            // 守护用 FileObserver 立即醒来，在 root 进程内直接调 IPackageManager 解冻并回执。
+            try {
+                android.os.FileObserver watcher = new android.os.FileObserver(
+                        context.getFilesDir().getAbsolutePath(),
+                        android.os.FileObserver.CLOSE_WRITE
+                                | android.os.FileObserver.MOVED_TO) {
+                    @Override
+                    public void onEvent(int event, String path) {
+                        if (path != null && path.startsWith("jin_fast_req")) {
+                            handler.post(() -> handleFastRequest(core, reqFile, ackFile));
+                        }
+                    }
+                };
+                watcher.startWatching();
+            } catch (Throwable t) {
+                android.util.Log.w("JinFast", "请求监听启动失败: " + t);
+            }
             Looper.loop();
         } catch (Throwable t) {
             android.util.Log.e("JinFast", "root daemon 启动失败", t);
+        }
+    }
+
+    /** 处理凚写入的极速请求：u|nonce|pkg|userId → 回执 nonce|ok 或 nonce|err:... */
+    private static void handleFastRequest(JinLiteService core, File reqFile, File ackFile) {
+        try {
+            if (!reqFile.exists()) {
+                return;
+            }
+            long len = reqFile.length();
+            if (len <= 0 || len > 1024) {
+                reqFile.delete();
+                return;
+            }
+            byte[] data = new byte[(int) len];
+            FileInputStream in = new FileInputStream(reqFile);
+            int off = 0;
+            while (off < data.length) {
+                int n = in.read(data, off, data.length - off);
+                if (n <= 0) {
+                    break;
+                }
+                off += n;
+            }
+            in.close();
+            String text = new String(data, 0, off, "UTF-8").trim();
+            reqFile.delete();
+            String[] parts = text.split("\\|");
+            if (parts.length < 4 || !"u".equals(parts[0])) {
+                return;
+            }
+            String nonce = parts[1];
+            int uid = 0;
+            try {
+                uid = Integer.parseInt(parts[3]);
+            } catch (Throwable ignored) {
+            }
+            String result = core.fastUnfreeze(parts[2], uid);
+            byte[] ack = (nonce + "|" + result).getBytes("UTF-8");
+            FileOutputStream out = new FileOutputStream(ackFile);
+            out.write(ack);
+            out.flush();
+            out.close();
+        } catch (Throwable t) {
+            android.util.Log.w("JinFast", "极速请求处理失败: " + t);
         }
     }
 

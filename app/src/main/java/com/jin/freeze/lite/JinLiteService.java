@@ -325,6 +325,49 @@ public class JinLiteService extends IJinLite.Stub {
         }
     }
 
+    /**
+     * 极速解冻：供 Root 常驻守护收到凚的请求文件后直接调用，不走 su / app_process。
+     * 直接以进程内 binder 调 IPackageManager：撤暂停 + 启用（带 DONT_KILL_APP），几毫秒完成。
+     */
+    @Override
+    public String fastUnfreeze(String pkg, int userId) {
+        try {
+            if (pkg == null || pkg.isEmpty()) {
+                return "err:empty";
+            }
+            setSuspended(pkg, userId, false);
+            // 暂停可能是旧版用 shell / root / 凚 等不同 suspender 发起的：撤不掉时按候选身份逐个试，
+            // 直到系统真值里 FLAG_SUSPENDED 消失，避免拉起时仍弹「应用已被暂停」确认框。
+            if (stillSuspended(pkg, userId)) {
+                for (String candidate : new String[]{"com.android.shell", "root", SELF_PKG}) {
+                    setSuspendedAs(pkg, userId, false, candidate);
+                    if (!stillSuspended(pkg, userId)) {
+                        break;
+                    }
+                }
+            }
+            if (stillSuspended(pkg, userId)) {
+                return "err:still";
+            }
+            setEnabled(pkg, userId, true);
+            lastEvent = "极速解冻 " + pkg;
+            return "ok";
+        } catch (Throwable t) {
+            return "err:" + t;
+        }
+    }
+
+    /** 应用当前是否仍带 FLAG_SUSPENDED（系统真值）。 */
+    private boolean stillSuspended(String pkg, int userId) {
+        try {
+            android.content.pm.ApplicationInfo ai = context.getPackageManager()
+                    .getApplicationInfo(pkg, 0);
+            return ai != null && (ai.flags & 0x40000000) != 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** 到点执行一条计划：直接走本进程已有的 IPackageManager 冻结/解冻方法。 */
     private void executePlan(final LitePlan p) {
         final boolean suspend = useSuspend;
@@ -1401,6 +1444,12 @@ public class JinLiteService extends IJinLite.Stub {
      * 9 参：…, info, flags, suspendingPackage, suspendingUserId, targetUserId）。
      */
     private void setSuspended(String pkg, int userId, boolean suspended) {
+        // 本服务以 shell(2000) 或 root(0) 运行；root 用本应用包名，shell 必须报 com.android.shell
+        String caller = android.os.Process.myUid() == 0 ? SELF_PKG : "com.android.shell";
+        setSuspendedAs(pkg, userId, suspended, caller);
+    }
+
+    private void setSuspendedAs(String pkg, int userId, boolean suspended, String caller) {
         try {
             Object pm = packageManager();
             Method method = findSuspendedMethod(pm);
@@ -1411,8 +1460,6 @@ public class JinLiteService extends IJinLite.Stub {
             String name = method.getName();
             boolean asUser = "setPackagesSuspendedAsUser".equals(name);
             Object info = suspended ? buildSuspendDialogInfo() : null;
-            // 本服务以 shell(2000) 或 root(0) 运行；root 用本应用包名，shell 必须报 com.android.shell
-            String caller = android.os.Process.myUid() == 0 ? SELF_PKG : "com.android.shell";
             Class<?>[] types = method.getParameterTypes();
             Object[] args = new Object[types.length];
             for (int i = 0; i < types.length; i++) {

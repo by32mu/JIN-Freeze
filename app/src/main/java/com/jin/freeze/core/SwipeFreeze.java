@@ -914,6 +914,15 @@ public final class SwipeFreeze {
      * 模块是否已在本次开机后进入 system_server。
      * 心跳文件由 hook 加载时写入；没有心跳说明 LSPosed 未激活 / 凚 没被勾选作用域 / 还没重启。
      */
+    /** 当前已加载的 system_server 模块是否带「凚自身启动直接 DoL 放行」能力标记。 */
+    public static boolean dolSelfActive() {
+        if (!hasRoot()) {
+            return false;
+        }
+        PrivShell.Result r = PrivShell.exec("cat /data/system/jin_freeze_dol_self 2>/dev/null", 6);
+        return r.out != null && r.out.contains("1");
+    }
+
     public static boolean moduleActive() {
         if (!hasRoot()) {
             return false;

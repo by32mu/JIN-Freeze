@@ -25,6 +25,9 @@ public final class LiteDaemon {
     private static final String DIR = "/data/local/tmp/jin_lite";
     private static final String CONFIG = DIR + "/config.json";
     private static final String STATUS = DIR + "/status.txt";
+    private static final String EXT_DIR = "/storage/emulated/0/Android/data/com.jin.freeze/files";
+    private static final String FAST_REQ = "jin_lite_req";
+    private static final String FAST_ACK = "jin_lite_ack";
 
     private static String lastStamp = "";
     private LiteDaemon() {
@@ -38,10 +41,29 @@ public final class LiteDaemon {
             Context context = createContext();
             final JinLiteService core = new JinLiteService(context);
             final Handler handler = new Handler(Looper.getMainLooper());
+            final File fastDir = resolveFastDir(context);
+            final File fastReq = new File(fastDir, FAST_REQ);
+            final File fastAck = new File(fastDir, FAST_ACK);
+            if (fastDir.exists()) {
+                try {
+                    android.os.FileObserver observer = new android.os.FileObserver(fastDir.getAbsolutePath(),
+                            android.os.FileObserver.CLOSE_WRITE | android.os.FileObserver.MOVED_TO) {
+                        @Override
+                        public void onEvent(int event, String path) {
+                            if (path == null || FAST_REQ.equals(path)) {
+                                handleFastRequest(core, fastReq, fastAck);
+                            }
+                        }
+                    };
+                    observer.startWatching();
+                } catch (Throwable ignored) {
+                }
+            }
             Runnable tick = new Runnable() {
                 @Override
                 public void run() {
                     loadConfig(core);
+                    handleFastRequest(core, fastReq, fastAck);
                     writeStatus(core);
                     handler.postDelayed(this, 2000L);
                 }
@@ -107,6 +129,66 @@ public final class LiteDaemon {
                     root.has("relayRefreeze") ? root.optInt("relayRefreeze", 2) : 2);
         } catch (Throwable t) {
             android.util.Log.w("JinLite", "daemon 读配置失败: " + t);
+        }
+    }
+
+    private static File resolveFastDir(Context context) {
+        try {
+            File dir = context.getExternalFilesDir(null);
+            if (dir != null) {
+                return dir;
+            }
+        } catch (Throwable ignored) {
+        }
+        return new File(EXT_DIR);
+    }
+
+    /** 凚主进程的极速解冻请求：shell 守护不能读 app 私有 files，走双方都能访问的外部目录。 */
+    private static void handleFastRequest(JinLiteService core, File req, File ack) {
+        try {
+            if (!req.exists() || req.length() <= 0) {
+                return;
+            }
+            byte[] data = new byte[(int) req.length()];
+            FileInputStream in = new FileInputStream(req);
+            int off = 0;
+            while (off < data.length) {
+                int n = in.read(data, off, data.length - off);
+                if (n <= 0) {
+                    break;
+                }
+                off += n;
+            }
+            in.close();
+            //noinspection ResultOfMethodCallIgnored
+            req.delete();
+            String[] parts = new String(data, 0, off, "UTF-8").trim().split("\\|", -1);
+            if (parts.length < 4 || !"u".equals(parts[0])) {
+                return;
+            }
+            String nonce = parts[1];
+            String pkg = parts[2];
+            int userId;
+            try {
+                userId = Integer.parseInt(parts[3]);
+            } catch (Throwable t) {
+                userId = 0;
+            }
+            String res = core.fastUnfreeze(pkg, userId);
+            byte[] outBytes = (nonce + "|" + res).getBytes("UTF-8");
+            File tmp = new File(ack.getParentFile(), FAST_ACK + ".tmp");
+            FileOutputStream out = new FileOutputStream(tmp, false);
+            out.write(outBytes);
+            out.close();
+            if (!tmp.renameTo(ack)) {
+                FileOutputStream direct = new FileOutputStream(ack, false);
+                direct.write(outBytes);
+                direct.close();
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("JinLite", "fast request failed: " + t);
         }
     }
 

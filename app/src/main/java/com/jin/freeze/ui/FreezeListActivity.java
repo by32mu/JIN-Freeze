@@ -378,6 +378,8 @@ public class FreezeListActivity extends BaseActivity {
     private Drawable dianzangOrigQpBg;
     private Drawable dianzangOrigSearchBg;
     private int dianzangOrigHeaderHeight = -1;
+    /** 是否由「半屏式」改写过顶栏/搜索框/标签栏：只用于切回默认/典藏/经典时还原 XML 原值。 */
+    private boolean halfPanelChromeApplied;
     /** 半屏式右上角快面板图标的显示尺寸（dp），定稿值。 */
     private static final int QP_ICON_DP = 20;
     /** 冻结图标样式：0=全彩，1..9=半灰半彩各方向与全灰（见 HalfGrayImageView.SPLIT_*）。 */
@@ -696,10 +698,30 @@ public class FreezeListActivity extends BaseActivity {
     /** 全屏顶栏标题：长按可改名，名字可留空（不显示文字）。 */
     private TextView titleView;
     private androidx.recyclerview.widget.RecyclerView grid;
+    /** 最近使用图标格子的标记：上滑手势只认这一种格子，普通列表格子不响应。 */
+    private static final int RECENT_TILE_TAG = R.id.recent_tile_tag;
+    private Cell recentSwipeCell;
+    private float recentSwipeDownX;
+    private float recentSwipeDownY;
+    private boolean recentSwipeTriggered;
+    private boolean recentSwipeReady;
+    private boolean recentHeaderGestureLock;
+    private boolean recentHeaderTouch;
+    private boolean recentSwipeConsumed;
+    /** 模块心跳缓存：判断 DoL 活体解冻 Hook 是否在线，避免每次点击都在主线程跑 su 读文件。 */
+    private static volatile boolean hookActiveCached;
+    private static volatile long hookActiveCheckedAt;
+    private static volatile boolean hookActiveRefreshing;
     private GridAdapter gridAdapter;
     private androidx.recyclerview.widget.ItemTouchHelper itemTouchHelper;
     private final Handler searchHandler = new Handler(Looper.getMainLooper());
     private final Runnable searchRunnable = this::render;
+    /** 最近打开表头延后刷新：先把应用拉起来，再更新表头，避免点击后先重建图标行拖慢打开。 */
+    private final Runnable recentHeaderRefresh = () -> {
+        if (!isFinishing() && !isDestroyed() && gridAdapter != null) {
+            gridAdapter.refreshRecent();
+        }
+    };
     private LinearLayout fabGroup;
     /** 已经挂过尺寸监听的那个父容器：避免每次 render 重复添加，监听器越叠越多。 */
     private View fabLayoutParent;
@@ -1663,8 +1685,63 @@ public class FreezeListActivity extends BaseActivity {
                 @Override
                 public boolean onInterceptTouchEvent(androidx.recyclerview.widget.RecyclerView rv,
                                                      android.view.MotionEvent e) {
-                    return e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN
-                            && e.getY() > rv.getHeight() - rv.getPaddingBottom();
+                    switch (e.getActionMasked()) {
+                        case android.view.MotionEvent.ACTION_DOWN:
+                            resetRecentSwipe();
+                            if (e.getY() > rv.getHeight() - rv.getPaddingBottom()) {
+                                return true;
+                            }
+                            // 最近使用应用表头（图标行 + 分割线）整块都算吸附区：
+                            // 在这里上滑只做快捷操作，不滚动列表，图标保持原地不动
+                            android.view.View headerHit = rv.findChildViewUnder(e.getX(), e.getY());
+                            recentHeaderTouch = headerHit != null
+                                    && headerHit.getTag(R.id.recent_header_tag) != null;
+                            if (recentHeaderTouch) {
+                                recentSwipeCell = findRecentCellAt(rv, e.getX(), e.getY());
+                                recentSwipeDownX = e.getX();
+                                recentSwipeDownY = e.getY();
+                            }
+                            break;
+                        case android.view.MotionEvent.ACTION_MOVE: {
+                            float dx = e.getX() - recentSwipeDownX;
+                            float dy = e.getY() - recentSwipeDownY;
+                            float slop = ViewConfiguration.get(FreezeListActivity.this)
+                                    .getScaledTouchSlop();
+                            if (recentHeaderTouch && !recentSwipeConsumed
+                                    && dy < -slop && -dy > Math.abs(dx) * 1.3f) {
+                                // 由本监听消费这次手势：RecyclerView 不再滚动，最近图标固定住
+                                recentSwipeConsumed = true;
+                                maybeTriggerRecentSwipe(e.getX(), e.getY());
+                                return true;
+                            }
+                            maybeTriggerRecentSwipe(e.getX(), e.getY());
+                            break;
+                        }
+                        case android.view.MotionEvent.ACTION_UP:
+                        case android.view.MotionEvent.ACTION_CANCEL:
+                            if (!recentSwipeConsumed) {
+                                resetRecentSwipe();
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                    return false;
+                }
+
+                @Override
+                public void onTouchEvent(androidx.recyclerview.widget.RecyclerView rv,
+                                         android.view.MotionEvent e) {
+                    if (!recentSwipeConsumed) {
+                        return;
+                    }
+                    if (e.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
+                        maybeTriggerRecentSwipe(e.getX(), e.getY());
+                    } else if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+                        settleRecentSwipe(true);
+                    } else if (e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) {
+                        settleRecentSwipe(false);
+                    }
                 }
             });
         }
@@ -3920,7 +3997,12 @@ public class FreezeListActivity extends BaseActivity {
      */
     private int fullStyle() {
         int v = prefs().getInt(KEY_FULL_STYLE, 2);
-        return (v == 0 || v == 1 || v == 2) ? v : 2;
+        return (v == 0 || v == 1 || v == 2 || v == 3) ? v : 2;
+    }
+
+    /** 全屏风格「半屏式」：把半屏面板那套直接放大成全屏，只留标签页贴在状态栏下方 + 底部半屏底栏。 */
+    private boolean halfPanelFullStyle() {
+        return !panelMode && fullStyle() == 3;
     }
 
     /**
@@ -3941,8 +4023,9 @@ public class FreezeListActivity extends BaseActivity {
         if (panelMode) {
             return;
         }
-        // 典藏走与「默认」相同的下半部分，所以这里按「非经典」判定
+        // 典藏/半屏式走与「默认」相同的下半部分，所以这里按「非经典」判定
         boolean simple = fullStyle() != 0;
+        boolean halfPanel = fullStyle() == 3;
         int iconVis = simple ? View.GONE : View.VISIBLE;
         for (int id : new int[]{R.id.back, R.id.btn_settings, R.id.edit, R.id.add}) {
             View v = findViewById(id);
@@ -3950,11 +4033,69 @@ public class FreezeListActivity extends BaseActivity {
                 v.setVisibility(iconVis);
             }
         }
-        // 半屏式：edit/add 隐藏，替换成右上角快面板按钮
+        // 半屏式：edit/add 隐藏，替换成右上角快面板按钮；新「半屏式」整条顶栏都隐藏
         View qpBtn = findViewById(R.id.btn_quick_panel_full);
         if (qpBtn != null) {
-            qpBtn.setVisibility(simple ? View.VISIBLE : View.GONE);
+            qpBtn.setVisibility(simple && !halfPanel ? View.VISIBLE : View.GONE);
             applyQuickPanelIconSize();
+        }
+        // 半屏式专属改写：默认/典藏/经典完全沿用 2.10.61 的布局属性，不动 XML 原值。
+        // 只有从半屏式切回其它风格时才还原以下控件属性，避免将半屏式样式带到其它风格。
+        if (halfPanel) {
+            // 直接沿用半屏面板的结构——没有顶栏标题和搜索框，标签页首行贴在状态栏下面
+            View pageHeaderForStyle = findViewById(R.id.page_header);
+            if (pageHeaderForStyle != null) {
+                pageHeaderForStyle.setVisibility(View.GONE);
+            }
+            View topArea = findViewById(R.id.top_area);
+            if (topArea != null) {
+                // 左右内边距直接同步「默认」风格（14dp），标签页与图标网格左右对齐一致
+                int ph = Ui.dp(this, 14);
+                topArea.setPadding(ph, Ui.dp(this, 4), ph, 0);
+            }
+            View fullSearch = findViewById(R.id.search);
+            if (fullSearch != null) {
+                fullSearch.setVisibility(View.GONE);
+            }
+            View tabRow = findViewById(R.id.tab_row);
+            if (tabRow != null && tabRow.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams tlp = (LinearLayout.LayoutParams) tabRow.getLayoutParams();
+                tlp.topMargin = 0;
+                tabRow.setLayoutParams(tlp);
+            }
+            View tabScroll = findViewById(R.id.tab_scroll);
+            if (tabScroll != null) {
+                // 直接同步「默认」风格的标签条左内边距（XML 原值 12dp）
+                tabScroll.setPadding(Ui.dp(this, 12), tabScroll.getPaddingTop(),
+                        tabScroll.getPaddingRight(), tabScroll.getPaddingBottom());
+            }
+            halfPanelChromeApplied = true;
+        } else if (halfPanelChromeApplied) {
+            View pageHeaderForStyle = findViewById(R.id.page_header);
+            if (pageHeaderForStyle != null) {
+                pageHeaderForStyle.setVisibility(View.VISIBLE);
+            }
+            View topArea = findViewById(R.id.top_area);
+            if (topArea != null) {
+                int ph = Ui.dp(this, 14);
+                topArea.setPadding(ph, Ui.dp(this, 12), ph, 0);
+            }
+            View fullSearch = findViewById(R.id.search);
+            if (fullSearch != null) {
+                fullSearch.setVisibility(View.VISIBLE);
+            }
+            View tabRow = findViewById(R.id.tab_row);
+            if (tabRow != null && tabRow.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams tlp = (LinearLayout.LayoutParams) tabRow.getLayoutParams();
+                tlp.topMargin = Ui.dp(this, 10);
+                tabRow.setLayoutParams(tlp);
+            }
+            View tabScroll = findViewById(R.id.tab_scroll);
+            if (tabScroll != null) {
+                tabScroll.setPadding(Ui.dp(this, 12), tabScroll.getPaddingTop(),
+                        tabScroll.getPaddingRight(), tabScroll.getPaddingBottom());
+            }
+            halfPanelChromeApplied = false;
         }
         // 半屏式：右侧按钮组右边缘比搜索框右边缘再往右 4dp（搜索框 marginEnd=13dp + 容器 paddingEnd=14dp = 27dp，
         // 这里取 23dp，让快面板图标在视觉上更贴屏幕右缘，不再和搜索框右缘严丝合缝）
@@ -4263,7 +4404,8 @@ public class FreezeListActivity extends BaseActivity {
         View tabRow = findViewById(R.id.tab_row);
         if (tabRow != null) {
             LinearLayout.LayoutParams tlp = (LinearLayout.LayoutParams) tabRow.getLayoutParams();
-            tlp.topMargin = Ui.dp(this, 10);
+            // 新「半屏式」：标签页贴状态栏，不能还原成 10dp 留白
+            tlp.topMargin = Ui.dp(this, halfPanelFullStyle() ? 0 : 10);
             tabRow.setLayoutParams(tlp);
         }
         if (rightGroup != null) {
@@ -5713,6 +5855,19 @@ public class FreezeListActivity extends BaseActivity {
             decor.removeCallbacks(toneAfterTouch);
             decor.postDelayed(toneAfterTouch, 80);
         }
+        // 从「最近使用应用」整块区域起手的触摸：本次手势只交给最近行上滑逻辑，
+        // 不参与左右滑切标签/长按空白切标签，避免上滑时手歪一点就切了标签
+        if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+            recentHeaderGestureLock = isPointInRecentHeader(ev.getRawX(), ev.getRawY());
+        }
+        if (recentHeaderGestureLock) {
+            boolean handled = super.dispatchTouchEvent(ev);
+            if (ev.getActionMasked() == android.view.MotionEvent.ACTION_UP
+                    || ev.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) {
+                recentHeaderGestureLock = false;
+            }
+            return handled;
+        }
         // 长按列表空白处再左右滑：快速逐格翻标签（不依赖「左右滑动切换标签」开关）
         if (handleBlankScrub(ev)) {
             return true;
@@ -6177,10 +6332,18 @@ public class FreezeListActivity extends BaseActivity {
             return false;
         }
         View child = grid.findChildViewUnder(x, y);
-        if (child == null || !(child.getTag() instanceof Cell)) {
+        Cell hit = null;
+        if (child != null && child.getTag() instanceof Cell) {
+            hit = (Cell) child.getTag();
+        } else if (child != null && child.getTag(R.id.recent_header_tag) != null) {
+            // 最近使用图标在表头里面：同样按图标方块命中处理，长按只弹操作单，
+            // 不再被当成空白区域触发长按滑标签/上下滑切形态
+            hit = findRecentCellAt(grid, x, y);
+        }
+        if (hit == null) {
             return false;
         }
-        View icon = ((Cell) child.getTag()).icon;
+        View icon = hit.icon;
         if (icon == null || icon.getVisibility() != View.VISIBLE) {
             return false;
         }
@@ -6368,9 +6531,37 @@ public class FreezeListActivity extends BaseActivity {
         startActivity(new android.content.Intent(this, cls));
     }
 
+    private boolean hookActiveCached() {
+        return hookActiveCached && hookActiveCheckedAt > 0L;
+    }
+
+    /** 后台刷新模块心跳（最多 15 秒一次），列表点击时直接读缓存不阻塞主线程。 */
+    private void refreshHookActive() {
+        if (hookActiveRefreshing) {
+            return;
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        if (hookActiveCheckedAt > 0L && now - hookActiveCheckedAt < 15000L) {
+            return;
+        }
+        hookActiveRefreshing = true;
+        com.jin.freeze.JinApp.OPEN.execute(() -> {
+            try {
+                hookActiveCached = com.jin.freeze.core.SwipeFreeze.moduleActive()
+                        && com.jin.freeze.core.SwipeFreeze.dolSelfActive();
+                hookActiveCheckedAt = android.os.SystemClock.uptimeMillis();
+            } catch (Throwable ignored) {
+                hookActiveCached = false;
+            } finally {
+                hookActiveRefreshing = false;
+            }
+        });
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        refreshHookActive();
         // 2.10.63-donghua：从暂停位置继续飘雪（未到 800ms 或未开启时为空操作）
         com.jin.freeze.ui.donghua.DonghuaLaunch.onResume(this);
         // 隐私模式：验证触发（super.onResume 里 AppLock 已盖罩）时关掉所有浮层 Dialog。
@@ -7183,9 +7374,6 @@ public class FreezeListActivity extends BaseActivity {
         for (Tab t : tabs) {
             entries.add(new TabSortDialog.Tab(t.id, t.name));
         }
-        int screenW = getResources().getDisplayMetrics().widthPixels;
-        int centeredLeft = (screenW - settingsDialogWidth()) / 2;
-        int xOffset = settingsPanelLeft >= 0 ? settingsPanelLeft - centeredLeft : 0;
         TabSortDialog.show(this, entries, ordered -> {
             List<Tab> reordered = new ArrayList<>();
             for (TabSortDialog.Tab o : ordered) {
@@ -7208,7 +7396,7 @@ public class FreezeListActivity extends BaseActivity {
             if (refresh != null) {
                 refresh.run();
             }
-        }, xOffset, settingsSurfaceAlpha(),
+        }, 0, settingsSurfaceAlpha(),
                 panelMode ? openBottomLimitPx() : -1, statusBarHeightPx());
     }
 
@@ -13032,6 +13220,7 @@ public class FreezeListActivity extends BaseActivity {
     private View buildRecentHeader() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setTag(R.id.recent_header_tag, Boolean.TRUE);
         root.setLayoutParams(new androidx.recyclerview.widget.RecyclerView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout row = new LinearLayout(this);
@@ -13063,12 +13252,205 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /** 最近图标格子：与列表格子同样的宽度、图标尺寸、名称与冻结灰化，但只有「点一下打开」。 */
+    /** 最近使用行上滑判定：跟手上提并放大图标；松手后才真正冻结/暂停/隐藏。 */
+    private void maybeTriggerRecentSwipe(float x, float y) {
+        if (recentSwipeCell == null) {
+            return;
+        }
+        float dx = x - recentSwipeDownX;
+        float dy = y - recentSwipeDownY;
+        float threshold = Math.max(ViewConfiguration.get(this).getScaledTouchSlop(),
+                Ui.dp(this, 28));
+        // 跟手动画：最多上提 56dp，同时轻微放大，让图标明显「被拎起来」
+        float progress = Math.max(0f, Math.min(1f, -dy / Ui.dp(this, 72)));
+        View root = recentSwipeCell.root;
+        root.animate().cancel();
+        root.setTranslationY(-Math.min(Ui.dp(this, 56), Math.max(0f, -dy) * 0.55f));
+        root.setScaleX(1f + 0.10f * progress);
+        root.setScaleY(1f + 0.10f * progress);
+        root.setElevation(Ui.dp(this, 8) * progress);
+        // 上滑时名称行和角标淡出，只留下被拎起的图标
+        setRecentIconChromeAlpha(recentSwipeCell, Math.max(0f, 1f - progress * 1.35f));
+        if (!recentSwipeReady && dy < -threshold && -dy > Math.abs(dx) * 1.3f) {
+            recentSwipeReady = true;
+            recentSwipeTriggered = true;
+            root.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+        }
+    }
+
+    /** 松手结算：达到阈值才执行动作并把图标飞向底部冻结按钮；未达标回弹，不执行。 */
+    private void settleRecentSwipe(boolean released) {
+        Cell cell = recentSwipeCell;
+        boolean ready = released && recentSwipeReady && cell != null
+                && cell.root.getTranslationY() < -Ui.dp(this, 18);
+        Item target = cell == null ? null : cell.item;
+        if (ready && target != null && !editMode && !selectMode && !moveMode
+                && !(panelMode && quickRemove) && !working) {
+            flyRecentIconToFreezeButton(cell);
+            // 放手后才真正执行冻结/暂停/隐藏（底部按钮同一套自适应逻辑）
+            freezeSingle(target);
+        } else if (cell != null) {
+            cell.root.animate().translationY(0f).scaleX(1f).scaleY(1f)
+                    .setDuration(130).start();
+            cell.root.setElevation(0f);
+            if (cell.nameRow != null) {
+                cell.nameRow.animate().alpha(1f).setDuration(130).start();
+            }
+            setRecentIconChromeAlpha(cell, 1f);
+        }
+        resetRecentSwipe();
+    }
+
+    /** 松手后把应用图标飞到右下角底部冻结按钮上并缩小淡出，作为操作反馈。 */
+    private void flyRecentIconToFreezeButton(Cell cell) {
+        if (cell == null || cell.icon == null || freezeBtn == null || !freezeBtn.isShown()
+                || isFinishing()) {
+            return;
+        }
+        ViewGroup content = findViewById(android.R.id.content);
+        if (content == null) {
+            return;
+        }
+        android.graphics.drawable.Drawable src = cell.icon.getDrawable();
+        if (src == null) {
+            return;
+        }
+        android.graphics.drawable.Drawable copy = src.getConstantState() == null
+                ? src : src.getConstantState().newDrawable(getResources()).mutate();
+        int size = Math.max(cell.icon.getWidth(), Ui.dp(this, 40));
+        ImageView flying = new ImageView(this);
+        flying.setImageDrawable(copy);
+        flying.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        content.addView(flying, new FrameLayout.LayoutParams(size, size));
+        int[] iconLoc = new int[2];
+        int[] parentLoc = new int[2];
+        int[] targetLoc = new int[2];
+        cell.icon.getLocationOnScreen(iconLoc);
+        content.getLocationOnScreen(parentLoc);
+        freezeBtn.getLocationOnScreen(targetLoc);
+        float startX = iconLoc[0] - parentLoc[0];
+        float startY = iconLoc[1] - parentLoc[1];
+        float endX = targetLoc[0] - parentLoc[0]
+                + (freezeBtn.getWidth() - size) / 2f;
+        float endY = targetLoc[1] - parentLoc[1]
+                + (freezeBtn.getHeight() - size) / 2f;
+        flying.setX(startX);
+        flying.setY(startY);
+        flying.setElevation(Ui.dp(this, 16));
+        flying.animate()
+                .x(endX)
+                .y(endY)
+                .scaleX(0.28f)
+                .scaleY(0.28f)
+                .alpha(0f)
+                .setDuration(220)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .withEndAction(() -> content.removeView(flying))
+                .start();
+        // 原位置图标回到原位，飞行中的图标由副本完成视觉反馈
+        cell.root.animate().translationY(0f).scaleX(1f).scaleY(1f)
+                .setDuration(120).start();
+        cell.root.setElevation(0f);
+        if (cell.nameRow != null) {
+            cell.nameRow.animate().alpha(1f).setDuration(120).start();
+        }
+        setRecentIconChromeAlpha(cell, 1f);
+    }
+
+    /** 最近图标上滑时把名称行与角标一起淡出/恢复，保证拖动时只剩图标本体。 */
+    private void setRecentIconChromeAlpha(Cell cell, float alpha) {
+        if (cell == null) {
+            return;
+        }
+        if (cell.nameRow != null) {
+            cell.nameRow.setAlpha(alpha);
+        }
+        if (cell.badge != null) {
+            cell.badge.setAlpha(alpha);
+        }
+        if (cell.hiddenBadge != null) {
+            cell.hiddenBadge.setAlpha(alpha);
+        }
+        if (cell.whiteBadge != null) {
+            cell.whiteBadge.setAlpha(alpha);
+        }
+    }
+
+    private void resetRecentSwipe() {
+        recentSwipeCell = null;
+        recentSwipeTriggered = false;
+        recentSwipeReady = false;
+        recentHeaderTouch = false;
+        recentSwipeConsumed = false;
+    }
+
+    /** 判断屏幕坐标是否落在最近使用应用表头（图标行 + 分割线）内。 */
+    private boolean isPointInRecentHeader(float rawX, float rawY) {
+        if (grid == null) {
+            return false;
+        }
+        int[] loc = new int[2];
+        grid.getLocationOnScreen(loc);
+        float x = rawX - loc[0];
+        float y = rawY - loc[1];
+        if (x < 0 || y < 0 || x > grid.getWidth() || y > grid.getHeight()) {
+            return false;
+        }
+        View child = grid.findChildViewUnder(x, y);
+        return child != null && child.getTag(R.id.recent_header_tag) != null;
+    }
+
+    /** 在 RecyclerView 的触摸坐标下找最近使用行里的具体格子（表头里横排多个）。 */
+    private Cell findRecentCellAt(androidx.recyclerview.widget.RecyclerView parent, float x, float y) {
+        View child = parent.findChildViewUnder(x, y);
+        if (child == null) {
+            return null;
+        }
+        return findRecentCellIn(child, x - child.getLeft() + parent.getScrollX(),
+                y - child.getTop() + parent.getScrollY());
+    }
+
+    private Cell findRecentCellIn(View v, float x, float y) {
+        Object tag = v.getTag(RECENT_TILE_TAG);
+        if (tag instanceof Cell) {
+            return (Cell) tag;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = g.getChildCount() - 1; i >= 0; i--) {
+                View c = g.getChildAt(i);
+                if (c.getVisibility() != View.VISIBLE) {
+                    continue;
+                }
+                float cx = x - c.getLeft() + g.getScrollX();
+                float cy = y - c.getTop() + g.getScrollY();
+                if (cx >= 0 && cy >= 0 && cx < c.getWidth() && cy < c.getHeight()) {
+                    Cell found = findRecentCellIn(c, cx, cy);
+                    if (found != null) {
+                        return found;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     private View buildRecentTile(Item it) {
         // 与列表格子共用同一套视图与绑定：名称左侧雪花、白名单/暂停/隐藏角标、
-        // 冻结灰化与透明度都完全一致，只在交互上收敛为「点一下打开」。
+        // 冻结灰化与透明度都完全一致，交互为「点一下打开 / 长按弹操作单 / 上滑快捷处理」。
         Cell cell = buildCellView();
         bindCellTo(cell, it);
-        cell.root.setOnLongClickListener(null);
+        cell.root.setTag(RECENT_TILE_TAG, cell);
+        cell.root.setHapticFeedbackEnabled(true);
+        cell.root.setOnLongClickListener(v -> {
+            if (cell.item == null || editMode || selectMode || moveMode
+                    || (panelMode && quickRemove) || working) {
+                return true;
+            }
+            lastLongPressAt = android.os.SystemClock.uptimeMillis();
+            showAppSheet(cell.item);
+            return true;
+        });
         // 撤掉格子的长按/拖动计时，最近行不参与换位与批量选择
         cell.root.setOnTouchListener(null);
         cell.root.setOnClickListener(v -> {
@@ -13118,7 +13500,9 @@ public class FreezeListActivity extends BaseActivity {
         prefs().edit().putString(KEY_RECENT_OPEN + currentTabId,
                 android.text.TextUtils.join("\n", keys)).apply();
         if (showRecentIcons && gridAdapter != null) {
-            gridAdapter.refreshRecent();
+            // 不在点击栈里立刻 notifyItemChanged 重建表头，延后到应用拉起之后再做
+            searchHandler.removeCallbacks(recentHeaderRefresh);
+            searchHandler.postDelayed(recentHeaderRefresh, 350);
         }
     }
 
@@ -13241,11 +13625,13 @@ public class FreezeListActivity extends BaseActivity {
                 if (!(vh instanceof VH)) {
                     continue;
                 }
-                int pos = vh.getBindingAdapterPosition();
-                if (isHeaderPosition(pos)) {
+                // 表头用视图 tag 识别，不依赖 getBindingAdapterPosition（布局/刷新途中可能为 -1，
+                // 那样会漏掉最近使用行的重绑，冻结/暂停后标识不及时刷新）
+                if (vh.itemView.getTag(R.id.recent_header_tag) != null) {
                     bindRecentHeader(vh.itemView, recent);
                     continue;
                 }
+                int pos = vh.getBindingAdapterPosition();
                 int index = pos - headerOffset();
                 if (pos >= 0 && index >= 0 && index < shown.size()) {
                     bindCellTo(((VH) vh).cell, shown.get(index));
@@ -14588,7 +14974,7 @@ public class FreezeListActivity extends BaseActivity {
                 // 互换即显式设定该应用的方式，落偏好：之后所有冻结入口都跟随它
                 rememberFreezeStyle(it, !fromSuspended);
                 rebindCells();
-                toast(fromSuspended ? "已改为冻结" : "已改为暂停");
+                toast((fromSuspended ? "已改为冻结：" : "已改为暂停：") + it.label);
                 reload();
             });
         });
@@ -15994,7 +16380,13 @@ public class FreezeListActivity extends BaseActivity {
                 it.hiddenOn = true;
                 it.frozen = true;
                 rebindCells();
-                // 隐藏/取消隐藏不再弹成功提示（列表角标已能看出状态）
+                // 隐藏成功提示与白名单同款，带上具体应用名
+                String hideMsg = "已隐藏：" + it.label;
+                if (systemToast) {
+                    toast(hideMsg);
+                } else if (!hideToasts) {
+                    FrozenTip.show(this, hideMsg);
+                }
                 // 隐藏后列表保留该应用并显示标识，不跟随「一键冻结后收起列表」关面板，
                 // 否则整页瞬间消失回桌面，看起来像闪退
                 // 隐藏账本变了要重写 hook 配置，划卡/锁屏才会按「隐藏」处理而不是冻结
@@ -16029,7 +16421,13 @@ public class FreezeListActivity extends BaseActivity {
                 it.frozen = false;
                 it.suspended = false;
                 rebindCells();
-                // 取消隐藏不弹成功提示，列表角标已能看出状态
+                // 取消隐藏成功提示与白名单同款，带上具体应用名
+                String unhideMsg = "已取消隐藏：" + it.label;
+                if (systemToast) {
+                    toast(unhideMsg);
+                } else if (!hideToasts) {
+                    FrozenTip.show(this, unhideMsg);
+                }
                 // 白名单永久有效：不因为取消隐藏就自动移出，需用户手动取消
                 // 同步 hook 配置：从 hidden 数组里移除，避免划卡/锁屏继续按隐藏处理
                 SwipeFreeze.syncAsync(this);
@@ -16424,8 +16822,22 @@ public class FreezeListActivity extends BaseActivity {
             toast("「" + it.label + "」已经是冻结状态");
             return;
         }
+        // 冻结方式跟随每个应用自己的偏好：暂停的走暂停，冻结的走停用；
+        // 没设置过偏好时跟随全局「保留桌面图标」开关。Dhizuku 只能暂停。
+        final boolean predictedPause = forcePause != null ? forcePause : freezeStylePauseOf(it);
+        // 先乐观刷新列表标识：松手/点击后立即变灰并显示冻结或暂停标，
+        // 等系统真正执行完再以真值校正；失败或跳过则回滚
+        final boolean oldFrozen = it.frozen;
+        final boolean oldSuspended = it.suspended;
+        final boolean oldDisabled = it.disabled;
+        final boolean oldSysOff = it.sysOff;
         beginWorking();
         startFreezeSpin();
+        it.frozen = true;
+        it.suspended = predictedPause;
+        it.disabled = !predictedPause;
+        it.sysOff = false;
+        rebindCells();
         IO.execute(() -> {
             // 冻结保护：充电中 / 有通知时跳过本次冻结（只在冻结前查一次，不补冻）
             String protect = FreezeProtect.skipReason(this, it.pkg);
@@ -16436,6 +16848,11 @@ public class FreezeListActivity extends BaseActivity {
                     if (isFinishing() || isDestroyed()) {
                         return;
                     }
+                    it.frozen = oldFrozen;
+                    it.suspended = oldSuspended;
+                    it.disabled = oldDisabled;
+                    it.sysOff = oldSysOff;
+                    rebindCells();
                     toast(FreezeProtect.REASON_CHARGING.equals(protect)
                             ? "充电保护中，禁止压制「" + it.label + "」"
                             : "已跳过有通知的「" + it.label + "」");
@@ -16452,6 +16869,11 @@ public class FreezeListActivity extends BaseActivity {
                     if (isFinishing() || isDestroyed()) {
                         return;
                     }
+                    it.frozen = oldFrozen;
+                    it.suspended = oldSuspended;
+                    it.disabled = oldDisabled;
+                    it.sysOff = oldSysOff;
+                    rebindCells();
                     toast("「" + it.label + "」是隐藏状态，请用「取消隐藏」");
                     reload();
                 });
@@ -16459,9 +16881,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             PrivShell.Result r;
             boolean ok;
-            // 冻结方式跟随每个应用自己的偏好：暂停的走暂停，冻结的走停用；
-            // 没设置过偏好时跟随全局「保留桌面图标」开关。Dhizuku 只能暂停。
-            boolean keep = forcePause != null ? forcePause : freezeStylePauseOf(it);
+            boolean keep = predictedPause;
             boolean blocked = false;
             boolean suspendedNow = false;
             if (keep) {
@@ -16548,6 +16968,11 @@ public class FreezeListActivity extends BaseActivity {
                     return;
                 }
                 if (!done) {
+                    it.frozen = oldFrozen;
+                    it.suspended = oldSuspended;
+                    it.disabled = oldDisabled;
+                    it.sysOff = oldSysOff;
+                    rebindCells();
                     if (blockedFinal) {
                         // 停用、暂停两条通道都被拒：只给一句话，原始输出已进日志
                         showPmError("冻结失败", it, Ui.NO_FREEZE_CHANNEL);
@@ -16563,10 +16988,12 @@ public class FreezeListActivity extends BaseActivity {
                 it.sysOff = it.disabled && isSystemDisabled(packagePart(it.pkg));
                 rememberFreezeStyle(it, suspendedFinal);
                 rebindCells();
+                String freezeMsg = (geekMode ? "已压制"
+                        : suspendedFinal ? "已暂停" : "已冻结") + "：" + it.label;
                 if (systemToast) {
-                    toast(freezeDoneWord());
+                    toast(freezeMsg);
                 } else if (!hideToasts) {
-                    FrozenTip.show(this, freezeDoneWord());
+                    FrozenTip.show(this, freezeMsg);
                 }
                 if (linked) {
                     // 副应用在后台被一起冻掉：这一屏只改了一行，副应用那几行要靠整表刷新才对得上
@@ -16640,10 +17067,12 @@ public class FreezeListActivity extends BaseActivity {
                 it.disabled = false;
                 it.sysOff = false;
                 rebindCells();
+                String unfreezeMsg = (wasSuspended ? "已取消暂停"
+                        : geekMode ? "已解禁" : "已解冻") + "：" + it.label;
                 if (systemToast) {
-                    toast(unfreezeDoneWord());
+                    toast(unfreezeMsg);
                 } else if (!hideToasts) {
-                    FrozenTip.show(this, unfreezeDoneWord());
+                    FrozenTip.show(this, unfreezeMsg);
                 }
                 // 单个开关只就地改这一行、重绑这一屏：不整表回读真值（少了 pm 禁列表 + 隐藏位 + 图标重建）
 
@@ -22276,7 +22705,10 @@ public class FreezeListActivity extends BaseActivity {
         fullStyleState.setTextSize(11);
         fullStyleState.setTextColor(getColor(R.color.text_secondary));
         fullStyleState.setGravity(Gravity.END);
-        fullStyleState.setText(fullStyle() == 2 ? "默认" : fullStyle() == 1 ? "典藏" : "经典");
+        String styleName = fullStyle() == 2 ? "默认"
+                : fullStyle() == 3 ? "半屏式"
+                : fullStyle() == 1 ? "典藏" : "经典";
+        fullStyleState.setText(styleName);
         LinearLayout fullStyleRow = new LinearLayout(this);
         fullStyleRow.setOrientation(LinearLayout.HORIZONTAL);
         fullStyleRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -22292,13 +22724,16 @@ public class FreezeListActivity extends BaseActivity {
         fullStyleRow.addView(fullStyleState, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         // 2026-12-15 用户：全屏风格弹窗的小字说明去掉，只留标题与三个选项
+        // 选项顺序：默认 / 经典 / 典藏 / 半屏式
         fullStyleRow.setOnClickListener(v -> showRadioChoiceDialog("全屏风格", null,
-                new String[]{"默认", "经典", "典藏"}, null,
-                fullStyle() == 2 ? 0 : fullStyle() == 0 ? 1 : 2, (d, which) -> {
-                    // 顺序是「默认(2)、经典(0)、典藏(1)」，这里换算回存值
-                    int style = which == 0 ? 2 : which == 1 ? 0 : 1;
+                new String[]{"默认", "经典", "典藏", "半屏式"}, null,
+                fullStyle() == 2 ? 0 : fullStyle() == 0 ? 1 : fullStyle() == 1 ? 2 : 3,
+                (d, which) -> {
+                    // 顺序是「默认(2)、经典(0)、典藏(1)、半屏式(3)」，这里换算回存值
+                    int style = which == 0 ? 2 : which == 1 ? 0 : which == 2 ? 1 : 3;
                     prefs().edit().putInt(KEY_FULL_STYLE, style).apply();
-                    fullStyleState.setText(style == 2 ? "默认" : style == 1 ? "典藏" : "经典");
+                    fullStyleState.setText(style == 2 ? "默认" : style == 3 ? "半屏式"
+                            : style == 1 ? "典藏" : "经典");
                     applyFullStyle();
                 }));
         addSubRowArrow(fullStyleRow);
@@ -23617,18 +24052,6 @@ public class FreezeListActivity extends BaseActivity {
         Ui.registerSheetCard(dialog, root);
         settingsDialog = dialog;
         Ui.setSettingsHost(dialog);
-        dialog.setOnDismissListener(d -> {
-            Ui.unregisterSheetCard(dialog);
-            Ui.clearSettingsHost(dialog);
-            if (settingsDialog == dialog) {
-                settingsDialog = null;
-            }
-            settingsBox = null;
-            this.settingsSearchBtn = null;
-            this.settingsSearchInput = null;
-            settingsSearchOpen = false;
-            settingsVisibilityBackup.clear();
-        });
         dialog.setOnKeyListener((d, keyCode, event) -> {
             if (keyCode == android.view.KeyEvent.KEYCODE_BACK
                     && event.getAction() == android.view.KeyEvent.ACTION_DOWN
@@ -23832,6 +24255,16 @@ public class FreezeListActivity extends BaseActivity {
             applyDialogGeometry(dialog, pre, root, title, settingsOpenWidth(), shadowPad);
         }
         dialog.setOnDismissListener(d -> {
+            Ui.unregisterSheetCard(dialog);
+            Ui.clearSettingsHost(dialog);
+            if (settingsDialog == dialog) {
+                settingsDialog = null;
+            }
+            settingsBox = null;
+            this.settingsSearchBtn = null;
+            this.settingsSearchInput = null;
+            settingsSearchOpen = false;
+            settingsVisibilityBackup.clear();
             if (dialogFrameAnim != null) {
                 dialogFrameAnim.cancel();
                 dialogFrameAnim = null;
@@ -31413,6 +31846,7 @@ public class FreezeListActivity extends BaseActivity {
                 + "· 置灰图标静默打开：暂停后点桌面置灰图标直接打开，回后台不再暂停；\n"
                 + "· 网页免解链启动：网页可直接唤起冻结应用；\n"
                 + "· 无感跳转唤醒：应用跳转可唤醒冻结应用；\n"
+                + "· 免解中转：发送/分享选择中转可免解跳转列表冻结应用；\n"
                 + "· 快捷方式免解打开：凚创建的无需解冻可打开；\n"
                 + "· 消除启动白底：全屏透明度调节后冷启动白底消失，半屏打开动画同步优化；\n"
                 + "【小工具】\n"
@@ -38497,13 +38931,22 @@ public class FreezeListActivity extends BaseActivity {
                     }
                     com.jin.freeze.core.SwipeFreeze.syncAsync(this);
                 } else if (dhizuku) {
-                    // Dhizuku-only 解冻：逐包走 DPM 恢复暂停（DO 只作用 user 0）
+                    // Dhizuku-only 解冻：整批一次 DPM 恢复（与 Hail 一致），不再逐包 binder
+                    List<String> names = new ArrayList<>();
                     for (String key : zeroKeys) {
-                        PrivShell.Result u = SuspendSupport.unsuspend(key);
-                        outputs.put(key, u == null || u.out == null ? "" : u.out);
+                        String name = packagePart(key);
+                        if (name != null && !name.isEmpty()) {
+                            names.add(name);
+                        }
+                    }
+                    Set<String> failed = DhizukuGate.setSuspendedBatch(this, names, false);
+                    for (String key : zeroKeys) {
+                        String name = packagePart(key);
+                        outputs.put(key, failed.contains(name)
+                                ? "error: dhizuku unsuspend failed" : "");
                     }
                     recordDiagOp("dhizuku:setPackagesSuspended",
-                            "setPackagesSuspended(*, false) × " + zeroKeys.size(), null);
+                            "setPackagesSuspended(" + names.size() + ", false) batch", null);
                 } else {
                     // 普通解冻：只有暂停缓存里有的包才 pm unsuspend，其余只 pm enable
                     // （2026-12-15：停用态包白跑 pm unsuspend 会打 "No change"，实测省 6.6s）
@@ -38524,7 +38967,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             // 解冻时主用户的暂停多是 CLI（suspender=com.android.shell）建的，pm unsuspend 不生效；
             // 先按真值真正撤销，再走下面的「是否已退出暂停」判定
-            if (!freeze && !zeroKeys.isEmpty()) {
+            if (!freeze && !zeroKeys.isEmpty() && !dhizuku) {
                 Set<String> cachedNow = SuspendSupport.cached(this);
                 Set<String> suspendNames = new LinkedHashSet<>();
                 for (String key : zeroKeys) {
@@ -38826,22 +39269,33 @@ public class FreezeListActivity extends BaseActivity {
     private Map<String, String> execSuspendBatch(List<String> pkgs, ProgressSink onProgress) {
         Map<String, String> result = new HashMap<>();
         if (DhizukuGate.only(this)) {
-            // Dhizuku-only：逐包走 DPM 暂停（DO 只作用 user 0），无 shell 输出，成败按真值复核
+            // Dhizuku-only：整批包一次 DPM 调用（与 Hail 一致），不再逐包 binder
+            List<String> names = new ArrayList<>();
+            for (String pkg : pkgs) {
+                String name = packagePart(pkg);
+                if (name != null && !name.isEmpty()) {
+                    names.add(name);
+                }
+            }
+            Set<String> failed = DhizukuGate.setSuspendedBatch(this, names, true);
             int d = 0;
             for (String pkg : pkgs) {
-                PrivShell.Result r = SuspendSupport.suspend(this, packagePart(pkg), labelOf(pkg));
-                result.put(pkg, r == null || r.out == null ? "" : r.out);
-                if (r == null || r.code != 0) {
-                    // 失败逐包落一条诊断，成功不记，避免流水被刷掉
-                    recordDiagOp("dhizuku:pkg", "setPackagesSuspended " + pkg, r);
-                } else if (onProgress != null) {
-                    d++;
-                    final int dd = d;
-                    main.post(() -> onProgress.onProgress(dd));
+                String name = packagePart(pkg);
+                boolean bad = name == null || name.isEmpty() || failed.contains(name);
+                if (bad) {
+                    result.put(pkg, "error: dhizuku suspend failed");
+                    recordDiagOp("dhizuku:pkg", "setPackagesSuspended " + name + " failed", null);
+                } else {
+                    result.put(pkg, "");
+                    if (onProgress != null) {
+                        d++;
+                        final int dd = d;
+                        main.post(() -> onProgress.onProgress(dd));
+                    }
                 }
             }
             recordDiagOp("dhizuku:setPackagesSuspended",
-                    "setPackagesSuspended(*, true) × " + pkgs.size(), null);
+                    "setPackagesSuspended(" + names.size() + ", true) batch", null);
             return result;
         }
         // root：一条命令、一个进程处理整份名单（每个包仍带自己的弹窗文案）。
@@ -38931,6 +39385,52 @@ public class FreezeListActivity extends BaseActivity {
      * 冻结（含暂停）的应用点击后一步到位：撤销暂停 + 启用（需要时）后直接打开，
      * 不弹任何二次确认。成功路径完全静默，失败只给一句短原因。
      */
+    /**
+     * 免等待快速打开：DoL Hook 在线且主用户、能拿到启动入口时，直接走系统 startActivity。
+     * system_server 的 ActivityStarter.executeRequest Hook 会在本次启动前：
+     * 暂停态 → 清 FLAG_SUSPENDED 并用 PackageManagerInternal 直接撤暂停；
+     * 停用态 → 直接 enable + 重解析 activityInfo。
+     * 全程在系统进程里完成（几十毫秒级），比应用侧另起 su / pm / app_process 快得多。
+     * 失败时返回 false 走原来的同步解冻兜底。
+     */
+    private boolean tryFastOpenFrozen(Item it, boolean recordRecent) {
+        if (it == null || it.userId != 0 || !hookActiveCached()) {
+            return false;
+        }
+        final String name = packagePart(it.pkg);
+        if (hasCloneInstance(name)) {
+            return false;
+        }
+        Intent probe;
+        try {
+            probe = getPackageManager().getLaunchIntentForPackage(name);
+        } catch (Throwable t) {
+            probe = null;
+        }
+        if (probe == null) {
+            return false;
+        }
+        final List<String> subKeys = subsOf(it.pkg);
+        it.frozen = false;
+        it.suspended = false;
+        it.disabled = false;
+        it.sysOff = false;
+        SuspendSupport.forget(this, name);
+        rebindCells();
+        launch(it, recordRecent);
+        main.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            rebindCells();
+            for (String subKey : subKeys) {
+                unfreezeSubQuiet(subKey);
+            }
+            reload();
+        }, 300);
+        return true;
+    }
+
     private void unfreezeAndOpen(Item it) {
         unfreezeAndOpen(it, true);
     }
@@ -38946,29 +39446,91 @@ public class FreezeListActivity extends BaseActivity {
             openHidden(it);
             return;
         }
+        // 模块在线时学黑白门增强服务：不先在应用侧等 root shell 撤销暂停/启用，
+        // 直接 startActivity，由 system_server 里的 DoL Hook 同步抹掉暂停/停用标记并立即放行。
+        if (tryFastOpenFrozen(it, recordRecent)) {
+            return;
+        }
         // 主应用配了副应用：正常打开主应用，同时在后台顺带解冻所有副应用
         final List<String> subKeys = subsOf(it.pkg);
         beginWorking();
         // 走 OPEN 独立线程：IO 里排着列表刷新/图标加载，点击不能排在它们后面
         com.jin.freeze.JinApp.OPEN.execute(() -> {
-            PrivShell.Result r = execPm(it.pkg, it.userId, false);
-            // 点开应用走快速判定：pm 返回成功即认为解冻完成，不再跑 pm list / dumpsys 复核
-            //（这两次查询要 200ms 以上），真值由随后的 reload 在后台校正
-            boolean ok = isPmOk(r);
-            if (ok) {
-                // 暂停态要等系统真正撤销后再拉起，否则仍会被暂停确认框拦一下（二次确认）
-                waitSuspendCleared(it);
+            // 暂停态只撤暂停，不再顺带跑一次多余的 pm enable（少一次 pm 进程启动）；
+            // 停用冻结态只需 pm enable；其余仍走完整解冻
+            final boolean wasPaused = it.suspended
+                    || SuspendSupport.cached(this).contains(packagePart(it.pkg))
+                    // Dhizuku 模式不缓存暂停？以系统 FLAG_SUSPENDED 为准，避免状态陈旧时误走 pm enable 分支
+                    || (AuthMode.DHIZUKU.equals(AuthMode.get(this))
+                        && Boolean.TRUE.equals(DhizukuGate.isSuspended(this, packagePart(it.pkg))));
+            PrivShell.Result r;
+            boolean ok;
+            boolean stillPaused = false;
+            boolean foreignPaused = false;
+            if (wasPaused) {
+                // 1) 学黑白门：直接让 root 常驻守护在它进程内调 IPackageManager（毫秒级，不 spawn 进程）
+                boolean fastDone = com.jin.freeze.core.RootFastLite.requestFastUnfreeze(
+                        FreezeListActivity.this, packagePart(it.pkg), it.userId);
+                if (fastDone) {
+                    r = null;
+                    ok = true;
+                } else {
+                    // 2) 守护不可用时再走 DoL 放行 / 旧解冻兜底
+                    r = SuspendSupport.unsuspendFast(this, packagePart(it.pkg), it.userId);
+                    stillPaused = r != null && r.out != null
+                            && r.out.contains("new suspended state: true");
+                    ok = r != null && !r.timeout && r.code == 0 && !stillPaused;
+                }
+                if (ok && it.disabled && !fastDone) {
+                    // 少数应用同时被停用过：补一次 enable 把图标放回来
+                    PrivShell.Result er = PrivShell.exec("pm enable --user " + it.userId + " "
+                            + packagePart(it.pkg), 15);
+                    ok = isPmOk(er);
+                }
+                // pm 已明确撤销就直接拉起；只有仍显示暂停时才短轮询兜底
+                if (!ok && stillPaused) {
+                    waitSuspendCleared(it);
+                    ok = !Boolean.TRUE.equals(SuspendSupport.suspendedOne(packagePart(it.pkg)));
+                }
+            } else {
+                // 停用冻结态同样先让 root 守护进程内直接 setApplicationEnabledSetting（毫秒级）
+                if (com.jin.freeze.core.RootFastLite.requestFastUnfreeze(
+                        FreezeListActivity.this, packagePart(it.pkg), it.userId)) {
+                    r = null;
+                    ok = true;
+                } else {
+                    r = PrivShell.exec("pm enable --user " + it.userId + " "
+                            + packagePart(it.pkg), 20);
+                    // 点开应用走快速判定：pm 返回成功即认为解冻完成，不再跑 pm list / dumpsys 复核
+                    //（这两次查询要 200ms 以上），真值由随后的 reload 在后台校正
+                    ok = isPmOk(r);
+                    if (ok) {
+                        // 兜底：状态可能陈旧（实际仍是暂停），确保暂停已撤销后再拉起
+                        waitSuspendCleared(it);
+                    }
+                }
             }
+            // Dhizuku 的 DPM 撤销只清自己（android）的暂停记录；若应用仍被旧 Root/Shizuku
+            // 的记录（suspender=com.android.shell）暂停，直接拉起必弹系统确认框，这里拦住并说明。
+            if (ok && it.userId == 0 && AuthMode.DHIZUKU.equals(AuthMode.get(this))
+                    && Boolean.TRUE.equals(DhizukuGate.isSuspended(this, packagePart(it.pkg)))) {
+                ok = false;
+                foreignPaused = true;
+            }
+            final boolean okFinal = ok;
+            final boolean foreignFinal = foreignPaused;
             // 撤销暂停失败时单独给一句，不落到通用的「启用未生效」
-            final String failReason = !ok && SuspendSupport.cached(this).contains(it.pkg)
+            final String failReason = foreignFinal
+                    ? "该应用由其它方式（旧版 Root/Shizuku）暂停，Dhizuku 无法解除，请切回原授权方式解冻"
+                    : (!okFinal && SuspendSupport.cached(this).contains(it.pkg)
                     && Boolean.TRUE.equals(SuspendSupport.suspendedOne(it.pkg))
-                    ? "本机不允许取消暂停，无法打开" : null;
+                    ? "本机不允许取消暂停，无法打开" : null);
             main.post(() -> {
                 finishWorking();
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
-                if (!ok) {
+                if (!okFinal) {
                     Ui.smallDialog(this, "解冻失败，无法打开",
                             it.label + "：" + (failReason != null
                                     ? failReason : Ui.pmReason(r, false)), "知道了");
@@ -38981,14 +39543,20 @@ public class FreezeListActivity extends BaseActivity {
                 if (it.userId == 0) {
                     SuspendSupport.forget(this, packagePart(it.pkg));
                 }
-                // 顺序在进入本方法时已经固化，这里不必再钉一次
-                rebindCells();
+                // 先拉起应用，界面重绑/刷新放到拉起之后，别挡在打开的路径上
                 launch(it, recordRecent);
-                // 副应用顺带解冻放到主应用拉起之后，别挡在打开的路径上
-                for (String subKey : subKeys) {
-                    unfreezeSubQuiet(subKey);
-                }
-                reload();
+                final List<String> subs = subKeys;
+                main.postDelayed(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    rebindCells();
+                    // 副应用顺带解冻放到主应用拉起之后，别挡在打开的路径上
+                    for (String subKey : subs) {
+                        unfreezeSubQuiet(subKey);
+                    }
+                    reload();
+                }, 220);
             });
         });
     }
@@ -39047,6 +39615,16 @@ public class FreezeListActivity extends BaseActivity {
         SuspendSupport.clearForeignSuspension(pkg);
     }
 
+    /** 列表里是否存在同包名的双开/分身实例：有则不能直接 startActivity，否则系统会弹双开选择框。 */
+    private boolean hasCloneInstance(String pkg) {
+        for (Item x : items) {
+            if (x.userId != 0 && packagePart(x.pkg).equals(pkg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void launch(Item it) {
         launch(it, true);
     }
@@ -39092,6 +39670,16 @@ public class FreezeListActivity extends BaseActivity {
         // 统一改为在后台线程用 --user 0 明确启动，拿不到权限时才退回 startActivity。
         // （PrivShell 探测会阻塞，不能放在主线程）
         final Intent launch = i;
+        // 没有双开/分身实例的包直接用系统 startActivity 拉起：省掉 su/Shizuku 执行 am start
+        // 的一次 shell 往返，点击响应明显更快；有分身实例时仍走 --user 0 的 shell 启动，避免双开选择框。
+        if (!hasCloneInstance(name)) {
+            try {
+                startActivity(launch);
+                return;
+            } catch (Exception ignored) {
+                // 直接拉起失败再退回后台 shell 路径兜底
+            }
+        }
         com.jin.freeze.JinApp.OPEN.execute(() -> {
             String comp = launch.getComponent() == null ? null
                     : launch.getComponent().flattenToShortString();

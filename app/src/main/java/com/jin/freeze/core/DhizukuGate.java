@@ -38,6 +38,11 @@ public final class DhizukuGate {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private static Context appCtx;
+    /** 进程内缓存：一次验证通过后不再每次暂停/解冻都重跑 init + 权限 + 委托 scope 查询（Hail 同款做法）。 */
+    private static volatile boolean readyCache;
+    private static volatile DevicePolicyManager dpmCache;
+    private static final Object DPM_LOCK = new Object();
+    private static final Object SCOPE_LOCK = new Object();
 
     private DhizukuGate() {
     }
@@ -75,6 +80,12 @@ public final class DhizukuGate {
             if (granted != authorized(appCtx)) {
                 setAuthorized(granted);
             }
+            if (granted) {
+                // 启动/回前台时顺手预热一次，第一次点列表里的暂停应用也不用再等权限/委托校验
+                readyCache = init() && Dhizuku.isPermissionGranted() && ensureDelegation();
+            } else {
+                invalidateReady();
+            }
         } catch (Throwable ignored) {
             // 读不到就沿用旧记录
         }
@@ -90,6 +101,32 @@ public final class DhizukuGate {
         if (appCtx != null) {
             appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .edit().putBoolean(KEY_GRANTED, granted).apply();
+        }
+        if (!granted) {
+            invalidateReady();
+        }
+    }
+
+    /** 授权变了 / binder 调用失败后清缓存，下一次操作重新校验一次。 */
+    private static void invalidateReady() {
+        readyCache = false;
+        synchronized (DPM_LOCK) {
+            dpmCache = null;
+        }
+    }
+
+    private static DevicePolicyManager dpm() {
+        DevicePolicyManager d = dpmCache;
+        if (d != null) {
+            return d;
+        }
+        synchronized (DPM_LOCK) {
+            d = dpmCache;
+            if (d == null && appCtx != null) {
+                d = (DevicePolicyManager) appCtx.getSystemService(Context.DEVICE_POLICY_SERVICE);
+                dpmCache = d;
+            }
+            return d;
         }
     }
 
@@ -122,8 +159,13 @@ public final class DhizukuGate {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             return false;
         }
+        if (readyCache) {
+            return true;
+        }
         try {
-            return init() && Dhizuku.isPermissionGranted() && ensureDelegation();
+            boolean ok = init() && Dhizuku.isPermissionGranted() && ensureDelegation();
+            readyCache = ok;
+            return ok;
         } catch (Throwable ignored) {
             return false;
         }
@@ -133,16 +175,18 @@ public final class DhizukuGate {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             return false;
         }
-        try {
-            if (hasPackageAccessScope(Dhizuku.getDelegatedScopes())) {
-                return true;
+        synchronized (SCOPE_LOCK) {
+            try {
+                if (hasPackageAccessScope(Dhizuku.getDelegatedScopes())) {
+                    return true;
+                }
+                Dhizuku.setDelegatedScopes(
+                        new String[]{DevicePolicyManager.DELEGATION_PACKAGE_ACCESS});
+                return hasPackageAccessScope(Dhizuku.getDelegatedScopes());
+            } catch (Throwable t) {
+                Log.w(TAG, "dhizuku setDelegatedScopes failed", t);
+                return false;
             }
-            Dhizuku.setDelegatedScopes(
-                    new String[]{DevicePolicyManager.DELEGATION_PACKAGE_ACCESS});
-            return hasPackageAccessScope(Dhizuku.getDelegatedScopes());
-        } catch (Throwable t) {
-            Log.w(TAG, "dhizuku setDelegatedScopes failed", t);
-            return false;
         }
     }
 
@@ -205,9 +249,12 @@ public final class DhizukuGate {
                 @Override
                 public void onRequestPermission(int grantResult) {
                     MAIN.post(() -> {
-                        setAuthorized(grantResult == PackageManager.PERMISSION_GRANTED);
-                        if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                            ensureDelegation();
+                        boolean granted = grantResult == PackageManager.PERMISSION_GRANTED;
+                        setAuthorized(granted);
+                        if (granted) {
+                            readyCache = ensureDelegation();
+                        } else {
+                            invalidateReady();
                         }
                         PrivShell.reset();
                         if (onDone != null) {
@@ -235,21 +282,88 @@ public final class DhizukuGate {
     }
 
     private static PrivShell.Result setSuspended(String pkg, boolean suspended) {
+        // 与 Hail 的 HDhizuku.setAppSuspended 对齐：校验通过后只保留一次 DPM binder 调用，
+        // 不再每个应用都重复 init / isPermissionGranted / getDelegatedScopes（批量暂停会慢很多）。
         if (!ready()) {
             return new PrivShell.Result(1, "error: dhizuku not authorized", false);
         }
-        try {
-            DevicePolicyManager dpm = (DevicePolicyManager) appCtx
-                    .getSystemService(Context.DEVICE_POLICY_SERVICE);
-            String[] failed = dpm.setPackagesSuspended(null, new String[]{pkg}, suspended);
-            if (failed == null || failed.length == 0) {
-                return new PrivShell.Result(0, "", false);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                DevicePolicyManager dpm = dpm();
+                if (dpm == null) {
+                    return new PrivShell.Result(1, "error: dhizuku no dpm", false);
+                }
+                String[] failed = dpm.setPackagesSuspended(null, new String[]{pkg}, suspended);
+                if (failed == null || failed.length == 0) {
+                    return new PrivShell.Result(0, "", false);
+                }
+                return new PrivShell.Result(1, "error: dhizuku rejected " + pkg, false);
+            } catch (SecurityException se) {
+                // 授权/委托被撤销或进程重建：清缓存完整再验证一次，仍失败就报错
+                invalidateReady();
+                if (attempt == 0 && ready()) {
+                    continue;
+                }
+                Log.w(TAG, "dhizuku setPackagesSuspended denied: " + pkg, se);
+                return new PrivShell.Result(1, "error: dhizuku failed " + pkg, false);
+            } catch (Throwable t) {
+                Log.w(TAG, "dhizuku setPackagesSuspended failed: " + pkg, t);
+                return new PrivShell.Result(1, "error: dhizuku failed " + pkg, false);
             }
-            return new PrivShell.Result(1, "error: dhizuku rejected " + pkg, false);
-        } catch (Throwable t) {
-            Log.w(TAG, "dhizuku setPackagesSuspended failed: " + pkg, t);
-            return new PrivShell.Result(1, "error: dhizuku failed " + pkg, false);
         }
+        return new PrivShell.Result(1, "error: dhizuku failed " + pkg, false);
+    }
+
+    /**
+     * 批量暂停/恢复：与 Hail 相同，一次 DPM binder 调用传入整个包数组，避免逐包循环。
+     * 返回 DPM 拒绝的包集合（空集合=全部成功；授权不可用/异常时返回全部输入包）。
+     */
+    public static Set<String> setSuspendedBatch(Context c, Collection<String> pkgs, boolean suspended) {
+        remember(c);
+        java.util.LinkedHashSet<String> all = new java.util.LinkedHashSet<>();
+        if (pkgs != null) {
+            for (String p : pkgs) {
+                if (p != null && !p.isEmpty()) {
+                    all.add(p);
+                }
+            }
+        }
+        if (all.isEmpty()) {
+            return new HashSet<>();
+        }
+        if (!ready()) {
+            return new HashSet<>(all);
+        }
+        String[] arr = all.toArray(new String[0]);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                DevicePolicyManager dpm = dpm();
+                if (dpm == null) {
+                    return new HashSet<>(all);
+                }
+                String[] failed = dpm.setPackagesSuspended(null, arr, suspended);
+                Set<String> out = new HashSet<>();
+                if (failed != null) {
+                    for (String f : failed) {
+                        if (f != null) {
+                            out.add(f);
+                        }
+                    }
+                }
+                return out;
+            } catch (SecurityException se) {
+                invalidateReady();
+                if (attempt == 0 && ready()) {
+                    continue;
+                }
+                Log.w(TAG, "dhizuku batch setPackagesSuspended denied", se);
+                return new HashSet<>(all);
+            } catch (Throwable t) {
+                Log.w(TAG, "dhizuku batch setPackagesSuspended failed", t);
+                return new HashSet<>(all);
+            }
+        }
+        return new HashSet<>(all);
     }
 
     /**

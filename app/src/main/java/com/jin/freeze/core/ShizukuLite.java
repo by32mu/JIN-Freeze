@@ -443,6 +443,61 @@ public final class ShizukuLite {
                 + "rm -f /data/local/tmp/jin_lite/status.txt", 5);
     }
 
+    /**
+     * 列表点击极速解冻：优先直接调 Shizuku UserService binder（毫秒级）；
+     * UserService 不可用时退回常驻 jin_lite 守护的请求文件通道（双方可访问的外部 files 目录）。
+     */
+    public static boolean fastUnfreeze(Context context, String pkg, int userId) {
+        if (pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        IJinLite s = service;
+        if (s != null) {
+            try {
+                return "ok".equals(s.fastUnfreeze(pkg, userId));
+            } catch (Throwable t) {
+                lastError = String.valueOf(t);
+                service = null;
+                binding = false;
+            }
+        }
+        if (context == null) {
+            return false;
+        }
+        try {
+            Context app = context.getApplicationContext();
+            java.io.File dir = app.getExternalFilesDir(null);
+            if (dir == null || !dir.exists()) {
+                return false;
+            }
+            java.io.File req = new java.io.File(dir, "jin_lite_req");
+            java.io.File ack = new java.io.File(dir, "jin_lite_ack");
+            String nonce = Long.toString(System.nanoTime());
+            java.io.FileOutputStream out = new java.io.FileOutputStream(req, false);
+            out.write(("u|" + nonce + "|" + pkg + "|" + userId).getBytes("UTF-8"));
+            out.flush();
+            out.close();
+            long deadline = System.currentTimeMillis() + 120L;
+            byte[] buf = new byte[128];
+            while (System.currentTimeMillis() < deadline) {
+                if (ack.exists() && ack.length() > 0) {
+                    java.io.FileInputStream in = new java.io.FileInputStream(ack);
+                    int n = in.read(buf);
+                    in.close();
+                    if (n > 0) {
+                        String str = new String(buf, 0, n, "UTF-8");
+                        if (str.startsWith(nonce + "|")) {
+                            return str.contains("|ok");
+                        }
+                    }
+                }
+                Thread.sleep(3L);
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     /** 读服务自检信息（在 IO 线程调用）。 */
     public static String statusBlocking() {
         IJinLite s = service;

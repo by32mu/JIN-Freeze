@@ -38,4 +38,7 @@ interface IJinLite {
 
     /** RootFlash / Shizuku 无感跳转总开关：开=全部冻结应用可跳转，关=不预解冻。 */
     void syncJump(boolean enabled) = 6;
+
+    /** 列表点击极速解冻：在常驻服务进程内直接 Binder 调 IPackageManager 撤暂停+启用。 */
+    String fastUnfreeze(in String pkg, int userId) = 7;
 }

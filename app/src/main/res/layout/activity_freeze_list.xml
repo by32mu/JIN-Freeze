@@ -108,6 +108,7 @@
         </FrameLayout>
 
         <LinearLayout
+            android:id="@+id/top_area"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
@@ -147,6 +148,7 @@
 
                 <!-- 标签条：内置两个 + 自定义，横向可滚动，内容由代码按配置生成 -->
                 <HorizontalScrollView
+                    android:id="@+id/tab_scroll"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"

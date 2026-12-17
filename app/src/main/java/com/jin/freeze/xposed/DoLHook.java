@@ -47,6 +47,17 @@ final class DoLHook {
     }
 
     static void install(ClassLoader classLoader, HookKit kit) {
+        // 能力标记：本版模块支持「凚自身发起的启动直接走 DoL 放行」。
+        // system_server 重启后才会写入新标记；应用据此决定是否走秒开快路径，避免旧 Hook 未加载时误触发暂停确认框。
+        try {
+            java.io.FileOutputStream fos = new java.io.FileOutputStream("/data/system/jin_freeze_dol_self");
+            try {
+                fos.write("1".getBytes());
+            } finally {
+                fos.close();
+            }
+        } catch (Throwable ignored) {
+        }
         Class<?> starter = findClass(ACTIVITY_STARTER, classLoader);
         if (starter == null) {
             kit.log("DoL：找不到 " + ACTIVITY_STARTER);
@@ -107,6 +118,9 @@ final class DoLHook {
         // 既能让支付页直接打开，也能把结果正常回传给调用方。桥接例外里的包不处理。
         boolean relayStart = JinHookConfig.relayEnabled() && !launcherStart
                 && isThirdPartyCaller(request, intent) && !JinHookConfig.relayException(pkg);
+        // 凚列表/最近行自己发起启动：直接沿用 DoL 活体解冻，在 system_server 里抹掉暂停/启用标记后立即放行，
+        // 不在应用侧等 root shell / pm 子进程；效果类似黑白门「增强服务」的直接启动变灰应用。
+        boolean jinSelfOpen = isJinSelf(request);
         boolean silentOpen = JinHookConfig.silentOpenEnabled();
         boolean linkThaw = JinHookConfig.linkThawEnabled();
         boolean launcherShow = JinHookConfig.launcherShowEnabled();
@@ -124,7 +138,7 @@ final class DoLHook {
                 && !(launcherShow && launcherStart)
                 && suspendedNow;
         if (!silentOpen && !linkThaw
-                && !appJump && !shortcutStart && !relayStart
+                && !appJump && !shortcutStart && !relayStart && !jinSelfOpen
                 && !(launcherShow && launcherStart) && !pausedLauncher) {
             return;
         }
@@ -168,7 +182,7 @@ final class DoLHook {
                             : (JinHookConfig.silentOpenEnabled() ? "静默打开" : "桌面打开");
                     kit.log(how + "解暂停完成: " + pkg);
                 }
-                scheduleRefreeze(pkg, targetUser, appJump, shortcutStart);
+                scheduleRefreeze(pkg, targetUser, appJump, shortcutStart, jinSelfOpen);
                 thawSubs(pkg, targetUser, kit);
                 return;
             }
@@ -178,7 +192,7 @@ final class DoLHook {
             JinFreeze.unfreezeNow(pkg, targetUser);
             waitEnabled(pkg, targetUser);
             makeLaunchable(activityInfo);
-            scheduleRefreeze(pkg, targetUser, appJump, shortcutStart);
+            scheduleRefreeze(pkg, targetUser, appJump, shortcutStart, jinSelfOpen);
             thawSubs(pkg, targetUser, kit);
             return;
         }
@@ -215,7 +229,7 @@ final class DoLHook {
                 kit.log("DoL 直取 activityInfo 失败: " + pkg);
             }
         }
-        scheduleRefreeze(pkg, targetUser, appJump, shortcutStart);
+        scheduleRefreeze(pkg, targetUser, appJump, shortcutStart, jinSelfOpen);
         thawSubs(pkg, targetUser, kit);
     }
 
@@ -329,7 +343,11 @@ final class DoLHook {
      * 只有真正「本次执行了免解链或跳转唤醒解冻」才调度，避免影响其它通道。
      */
     private static void scheduleRefreeze(String pkg, int userId, boolean appJump,
-                                        boolean shortcutStart) {
+                                        boolean shortcutStart, boolean listOpen) {
+        if (listOpen && !shortcutStart) {
+            // 从凚自己的列表/最近行打开：确实解冻并保持打开，不回冻；回冻仍交给划卡/锁屏通道
+            return;
+        }
         if (shortcutStart) {
             // 快捷方式有自己的档位（立即 / N 秒 / 不回冻），优先于另外两条
             RefreezeScheduler.schedule(pkg, userId,

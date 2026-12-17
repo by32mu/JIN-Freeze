@@ -168,6 +168,7 @@ public final class TabSortDialog {
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             // 跟随设置面板的拖动偏移，保证左边缘对齐
             android.view.WindowManager.LayoutParams lp = dialog.getWindow().getAttributes();
+            lp.gravity = Gravity.CENTER_HORIZONTAL;
             lp.x = xOffsetPx;
             dialog.getWindow().setAttributes(lp);
         }

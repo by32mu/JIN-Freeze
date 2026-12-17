@@ -243,6 +243,57 @@ public final class RootFastLite {
         }
     }
 
+    /**
+     * 通过 root 常驻守护做极速解冻（全程进程内 binder 调用，不 spawn su / pm / app_process）。
+     * 在 IO 线程调用；写请求到自己的 files 目录后短轮询回执（典型 20-60ms）。
+     */
+    public static boolean requestFastUnfreeze(Context context, String pkg, int userId) {
+        if (context == null || pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        // Dhizuku 直接在凚进程内调 DPM，不走守护；RootLite 不走常驻根守护
+        String mode = AuthMode.get(context);
+        if (AuthMode.DHIZUKU.equals(mode) || AuthMode.ROOT.equals(mode)) {
+            return false;
+        }
+        if (AuthMode.SHIZUKU.equals(mode)) {
+            return ShizukuLite.fastUnfreeze(context, pkg, userId);
+        }
+        try {
+            java.io.File dir = context.getApplicationContext().getFilesDir();
+            java.io.File req = new java.io.File(dir, "jin_fast_req");
+            java.io.File ack = new java.io.File(dir, "jin_fast_ack");
+            String nonce = Long.toString(System.nanoTime());
+            byte[] payload = ("u|" + nonce + "|" + pkg + "|" + userId).getBytes("UTF-8");
+            java.io.FileOutputStream out = new java.io.FileOutputStream(req);
+            out.write(payload);
+            out.flush();
+            out.close();
+            long deadline = System.currentTimeMillis() + 140L;
+            byte[] buf = new byte[128];
+            while (System.currentTimeMillis() < deadline) {
+                if (ack.exists() && ack.length() > 0) {
+                    java.io.FileInputStream in = new java.io.FileInputStream(ack);
+                    int n = in.read(buf);
+                    in.close();
+                    if (n > 0) {
+                        String s = new String(buf, 0, n, "UTF-8");
+                        if (s.startsWith(nonce + "|")) {
+                            return s.contains("|ok");
+                        }
+                    }
+                }
+                Thread.sleep(4L);
+            }
+        } catch (Throwable ignored) {
+        }
+        // 自动模式且 root 守护没在跑时，若 Shizuku 常驻可用也走极速通道
+        if (AuthMode.AUTO.equals(mode)) {
+            return ShizukuLite.fastUnfreeze(context, pkg, userId);
+        }
+        return false;
+    }
+
     private static android.content.SharedPreferences prefs(Context c) {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }

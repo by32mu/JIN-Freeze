@@ -296,11 +296,20 @@ public final class SuspendSupport {
             return new HashSet<>();
         }
         if (dhizukuOnly()) {
+            // 一次 DPM 调用批量恢复，避免逐包 binder（与 Hail / 冻结批量路径一致）
+            List<String> valid = new ArrayList<>();
             for (String p : work) {
-                unsuspend(p);
+                if (p != null && p.matches("[A-Za-z0-9._]+")) {
+                    valid.add(p);
+                }
+            }
+            if (!valid.isEmpty()) {
+                DhizukuGate.setSuspendedBatch(appCtx, valid, false);
+            }
+            for (String p : valid) {
                 notifyDone(listener, p);
             }
-            return suspendedAmong(work);
+            return suspendedAmong(valid);
         }
         List<String> list = new ArrayList<>();
         StringBuilder script = new StringBuilder();
@@ -463,11 +472,12 @@ public final class SuspendSupport {
             }
             return r;
         }
-        if (dhizukuOnly()) {
+        if (AuthMode.isDhizuku(appCtx)) {
+            // 手动 Dhizuku：只走一次 DPM 调用，不再先跑 dhizukuOnly() 的完整 ready 检查
             return DhizukuGate.unsuspend(appCtx, pkg);
         }
-        if (AuthMode.isDhizuku(appCtx)) {
-            return new PrivShell.Result(-1, "Dhizuku 暂不可用，请重新授权", false);
+        if (dhizukuOnly()) {
+            return DhizukuGate.unsuspend(appCtx, pkg);
         }
         PrivShell.Result r = PrivShell.exec("pm unsuspend --user 0 " + pkg, 20);
         if (r.out == null || !r.out.contains("new suspended state: true")) {
@@ -478,6 +488,34 @@ public final class SuspendSupport {
             return new PrivShell.Result(0, "", false);
         }
         return r;
+    }
+
+    /**
+     * 点开暂停应用时的快速撤销：root 模式下本机暂停就是 CLI 以 shell 身份建的，
+     * 直接起一次 CLI 用同一身份撤销，不再先跑必然失败的 pm unsuspend、也不再 dumpsys 复核，
+     * 省掉两次进程/查询耗时；CLI 失败时才退回完整兜底链路。
+     */
+    public static PrivShell.Result unsuspendFast(Context c, String pkg, int userId) {
+        if (c != null && appCtx == null) {
+            prefs(c);
+        }
+        // 与 Hail 的 launchApp 一致：点到暂停应用时同步做一次 DPM 取消暂停（进程内直接 binder，
+        // 校验状态已缓存），回来立刻 startActivity，就不会再弹系统「应用已被暂停」确认框。
+        if (userId == 0 && AuthMode.isDhizuku(appCtx)) {
+            PrivShell.Result dr = DhizukuGate.unsuspend(appCtx, pkg);
+            if (dr != null && dr.code == 0) {
+                return dr;
+            }
+        }
+        if (userId == 0 && !dhizukuOnly() && !AuthMode.isDhizuku(appCtx)
+                && PrivShell.rootLike() && appCtx != null) {
+            PrivShell.Result r = PrivShell.exec(cliCommand(appCtx, pkg, "", "u",
+                    "com.android.shell", userId), 20);
+            if (r != null && r.code == 0 && r.out != null && r.out.contains("JIN_SUSPEND_OK")) {
+                return new PrivShell.Result(0, "", false);
+            }
+        }
+        return unsuspend(pkg, userId);
     }
 
     /**
