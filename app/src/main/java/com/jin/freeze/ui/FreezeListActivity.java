@@ -2014,7 +2014,8 @@ public class FreezeListActivity extends BaseActivity {
             // 状态栏黑条在这里一次挂好（高度一次算准），之后只改 alpha，不触发窗口/inset 重算
             ensureIntroStatusView();
             if (savedInstanceState == null && consumeIntroRequest()) {
-                playIntro();
+                // 2.10.63-donghua：false = 冷启动（窗口过渡由 LaunchActivity/FreezePanelActivity 负责）
+                playIntro(false);
             }
         }
 
@@ -2438,6 +2439,8 @@ public class FreezeListActivity extends BaseActivity {
         applyBackdropStrength();
         // 顶部圆角档位（0 = 直角）：必须在背景铺好之后刷一次，之后改档位就地重设
         applyPanelRadius();
+        // 2.10.63-donghua 隔离移植：开启时按冰箱时间线在 800ms 后淡入飘雪（开关关掉时不生效）
+        com.jin.freeze.ui.donghua.DonghuaLaunch.onSetupPanel(this);
     }
 
     /**
@@ -2476,6 +2479,15 @@ public class FreezeListActivity extends BaseActivity {
         // 把锁罩那层 16dp 改回 5.6dp——模糊一弱，壁纸的明暗就露出来，
         // 表现就是「状态栏那条和锁罩中间深浅不一」（2026-12-11 20:24 反馈）。
         if (com.jin.freeze.core.AppLock.hasCover(this)) {
+            return;
+        }
+        // 2.10.63-donghua：半屏外侧遮罩仍走冰箱的窗口模糊通道，但压暗与模糊强度必须继续
+        // 跟随“半屏外侧透明度”滑块（KEY_BLUR），否则拖动滑块没有反应。
+        if (com.jin.freeze.ui.donghua.DonghuaConfig.ENABLED) {
+            int dPct = Math.max(0, Math.min(100, prefs().getInt(lk(KEY_BLUR), 20)));
+            int blurPx = Math.round(Ui.dp(this, 28) * dPct / 100f);
+            com.jin.freeze.ui.donghua.DonghuaLaunch.applyBackdrop(
+                    this, blurPausedForUnlock, panelScrimColor(), blurPx);
             return;
         }
         // 默认 20：滑块显示 80% 透明度
@@ -5116,7 +5128,8 @@ public class FreezeListActivity extends BaseActivity {
         // singleTask 复用时窗口不重建：这里补播过渡，保证第 N 次拉起和第 1 次是同一条节奏
         if (panelMode && intent != null && intent.getBooleanExtra(EXTRA_PLAY_INTRO, false)) {
             intent.removeExtra(EXTRA_PLAY_INTRO);
-            playIntro();
+            // 2.10.63-donghua：true = 窗口复用（onNewIntent），需自行补播整窗上滑
+            playIntro(true);
         }
         // 再次点桌面图标也算一次「打开 app」：复用同一套启动检查
         if (intent != null && intent.getBooleanExtra(EXTRA_CHECK_PRIV, false)) {
@@ -5150,8 +5163,16 @@ public class FreezeListActivity extends BaseActivity {
      * 冷启动时两者能差几百毫秒，若在 onCreate 就起跑，窗口真正显示时动画可能已经跑到一半甚至结束，
      * 于是「第一次慢、之后一开就到位」的差异就出来了。对齐首帧后每次看到的都是完整一轮。
      */
-    private void playIntro() {
+    private void playIntro(boolean replay) {
         if (!panelMode) {
+            return;
+        }
+        // 2.10.63-donghua 隔离移植：
+        // 旧版是 panel_intro_scrim 黑遮罩淡入/停留/淡出；donghua 开关开启时改走冰箱启动链路：
+        //   冷启动整窗 75%→0 上滑由 LaunchActivity/FreezePanelActivity 的 overridePendingTransition 完成，
+        //   飘雪由 DonghuaLaunch.onSetupPanel 延迟 800ms 淡入；这里只处理 onNewIntent 暖启动的补播。
+        if (com.jin.freeze.ui.donghua.DonghuaConfig.ENABLED) {
+            com.jin.freeze.ui.donghua.DonghuaLaunch.playIntro(this, replay);
             return;
         }
         if (introScrimView == null) {
@@ -5291,6 +5312,12 @@ public class FreezeListActivity extends BaseActivity {
     private void closeWithIntro(Runnable finishAction) {
         if (!panelMode) {
             finishAction.run();
+            return;
+        }
+        // 2.10.63-donghua 隔离移植：关闭不再压黑遮罩，改为整窗下滑（入场动画的反向），
+        // 并给系统的 finish 补上对应的 enter/exit 过渡。
+        if (com.jin.freeze.ui.donghua.DonghuaConfig.ENABLED) {
+            com.jin.freeze.ui.donghua.DonghuaLaunch.close(this, finishAction);
             return;
         }
         if (introScrimView == null) {
@@ -5947,6 +5974,9 @@ public class FreezeListActivity extends BaseActivity {
         // 划掉后台、从桌面图标进入）。
         if (!toFull) {
             prefs().edit().putBoolean(KEY_PURGE_TASK_SNAPSHOT, true).apply();
+            // 切换当下先同步清一次：用户可能在切回半屏后不到 1 秒就打开最近任务划掉凚，
+            // 进程被杀后延迟清理跑不到，旧的「全屏列表」预启动图会留到下一次冷启动。
+            purgeLaunchPreviewCachesSync(getTaskId(), true);
             // 同一次切换里也把系统「预启动」那张整页预览图清掉：它存的还是刚才那一页全屏列表
             schedulePreStartingPurge(1400);
         }
@@ -5978,13 +6008,46 @@ public class FreezeListActivity extends BaseActivity {
      *
      * <p>没有 root/Shizuku 时命令失败，这里静默跳过：只是闪一下，不影响功能。
      */
+    /** 从全屏切回半屏后的短窗口内，面板每次离开都连带清掉旧快照（避免刚切完就划掉任务）。 */
+    private long switchPreviewPurgeUntil = 0L;
+    /** 上一次同步清理的时间：onPause 已清过，onStop 紧跟着时就不必再起一次 su。 */
+    private long lastPreviewPurgeAt = 0L;
+
     private void scheduleTaskSnapshotPurge() {
         if (!prefs().getBoolean(KEY_PURGE_TASK_SNAPSHOT, false)) {
             return;
         }
         prefs().edit().putBoolean(KEY_PURGE_TASK_SNAPSHOT, false).apply();
+        switchPreviewPurgeUntil = android.os.SystemClock.uptimeMillis() + 6000L;
+        final int taskId = getTaskId();
+        // 面板起来的首帧就清一次，不等 1.2s：切完立刻退桌面/划掉任务时也能清掉旧全屏预览。
+        IO.execute(() -> purgeLaunchPreviewCachesSync(taskId, true));
         // 切换那一下系统可能正在给退场的全屏页补拍快照，等它拍完再删
         scheduleOwnSnapshotPurge(1200);
+        // 同时把系统预启动预览图清掉，防止全屏列表画面在下次半屏冷启动时被铺满整屏
+        schedulePreStartingPurge(1200);
+    }
+
+    /** 同步清掉本任务的快照（可选）和预启动整页预览图；root/Shizuku 都不可用时静默跳过。 */
+    private void purgeLaunchPreviewCachesSync(int taskId, boolean includeSnapshot) {
+        try {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now - lastPreviewPurgeAt < 800L) {
+                return;
+            }
+            lastPreviewPurgeAt = now;
+            StringBuilder cmd = new StringBuilder();
+            if (includeSnapshot) {
+                String p = "/data/system_ce/*/snapshots/*/" + taskId;
+                cmd.append("rm -f ").append(p).append(".jpg ")
+                        .append(p).append("_reduced.jpg ")
+                        .append(p).append(".proto ");
+            }
+            cmd.append("rm -f /data/system_ce/*/pre_starting_bitmap/")
+                    .append(getPackageName()).append("_*");
+            PrivShell.exec(cmd.toString(), 4);
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 等 delayMs 之后删一次本任务的快照（删的动作走后台线程，root/Shizuku 执行）。 */
@@ -6292,6 +6355,8 @@ public class FreezeListActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 2.10.63-donghua：从暂停位置继续飘雪（未到 800ms 或未开启时为空操作）
+        com.jin.freeze.ui.donghua.DonghuaLaunch.onResume(this);
         // 隐私模式：验证触发（super.onResume 里 AppLock 已盖罩）时关掉所有浮层 Dialog。
         // 设置页 / 快面板 / 二级弹窗各自是独立 Window，挂不进本 Activity 的
         // android.R.id.content，AppLock 的锁罩（挂 DecorView、只 GONE content 子视图）
@@ -6681,7 +6746,12 @@ public class FreezeListActivity extends BaseActivity {
         // 离开页面把系统「预启动」那张整页预览图清掉：它存的是这一趟的画面，全屏列表时就是
         // 一整页「冻结列表」，下次冷启动进半屏会先铺满整屏播一遍（见 purgePreStartingBitmap）。
         // 在离开的时候清，比在下次打开时清有效 —— 打开时那张图已经被系统读走并播完了。
-        IO.execute(this::purgePreStartingBitmap);
+        // 必须同步清：用户刚切半屏/刚退到桌面就划掉最近任务时，进程会被立刻杀掉，
+        // 放到 IO 线程的删除命令还没跑完就跟着进程一起没了，旧预览图会留到下一次冷启动。
+        final int stopTaskId = getTaskId();
+        final boolean purgeSnapshot = panelMode
+                && android.os.SystemClock.uptimeMillis() < switchPreviewPurgeUntil;
+        purgeLaunchPreviewCachesSync(stopTaskId, purgeSnapshot);
     }
 
     /**
@@ -6720,7 +6790,13 @@ public class FreezeListActivity extends BaseActivity {
 
     @Override
     protected void onPause() {
+        // 离开前先同步清掉预启动整页预览图（半屏默认模式还连带清旧快照）。
+        // 必须赶在 onStop 之前做：用户按完最近任务 200ms 内就划掉卡片时，onStop 可能还没跑到进程就被杀了。
+        purgeLaunchPreviewCachesSync(getTaskId(),
+                panelMode && android.os.SystemClock.uptimeMillis() < switchPreviewPurgeUntil);
         super.onPause();
+        // 2.10.63-donghua：退后台先冻结雪花轨迹，省电；回前台原地续播
+        com.jin.freeze.ui.donghua.DonghuaLaunch.onPause(this);
         // 记下这次离开是不是「熄屏/锁屏」：解锁回来那一次要避开重压窗口模糊
         android.os.PowerManager pm =
                 (android.os.PowerManager) getSystemService(android.content.Context.POWER_SERVICE);
@@ -18057,6 +18133,8 @@ public class FreezeListActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        // 2.10.63-donghua：停掉延迟任务/循环动画并回收两片雪花位图
+        com.jin.freeze.ui.donghua.DonghuaLaunch.onDestroy(this);
         // 更新下载的悬挂胶囊若还在，Activity 销毁时兜底摘掉，避免 DecorView 泄漏窗口
         if (activeUpdateUI != null) {
             activeUpdateUI.close();

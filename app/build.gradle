@@ -10,8 +10,8 @@ android {
         applicationId "com.jin.freeze"
         minSdk 24
         targetSdk 34
-        versionCode 300
-        versionName "2.10.62"
+        versionCode 301
+        versionName "2.10.63"
         // 只保留中英：凚自身只有中文，裁掉库里用不到的小语种，减小安装包
         resourceConfigurations += ['zh-rCN', 'zh-rTW', 'zh-rHK', 'en']
     }
@@ -86,3 +86,6 @@ dependencies {
     // 隐藏类桩：TaskStackListener（照 Thanox lite 直接继承它注册划卡回调），运行时用系统实现
     compileOnly files('libs/framework-stubs.jar')
 }
+
+
+

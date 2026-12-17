@@ -24,6 +24,8 @@
     <color name="panel_scrim">#33000000</color>
     <!-- 启动/收起过渡的底色：系统启动窗口与 Splash 统一用深黑，避免闪白 -->
     <color name="launch_scrim">#111318</color>
+    <!-- 2.10.63-donghua：冰箱启动欢迎卡同款蓝（从录屏取样 #3174B7） -->
+    <color name="donghua_splash_blue">#3174B7</color>
     <color name="divider">#EDEFF3</color>
     <!-- 底栏分割线 / 最近应用表头分割线：比 divider 深一档，默认皮肤浅底上才看得出来 -->
     <color name="divider_bar">#D6DDE7</color>

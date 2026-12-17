@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2.10.63-donghua：飘落雪花用的透明底凚 logo。
+     取自 ic_launcher_foreground 的雪花线条，但裁掉 108dp 自适应画布四周的透明安全区
+     （原内容占 30..78），用 48x48 viewport 承载，直接绘制到 bounds 就能铺满整块 bitmap，
+     可见大小与冰箱 SnowflakeBackground 的 60~210dp 一致，且不带任何深色底板。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+
+    <group
+        android:translateX="-30"
+        android:translateY="-30">
+
+        <group
+            android:pivotX="54"
+            android:pivotY="54"
+            android:rotation="0">
+            <path
+                android:pathData="M54,30 L54,78"
+                android:strokeColor="#EAF6FF"
+                android:strokeLineCap="round"
+                android:strokeWidth="4" />
+            <path
+                android:pathData="M54,37 L49,42 M54,37 L59,42 M54,71 L49,66 M54,71 L59,66"
+                android:strokeColor="#BFE2FF"
+                android:strokeLineCap="round"
+                android:strokeWidth="3.6" />
+        </group>
+
+        <group
+            android:pivotX="54"
+            android:pivotY="54"
+            android:rotation="60">
+            <path
+                android:pathData="M54,30 L54,78"
+                android:strokeColor="#EAF6FF"
+                android:strokeLineCap="round"
+                android:strokeWidth="4" />
+            <path
+                android:pathData="M54,37 L49,42 M54,37 L59,42 M54,71 L49,66 M54,71 L59,66"
+                android:strokeColor="#BFE2FF"
+                android:strokeLineCap="round"
+                android:strokeWidth="3.6" />
+        </group>
+
+        <group
+            android:pivotX="54"
+            android:pivotY="54"
+            android:rotation="120">
+            <path
+                android:pathData="M54,30 L54,78"
+                android:strokeColor="#EAF6FF"
+                android:strokeLineCap="round"
+                android:strokeWidth="4" />
+            <path
+                android:pathData="M54,37 L49,42 M54,37 L59,42 M54,71 L49,66 M54,71 L59,66"
+                android:strokeColor="#BFE2FF"
+                android:strokeLineCap="round"
+                android:strokeWidth="3.6" />
+        </group>
+
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M54,53.2 a0.9,0.9 0 1,0 0.01,0 z" />
+    </group>
+</vector>

@@ -27,6 +27,18 @@
         android:focusable="false"
         android:visibility="gone" />
 
+    <!-- 2.10.63-donghua：冰箱同款飘雪背景。放在 panel_scrim 之后、panel 之前：
+         只在半屏列表上方的遮蔽罩区域可见；不设 clickable，点击照常落到 panel_scrim 关闭面板。
+         默认 invisible + alpha=0，由 DonghuaLaunch.onSetupPanel 延迟 800ms 后淡入。 -->
+    <com.jin.freeze.ui.donghua.DonghuaSnowflakeView
+        android:id="@+id/donghua_snowflake"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="invisible" />
+
     <!-- 面板不设 elevation：底部冻结按钮（fab_group）在默认/光晕下 elevation 恒为 0
          （要关掉系统阴影，否则透明度拉满时留一圈八角残影），面板若带 16dp 就会把按钮
          整颗压在下面——实测半屏两颗按钮都看不见、点击还落到面板上

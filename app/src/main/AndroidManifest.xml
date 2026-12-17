@@ -63,8 +63,7 @@
             android:name=".ui.LaunchActivity"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:taskAffinity="com.jin.freeze.entry"
-            android:theme="@style/Theme.Jin.Entry">
+            android:theme="@style/Theme.Jin.EntryTransparent">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -73,6 +72,14 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- 2.10.63-donghua：冰箱式欢迎 Splash（仅在 donghua 半屏模式由 LaunchActivity 拉起；
+             与 FreezePanelActivity 同为默认 taskAffinity，面板 singleTask 直接叠在本页之上，
+             本页淡出后再 finish，让上层半屏面板露出模糊桌面）。 -->
+        <activity
+            android:name=".ui.donghua.DonghuaSplashActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.DonghuaSplash" />
 
         <!-- 隐私模式补验页：已进入凚、超时后从最近任务切回时盖在最上面弹一次验证。
              不能 noHistory（弹验证时它就不在栈顶了，会被立刻回收、拿不到结果） -->

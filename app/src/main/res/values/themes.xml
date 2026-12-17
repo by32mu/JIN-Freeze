@@ -46,6 +46,35 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
+    <!-- 冰箱式透明入口壳：照搬 IceBox MainActivityTheme（透明窗口 + 透明系统 Splash），
+         入口壳不画任何内容，立刻把同任务切到蓝色欢迎 Splash，避免出现一块纯色闪屏。 -->
+    <style name="Theme.Jin.EntryTransparent" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <!-- 2.10.63-donghua：冰箱式欢迎 Splash 窗口。半透明底 + 不透明蓝内容：
+         首帧起整窗为冰箱同款蓝，避免 HyperOS 启动卡显示白底占位；后面半屏面板叠上来，
+         Splash 淡出时露出桌面的窗口背景模糊。 -->
+    <style name="Theme.Jin.DonghuaSplash" parent="Theme.Jin.Entry">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowDisablePreview">false</item>
+        <item name="android:windowBackground">@color/donghua_splash_blue</item>
+        <item name="android:windowSplashScreenBackground">@color/donghua_splash_blue</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
     <!-- 隐私补验页：必须是**实心窗口**（入口壳那份主题是半透明的）。
          半透明的窗口在系统给任务拍快照 / 最近任务的实时预览里会被按透明处理，
          卡片上会直接透出下面那层冻结列表 —— 用户 2026-12-11 报的「认证时回到最近任务
