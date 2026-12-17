@@ -149,7 +149,7 @@ framework-stubs/  # 编译期用的隐藏 API 桩（TaskStackListener），不�
 
 ## 致谢与借鉴
 
-本项目部分实现参考了以下项目，版权归各自作者所有：
+部分实现参考：
 
 - 雹
 - 冰箱
