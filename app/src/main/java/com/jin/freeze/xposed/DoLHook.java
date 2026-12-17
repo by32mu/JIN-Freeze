@@ -102,6 +102,11 @@ final class DoLHook {
         // callingPackage 是凚自己。开启后走同一套 DoL 解冻 + 回冻登记，
         // 回冻延时用「快捷方式」那条独立滑块，不和跳转唤醒共用。
         boolean shortcutStart = JinHookConfig.shortcutThawEnabled() && isJinSelf(request);
+        // 免解中继：拼多多等应用用显式组件（如 AlipayGphone/TransProcessPayActivity）拉起冻结应用，
+        // 这类 Intent 带 component，无法由凚的 Manifest 入口接收；在系统启动前真解冻并保留原 Intent，
+        // 既能让支付页直接打开，也能把结果正常回传给调用方。桥接例外里的包不处理。
+        boolean relayStart = JinHookConfig.relayEnabled() && !launcherStart
+                && isThirdPartyCaller(request, intent) && !JinHookConfig.relayException(pkg);
         boolean silentOpen = JinHookConfig.silentOpenEnabled();
         boolean linkThaw = JinHookConfig.linkThawEnabled();
         boolean launcherShow = JinHookConfig.launcherShowEnabled();
@@ -119,9 +124,13 @@ final class DoLHook {
                 && !(launcherShow && launcherStart)
                 && suspendedNow;
         if (!silentOpen && !linkThaw
-                && !appJump && !shortcutStart
+                && !appJump && !shortcutStart && !relayStart
                 && !(launcherShow && launcherStart) && !pausedLauncher) {
             return;
+        }
+        if (relayStart) {
+            kit.log("DoL 免解中继放行: " + pkg + " user=" + targetUser
+                    + " disabled=" + !JinFreeze.isEnabledNow(pkg, targetUser));
         }
         // 真停用（disable-user）时 QueryShield 会把入口伪造出来给桌面用，activityInfo
         // 因此可能非空；只按「activityInfo 为空」判断 disable-user 会漏掉这条路，
@@ -191,6 +200,19 @@ final class DoLHook {
             }
             if (i + 1 < RESOLVE_RETRY) {
                 SystemClock.sleep(RESOLVE_GAP_MS);
+            }
+        }
+        // Request.resolveActivity 在部分 ROM/大体积应用上启用后仍返回 null 缓存，
+        // 直接取 IPackageManager 的 ActivityInfo 写回请求，保证首次启动即可放行。
+        ActivityInfo resolvedInfo = (ActivityInfo) getField(request, "activityInfo");
+        if (resolvedInfo == null) {
+            ActivityInfo direct = JinFreeze.resolveComponent(intent.getComponent(), targetUser);
+            if (direct != null) {
+                makeLaunchable(direct);
+                setField(request, "activityInfo", direct);
+                kit.log("DoL 直取 activityInfo 成功: " + pkg + " " + intent.getComponent().getClassName());
+            } else {
+                kit.log("DoL 直取 activityInfo 失败: " + pkg);
             }
         }
         scheduleRefreeze(pkg, targetUser, appJump, shortcutStart);

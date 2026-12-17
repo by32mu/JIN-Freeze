@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 全选：四角圆角括 + 四边胶囊点 + 中心空白圆角方框，整体视觉尺寸与返回箭头一致 -->
+    <path
+        android:pathData="M8.5,5 H7.2 A2.2,2.2 0 0 0 5,7.2 V8.5 M15.5,5 H16.8 A2.2,2.2 0 0 1 19,7.2 V8.5 M5,15.5 V16.8 A2.2,2.2 0 0 0 7.2,19 H8.5 M19,15.5 V16.8 A2.2,2.2 0 0 1 16.8,19 H15.5"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M10.4,5 H13.6 M10.4,19 H13.6 M5,10.4 V13.6 M19,10.4 V13.6"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M10.3,8.4 H13.7 A1.9,1.9 0 0 1 15.6,10.3 V13.7 A1.9,1.9 0 0 1 13.7,15.6 H10.3 A1.9,1.9 0 0 1 8.4,13.7 V10.3 A1.9,1.9 0 0 1 10.3,8.4 Z"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round" />
+</vector>

@@ -59,6 +59,9 @@ public final class SwipeFreeze {
     public static final String KEY_JUMP_THAW = "jump_thaw_enabled";
     /** 无感跳转唤醒的回冻延时秒数：-1 = 不回冻，0 = 立即，1-300 = 秒（默认 120）。 */
     public static final String KEY_JUMP_REFREEZE = "jump_refreeze_seconds";
+    /** RootFlash / Shizuku 的「无感跳转 / 免解中转」回冻延时秒数：-1 = 不回冻，0 = 立即，1-300 = 秒。 */
+    public static final String KEY_RELAY_REFREEZE = "relay_refreeze_seconds";
+    public static final int RELAY_REFREEZE_DEFAULT = 2;
     /** 快捷方式免解打开：桌面图标 / 磁贴拉起冻结应用时由 hook 接手解冻，用毕按延时回冻。 */
     public static final String KEY_SHORTCUT_THAW = "shortcut_thaw_enabled";
     /**
@@ -392,6 +395,26 @@ public final class SwipeFreeze {
         prefs(context).edit().putInt(KEY_JUMP_REFREEZE, clampRefreeze(seconds)).apply();
     }
 
+    /** RootFlash / Shizuku 无感跳转、免解中转的回冻延时：-1=不回冻，0=立即，1-300=秒（默认 2 秒）。 */
+    public static int relayRefreezeSeconds(Context context) {
+        return clampRefreeze(prefs(context).getInt(KEY_RELAY_REFREEZE, RELAY_REFREEZE_DEFAULT));
+    }
+
+    /** RootFlash / Shizuku 无感跳转总开关：默认开，开=全部冻结应用可跳转，关=关闭。 */
+    public static final String KEY_RELAY_JUMP = "relay_jump_enabled";
+
+    public static boolean relayJumpEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_RELAY_JUMP, true);
+    }
+
+    public static void setRelayJumpEnabled(Context context, boolean on) {
+        prefs(context).edit().putBoolean(KEY_RELAY_JUMP, on).apply();
+    }
+
+    public static void setRelayRefreezeSeconds(Context context, int seconds) {
+        prefs(context).edit().putInt(KEY_RELAY_REFREEZE, clampRefreeze(seconds)).apply();
+    }
+
     public static boolean shortcutThawEnabled(Context context) {
         return prefs(context).getBoolean(KEY_SHORTCUT_THAW, false);
     }
@@ -676,6 +699,10 @@ public final class SwipeFreeze {
             // 无感跳转唤醒：应用间跳转拉起冻结应用时临时解冻，退后台自动回冻
             root.put("jump_thaw", jumpThawEnabled(context));
             root.put("jump_refreeze", jumpRefreezeSeconds(context));
+            // 免解中继：应用间显式组件跳转（如拼多多拉起支付宝支付页）由 system_server hook 解冻放行
+            root.put("relay_enabled", RelayConfig.isEnabled(context));
+            root.put("relay_jump_enabled", relayJumpEnabled(context));
+            root.put("relay_exceptions", new JSONArray());
             // 快捷方式免解打开：hook 侧认凚自己发起的启动，解冻后按延时回冻
             root.put("shortcut_thaw", shortcutThawEnabled(context));
             // 快捷方式（桌面图标/磁贴）打开冻结应用后的回冻延时：-1=不回冻 / 0=立即 / 1-300=秒
@@ -760,6 +787,8 @@ public final class SwipeFreeze {
         Context app = context.getApplicationContext();
         JinApp.IO.execute(() -> {
             sync(app);
+            // 冻结/解冻/开关变化后同步支付宝桥接别名：仅在免解中继开启且支付宝冻结时暴露。
+            RelayConfig.sync(app);
             // Root极速通道：划卡/锁屏/回后台/计划的开关变化同步给 root 守护；自动授权命中 Root极速 时也推。
             // 通道判定要读心跳文件（内部是 su），只能在 IO 线程算：放到调用方线程会在冷启动主线程上卡住首帧。
             try {

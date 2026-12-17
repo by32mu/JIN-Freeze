@@ -7,6 +7,8 @@ import android.os.Bundle;
 
 import com.jin.freeze.core.AuthMode;
 import com.jin.freeze.core.PrivShell;
+import com.jin.freeze.core.RelayConfig;
+import com.jin.freeze.core.ShizukuGate;
 import com.jin.freeze.core.ShortcutSync;
 import com.jin.freeze.ui.LiquidClock;
 import com.jin.freeze.ui.ThemeMode;
@@ -46,6 +48,10 @@ public class JinApp extends Application {
         LiquidClock.init(this);
         AuthMode.init(this);
         PrivShell.init(this);
+        // 免解中继可能作为进程首个入口被系统拉起：先让 ShizukuGate 拿到 Context，
+        // 否则 authorized() 会因 appCtx==null 误判未授权，Shizuku 通道直接退化。
+        ShizukuGate.installed(this);
+        RelayConfig.sync(this);
         ShortcutSync.publish(this);
         // 旧版自身快捷方式记的是「显式指向落地壳」的 Intent，桌面会按应用打开动画播一遍。
         // 这里在后台把它们就地换成隐式 Intent（位置、图标、名字都不动），用户不用重建图标。

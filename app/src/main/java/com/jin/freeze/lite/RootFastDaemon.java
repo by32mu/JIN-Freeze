@@ -194,6 +194,11 @@ public final class RootFastDaemon {
                     root.optBoolean("protectNotify", false));
             JSONArray plans = root.optJSONArray("plans");
             core.syncPlans(plans == null ? "[]" : plans.toString());
+            core.syncJump(root.optBoolean("jumpOn", true));
+            core.syncRelay(root.optBoolean("relayOn", false),
+                    readArray(root, "relayExceptions"),
+                    readArray(root, "frozen"),
+                    root.has("relayRefreeze") ? root.optInt("relayRefreeze", 2) : 2);
         } catch (Throwable t) {
             android.util.Log.w("JinFast", "root daemon 读配置失败: " + t);
         }

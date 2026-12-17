@@ -179,10 +179,10 @@ public class RunningAppsActivity extends JinPanelActivity {
         tools.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.topMargin = Ui.dp(this, 4);
-        tlp.bottomMargin = Ui.dp(this, 2);
-        // 胶囊自带 12dp 内边距：整行左移 12dp，胶囊里的文字才与下面图标的左边缘对齐
-        tlp.leftMargin = -Ui.dp(this, 8);
+        tlp.topMargin = Ui.dp(this, 6);
+        tlp.bottomMargin = Ui.dp(this, 6);
+        // 第一颗胶囊不能再负边距外推：左侧背景会被卡片裁掉，只保留正常内容边距
+        tlp.leftMargin = 0;
         // 与耗电审计同一套：切换标签（带胶囊）在左，点胶囊才展开选项
         filterChip = chip("全部 ▾");
         filterChip.setOnClickListener(v -> Ui.showChipMenu(filterChip, SCOPE_LABELS, scope, i -> {
@@ -225,7 +225,7 @@ public class RunningAppsActivity extends JinPanelActivity {
         t.setBackgroundResource(R.drawable.bg_btn_soft);
         // 横向 8dp：配合整行左移，胶囊里的文字正好落在内容左边缘（图标那条线）
         int px = Ui.dp(this, 8);
-        int py = Ui.dp(this, 6);
+        int py = Ui.dp(this, 8);
         t.setPadding(px, py, px, py);
         return t;
     }
@@ -920,14 +920,6 @@ public class RunningAppsActivity extends JinPanelActivity {
         // 系统共享 uid 没有图标，用列表同款默认图标补位，头部左侧不留空档
         addDetailHeader(content, e.pkg, e.label, e.icon != null ? e.icon : defaultIcon(),
                 joinable ? new View[]{stopIcon, listIcon[0]} : null);
-        if (e.pkg.isEmpty()) {
-            TextView uidDetail = Ui.text(this,
-                    e.system ? "系统共享 uid " + e.uid : "uid " + e.uid,
-                    11, Ui.TEXT_SECONDARY, false);
-            uidDetail.setPadding(Ui.dp(this, 6), 0, 0, 0);
-            content.addView(uidDetail);
-        }
-
         View line = new View(this);
         line.setBackgroundColor(getColor(R.color.divider));
         LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(

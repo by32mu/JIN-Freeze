@@ -282,6 +282,7 @@ public final class PlanStore {
     }
 
     /** 是否至少有一条启用中的计划（首页提示用）。 */
+    /** 是否至少有一条启用中的计划（首页提示用）。 */
     public static boolean hasEnabled(Context c) {
         for (Plan p : load(c)) {
             if (p.enabled) {

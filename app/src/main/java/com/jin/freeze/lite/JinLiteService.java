@@ -8,8 +8,11 @@ import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.HashSet;
@@ -67,6 +70,40 @@ public class JinLiteService extends IJinLite.Stub {
     private volatile int lockDelaySeconds;
     private volatile int bgDelaySeconds;
     private volatile boolean useSuspend;
+    /** 免解中转：常驻进程监听任务栈，在应用间跳转前预先解冻显式目标。 */
+    private static final String PDD_PKG = "com.xunmeng.pinduoduo";
+    private static final String ALIPAY_PKG = "com.eg.android.AlipayGphone";
+    /** 回冻调度参数与 LSPosed RefreezeScheduler 保持同一口径。 */
+    private static final long RELAY_TIMER_POLL_MS = 1000L;
+    private static final long RELAY_LAUNCH_GRACE_MS = 20_000L;
+    private static final long RELAY_FOREGROUND_RETRY_MS = 60_000L;
+    private static final long RELAY_UNKNOWN_RETRY_MS = 30_000L;
+    private static final String RELAY_REQ_TMP = "/data/local/tmp/jin_lite/relay_req";
+    private static final String RELAY_REQ_ROOT = "/data/system/jin_fast/relay_req";
+    private volatile boolean relayEnabled;
+    private volatile boolean jumpEnabled = true;
+    private volatile int relayRefreezeSeconds = 2;
+    private volatile Set<String> relayExceptions = Collections.emptySet();
+    private volatile Set<String> relayFrozen = Collections.emptySet();
+    /** 本次由中转解冻、正在托管回冻的目标包（仅主用户 0）。 */
+    private final Set<String> relayThawed = Collections.synchronizedSet(new HashSet<>());
+    private final Set<String> relaySeenForeground = Collections.synchronizedSet(new HashSet<>());
+    private final Map<String, Runnable> pendingRelayRefreeze =
+            Collections.synchronizedMap(new LinkedHashMap<>());
+    private final Map<String, Long> relayWakeStart =
+            Collections.synchronizedMap(new LinkedHashMap<>());
+    private volatile String relayForegroundPkg = "";
+    private final Runnable relayReqPoll = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                drainRelayRequest(new File(RELAY_REQ_TMP));
+                drainRelayRequest(new File(RELAY_REQ_ROOT));
+            } catch (Throwable ignored) {
+            }
+            handler.postDelayed(this, 500L);
+        }
+    };
     /** 用户标记为隐藏的实例键：划卡/锁屏不冻结它们（隐藏与冻结相互独立）。 */
     private volatile Set<String> hiddenPkgs = Collections.emptySet();
     /** 冻结保护：充电中 / 有通知时跳过本次冻结。 */
@@ -216,6 +253,7 @@ public class JinLiteService extends IJinLite.Stub {
         initScreenPoll();
         initTaskListener();
         handler.postDelayed(planPoll, 1000L);
+        handler.postDelayed(relayReqPoll, 500L);
     }
 
     /** 计划任务分发：由凚同步过来（AIDL 或守护 config.json → syncPlans）。 */
@@ -423,10 +461,410 @@ public class JinLiteService extends IJinLite.Stub {
     }
 
     @Override
+    public void syncRelay(boolean relayEnabled, String[] relayExceptions,
+                          String[] frozenPkgs, int refreezeSeconds) {
+        int oldDelay = this.relayRefreezeSeconds;
+        this.relayEnabled = relayEnabled;
+        this.relayRefreezeSeconds = refreezeSeconds < 0 ? -1
+                : Math.min(300, refreezeSeconds);
+        this.relayExceptions = toSet(relayExceptions);
+        this.relayFrozen = toSet(frozenPkgs);
+        // 被移出冻结名单的目标不再托管
+        synchronized (relayThawed) {
+            java.util.Iterator<String> it = relayThawed.iterator();
+            while (it.hasNext()) {
+                String p = it.next();
+                if (!relayTargetListed(p)) {
+                    cancelRelayRefreeze(p);
+                    relaySeenForeground.remove(p);
+                    relayWakeStart.remove(p);
+                    it.remove();
+                }
+            }
+        }
+        if (!relayEnabled && !jumpEnabled) {
+            cancelAllRelayRefreeze();
+            java.util.List<String> snap;
+            synchronized (relayThawed) {
+                snap = new java.util.ArrayList<>(relayThawed);
+            }
+            for (String p : snap) {
+                refreezeRelayTarget(p);
+            }
+            return;
+        }
+        handler.post(() -> {
+            String top = currentTopPackage();
+            if (top != null && !top.isEmpty()) {
+                relayForegroundPkg = top;
+            }
+            if (PDD_PKG.equals(top)
+                    && jumpTargetAllowed(ALIPAY_PKG)) {
+                thawRelayTarget(ALIPAY_PKG);
+            }
+            java.util.List<String> snap;
+            synchronized (relayThawed) {
+                snap = new java.util.ArrayList<>(relayThawed);
+            }
+            for (String t : snap) {
+                if (relayKeepForeground(t, relayForegroundPkg)) {
+                    if (relayForegroundPkg.equals(t)) {
+                        relaySeenForeground.add(t);
+                    }
+                    cancelRelayRefreeze(t);
+                } else if (oldDelay != relayRefreezeSeconds
+                        || !pendingRelayRefreeze.containsKey(t)) {
+                    scheduleRelayRefreeze(t);
+                }
+            }
+        });
+    }
+
+    private void cancelRelayRefreeze(String pkg) {
+        Runnable old = pendingRelayRefreeze.remove(pkg);
+        if (old != null) {
+            handler.removeCallbacks(old);
+        }
+    }
+
+    private void cancelAllRelayRefreeze() {
+        synchronized (pendingRelayRefreeze) {
+            for (Runnable r : pendingRelayRefreeze.values()) {
+                handler.removeCallbacks(r);
+            }
+            pendingRelayRefreeze.clear();
+        }
+    }
+
+    private boolean relayTargetListed(String pkg) {
+        return relayFrozen.contains(pkg) || relayFrozen.contains(pkg + "@0");
+    }
+
+    private boolean relayTargetAllowed(String pkg) {
+        return relayEnabled && relayTargetListed(pkg)
+                && !whitelist.contains(pkg);
+    }
+
+    /** 无感跳转：总开关开启时，所有冻结应用均可预解冻。 */
+    private boolean jumpTargetAllowed(String pkg) {
+        return jumpEnabled && relayTargetListed(pkg) && !whitelist.contains(pkg);
+    }
+
+    @Override
+    public void syncJump(boolean enabled) {
+        this.jumpEnabled = enabled;
+        if (!enabled) {
+            if (!relayEnabled) {
+                cancelAllRelayRefreeze();
+                java.util.List<String> snap;
+                synchronized (relayThawed) {
+                    snap = new java.util.ArrayList<>(relayThawed);
+                }
+                for (String p : snap) {
+                    refreezeRelayTarget(p);
+                }
+            }
+            return;
+        }
+        handler.post(() -> {
+            String top = currentTopPackage();
+            if (top != null && !top.isEmpty()) {
+                onRelayForeground(top);
+            }
+        });
+    }
+
+    /** 当前这种情况下目标应保持解冻：目标自己在前台；支付宝由拼多多支付页拉起时也算。 */
+    private boolean relayKeepForeground(String target, String front) {
+        return target != null && (target.equals(front)
+                || (ALIPAY_PKG.equals(target) && PDD_PKG.equals(front)));
+    }
+
+    private void markRelayWake(String pkg) {
+        relayWakeStart.put(pkg, SystemClock.uptimeMillis());
+    }
+
+    /** 前台包变化：拼多多前台时预先解冻支付宝；托管目标退到后台后按回冻延时调度。 */
+
+    private void onRelayForeground(String pkg) {
+        if ((!relayEnabled && !jumpEnabled) || pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        relayForegroundPkg = pkg;
+        if (PDD_PKG.equals(pkg)
+                && jumpTargetAllowed(ALIPAY_PKG)) {
+            thawRelayTarget(ALIPAY_PKG);
+        }
+        java.util.List<String> snap;
+        synchronized (relayThawed) {
+            snap = new java.util.ArrayList<>(relayThawed);
+        }
+        for (String target : snap) {
+            if (!relayThawed.contains(target)) {
+                continue;
+            }
+            if (relayKeepForeground(target, pkg)) {
+                if (target.equals(pkg)) {
+                    relaySeenForeground.add(target);
+                }
+                cancelRelayRefreeze(target);
+            } else if (!pendingRelayRefreeze.containsKey(target)) {
+                scheduleRelayRefreeze(target);
+            }
+        }
+    }
+
+    /** 隐式中继（RelayActivity）解冻并转发后，经请求文件通知常驻进程登记回冻托管。 */
+    private void drainRelayRequest(File file) {
+        if (file == null || !file.exists()) {
+            return;
+        }
+        java.util.List<String> pkgs = new java.util.ArrayList<>();
+        try (BufferedReader br = new BufferedReader(new FileReader(file))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                line = line.trim();
+                if (!line.isEmpty()) {
+                    pkgs.add(line);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+        } catch (Throwable ignored) {
+        }
+        for (String p : pkgs) {
+            noteRelayThawed(p);
+        }
+    }
+
+    private void noteRelayThawed(final String pkg) {
+        if (pkg == null || pkg.isEmpty() || !relayEnabled || !relayTargetAllowed(pkg)) {
+            return;
+        }
+        relayThawed.add(pkg);
+        markRelayWake(pkg);
+        lastEvent = "relay:登记 " + pkg;
+        handler.post(() -> {
+            String top = currentTopPackage();
+            if (top != null && !top.isEmpty()) {
+                relayForegroundPkg = top;
+            }
+            if (relayKeepForeground(pkg, relayForegroundPkg)) {
+                if (pkg.equals(relayForegroundPkg)) {
+                    relaySeenForeground.add(pkg);
+                }
+                cancelRelayRefreeze(pkg);
+            } else if (!pendingRelayRefreeze.containsKey(pkg)) {
+                scheduleRelayRefreeze(pkg);
+            }
+        });
+    }
+
+    private void thawRelayTarget(final String pkg) {
+        io.execute(() -> {
+            try {
+                if (!jumpEnabled || !PDD_PKG.equals(relayForegroundPkg)
+                        || !jumpTargetAllowed(pkg)) {
+                    return;
+                }
+                if (!alreadyFrozen(pkg, 0)) {
+                    return;
+                }
+                setSuspended(pkg, 0, false);
+                setEnabled(pkg, 0, true);
+                relayThawed.add(pkg);
+                markRelayWake(pkg);
+                lastEvent = "relay:解冻 " + pkg;
+                handler.postDelayed(() -> {
+                    if (!relayThawed.contains(pkg)) {
+                        return;
+                    }
+                    if (relayKeepForeground(pkg, relayForegroundPkg)) {
+                        return;
+                    }
+                    if (!pendingRelayRefreeze.containsKey(pkg)) {
+                        scheduleRelayRefreeze(pkg);
+                    }
+                }, 800L);
+            } catch (Throwable t) {
+                lastEvent = "relay:解冻失败 " + t;
+            }
+        });
+    }
+
+    /**
+     * 登记某托管目标的回冻检查。与 LSPosed RefreezeScheduler 同口径：
+     * - -1 不回冻；
+     * - 0 立即：前台期间不动，目标进过前台后一退后台就冻；没进过前台先给 20 秒启动宽限；
+     * - 1-300 秒：退到后台后到点检查，仍在前台就继续等，确认不在前台才回冻。
+     */
+    private void scheduleRelayRefreeze(final String pkg, long overrideDelayMs) {
+        if (!relayThawed.contains(pkg)) {
+            return;
+        }
+        int delaySec = relayRefreezeSeconds;
+        if (delaySec < 0 && overrideDelayMs < 0) {
+            cancelRelayRefreeze(pkg);
+            return;
+        }
+        cancelRelayRefreeze(pkg);
+        final boolean immediate = delaySec == 0;
+        if (delaySec < 0 && overrideDelayMs >= 0) {
+            // 仅用于显式强制检查（例如禁用时），不参与普通回冻
+        }
+        long waitMs = overrideDelayMs >= 0
+                ? overrideDelayMs
+                : (immediate ? RELAY_TIMER_POLL_MS : delaySec * 1000L);
+        final Runnable task = new Runnable() {
+            @Override
+            public void run() {
+                pendingRelayRefreeze.remove(pkg);
+                if (!relayThawed.contains(pkg)) {
+                    return;
+                }
+                if (!relayEnabled && !jumpEnabled) {
+                    refreezeRelayTarget(pkg);
+                    return;
+                }
+                // relayForegroundPkg 由 TaskStackListener / 栈顶查询维护；取不到时保守等待
+                String front = relayForegroundPkg;
+                if (front == null || front.isEmpty()) {
+                    String top = currentTopPackage();
+                    if (top != null) {
+                        front = top;
+                        relayForegroundPkg = top;
+                    }
+                }
+                if (front == null || front.isEmpty()) {
+                    scheduleRelayRefreeze(pkg, RELAY_UNKNOWN_RETRY_MS);
+                    return;
+                }
+                if (relayKeepForeground(pkg, front)) {
+                    if (pkg.equals(front)) {
+                        relaySeenForeground.add(pkg);
+                    }
+                    scheduleRelayRefreeze(pkg,
+                            immediate ? RELAY_TIMER_POLL_MS : RELAY_FOREGROUND_RETRY_MS);
+                    return;
+                }
+                if (immediate && !relaySeenForeground.contains(pkg)) {
+                    Long start = relayWakeStart.get(pkg);
+                    long now = SystemClock.uptimeMillis();
+                    if (start != null && now - start < RELAY_LAUNCH_GRACE_MS) {
+                        scheduleRelayRefreeze(pkg, RELAY_TIMER_POLL_MS);
+                        return;
+                    }
+                }
+                refreezeRelayTarget(pkg);
+            }
+        };
+        pendingRelayRefreeze.put(pkg, task);
+        handler.postDelayed(task, waitMs);
+    }
+
+    private void scheduleRelayRefreeze(String pkg) {
+        scheduleRelayRefreeze(pkg, -1L);
+    }
+
+    private void refreezeRelayTarget(final String pkg) {
+        if (pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        io.execute(() -> {
+            try {
+                if ((relayEnabled || jumpEnabled) && relayKeepForeground(pkg, relayForegroundPkg)) {
+                    return;
+                }
+                if (alreadyFrozen(pkg, 0)) {
+                    cleanupRelayTarget(pkg);
+                    return;
+                }
+                if (!relayTargetListed(pkg)) {
+                    cleanupRelayTarget(pkg);
+                    return;
+                }
+                if (useSuspend) {
+                    setSuspended(pkg, 0, true);
+                } else {
+                    setEnabled(pkg, 0, false);
+                }
+                forceStop(pkg, 0);
+                cleanupRelayTarget(pkg);
+                lastEvent = "relay:回冻 " + pkg;
+            } catch (Throwable t) {
+                lastEvent = "relay:回冻失败 " + t;
+            }
+        });
+    }
+
+    private void cleanupRelayTarget(String pkg) {
+        relayThawed.remove(pkg);
+        relaySeenForeground.remove(pkg);
+        relayWakeStart.remove(pkg);
+        cancelRelayRefreeze(pkg);
+    }
+
+    private String currentTopPackage() {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager)
+                    context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                java.util.List<android.app.ActivityManager.RunningTaskInfo> tasks =
+                        am.getRunningTasks(1);
+                if (tasks != null && !tasks.isEmpty()) {
+                    android.app.ActivityManager.RunningTaskInfo info = tasks.get(0);
+                    ComponentName cn = info.topActivity != null
+                            ? info.topActivity : info.baseActivity;
+                    if (cn != null && cn.getPackageName() != null) {
+                        return cn.getPackageName();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return shellTopPackage();
+    }
+
+    /**
+     * Shizuku 下服务以 shell 身份运行，RunningTaskInfo 的 topActivity/baseActivity
+     * 取不到；dumpsys activity activities 在 shell 身份下仍能看到栈顶 Activity。
+     */
+    private String shellTopPackage() {
+        try {
+            Process p = new ProcessBuilder("sh", "-c",
+                    "dumpsys activity activities 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity|ResumedActivity'")
+                    .redirectErrorStream(true).start();
+            java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream(), "UTF-8"));
+            String line;
+            String pkg = null;
+            while ((line = r.readLine()) != null) {
+                if (line.isEmpty()) continue;
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("\\su\\d+\\s+([A-Za-z0-9_.]+)/").matcher(line);
+                if (m.find()) {
+                    pkg = m.group(1);
+                }
+                break;
+            }
+            r.close();
+            p.waitFor();
+            return pkg;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @Override
     public String status() {
         return "listener=" + listenerStatus + ";screen=" + screenStatus
                 + ";swipe=" + swipePkgs.size() + ";lock=" + lockPkgs.size()
                 + ";bg=" + bgPkgs.size()
+                + ";relay=" + relayEnabled + "/" + relayThawed.size()
+                + "/" + relayRefreezeSeconds
                 + ";delay=" + lockDelaySeconds + ";bgDelay=" + bgDelaySeconds
                 + ";last=" + lastEvent;
     }
@@ -517,6 +955,16 @@ public class JinLiteService extends IJinLite.Stub {
                 public void onTaskMovedToFront(ActivityManager.RunningTaskInfo taskInfo) {
                     rememberTask(taskInfo);
                     onBgForeground(taskInfo);
+                    String frontPkg = pkgOfTask(taskInfo);
+                    if (frontPkg == null && taskInfo != null) {
+                        frontPkg = taskPkgs.get(taskInfo.taskId);
+                    }
+                    // Shizuku（shell 身份）下 RunningTaskInfo 的组件字段可能被抹掉、
+                    // 任务映射也可能是空的；退回 shell 可读的 dumpsys 栈顶包名。
+                    if (frontPkg == null) {
+                        frontPkg = currentTopPackage();
+                    }
+                    onRelayForeground(frontPkg);
                 }
 
                 @Override
@@ -527,11 +975,21 @@ public class JinLiteService extends IJinLite.Stub {
 
                 // 运行时 TaskStackListener 里有这个回调，编译期桩没声明，故不加 @Override
                 public void onTaskFocusChanged(int taskId, boolean focused) {
+                    String pkg = taskPkgs.get(taskId);
+                    int userId = taskUsers.containsKey(taskId) ? taskUsers.get(taskId) : 0;
+                    if (focused && pkg == null) {
+                        pkg = currentTopPackage();
+                        if (pkg != null) {
+                            taskPkgs.put(taskId, pkg);
+                        }
+                    }
+                    if (focused) {
+                        String pkg2 = pkg != null ? pkg : currentTopPackage();
+                        if (pkg2 != null) onRelayForeground(pkg2);
+                    }
                     if (!bgEnabled) {
                         return;
                     }
-                    String pkg = taskPkgs.get(taskId);
-                    int userId = taskUsers.containsKey(taskId) ? taskUsers.get(taskId) : 0;
                     if (pkg == null) {
                         return;
                     }
@@ -857,8 +1315,8 @@ public class JinLiteService extends IJinLite.Stub {
     private boolean alreadyFrozen(String pkg, int userId) {
         try {
             Object pm = packageManager();
-            Method info = findMethod(pm, "getApplicationInfo", 2, 3);
-            Method state = findMethod(pm, "getApplicationEnabledSetting", 2, 3);
+            Method info = findMethod(pm, "getApplicationInfo", 2, 4);
+            Method state = findMethod(pm, "getApplicationEnabledSetting", 1, 3);
             if (info == null || state == null) {
                 return false;
             }
@@ -1052,8 +1510,8 @@ public class JinLiteService extends IJinLite.Stub {
         Object[] args = new Object[types.length];
         for (int i = 0; i < types.length; i++) {
             Object value = i < raw.length ? raw[i] : 0;
-            if (types[i] == int.class && value instanceof Integer) {
-                args[i] = value;
+            if (types[i] == int.class && value instanceof Number) {
+                args[i] = ((Number) value).intValue();
             } else if (types[i] == long.class && value instanceof Number) {
                 args[i] = ((Number) value).longValue();
             } else if (types[i] == boolean.class && value instanceof Boolean) {

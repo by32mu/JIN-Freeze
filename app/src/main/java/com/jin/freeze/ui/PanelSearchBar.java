@@ -66,21 +66,31 @@ final class PanelSearchBar {
         input = new EditText(host);
         input.setSingleLine(true);
         input.setHint(hint);
-        input.setTextSize(12);
+        input.setTextSize(11);
         input.setMaxLines(1);
         input.setTextColor(Ui.resolve(host, Ui.TEXT_PRIMARY));
         input.setHintTextColor(Ui.color(host, R.color.text_secondary));
-        input.setBackgroundResource(R.drawable.bg_field_list);
+        // 与设置页搜索框完全一致：专用描边、80% 透明、11sp 字号、框内放大镜 13.5dp
+        input.setBackgroundResource(R.drawable.bg_settings_search);
         input.setBackgroundTintList(null);
         applyFieldAlpha();
         input.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_sc_search, 0, 0, 0);
+        Drawable scIcon = input.getCompoundDrawablesRelative()[0];
+        if (scIcon != null) {
+            scIcon = scIcon.mutate();
+            int scSize = Ui.dp(host, 13.5f);
+            scIcon.setBounds(0, 0, scSize, scSize);
+            input.setCompoundDrawablesRelative(scIcon, null, null, null);
+        }
         input.setCompoundDrawablePadding(Ui.dp(host, 6));
         input.setCompoundDrawableTintList(
                 ColorStateList.valueOf(Ui.color(host, R.color.text_secondary)));
-        input.setPadding(Ui.dp(host, 10), 0, Ui.dp(host, 10), 0);
+        input.setPadding(Ui.dp(host, 12), Ui.dp(host, 3), Ui.dp(host, 12), Ui.dp(host, 3));
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         input.setVisibility(View.GONE);
+        // 光标只在输入法拉起后显示并闪烁，与设置页搜索框一致
+        host.bindCursorToIme(input);
         input.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {
@@ -117,7 +127,7 @@ final class PanelSearchBar {
         bar.addView(button, index, new LinearLayout.LayoutParams(box, box));
 
         LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
-                Ui.dp(host, 132), Ui.dp(host, 28));
+                Ui.dp(host, 129), Ui.dp(host, 25));
         inputLp.gravity = Gravity.CENTER_VERTICAL;
         inputLp.rightMargin = Ui.dp(host, 3);
         bar.addView(input, index + 1, inputLp);
@@ -144,16 +154,25 @@ final class PanelSearchBar {
             });
         }
         input.setOnFocusChangeListener((v, hasFocus) -> {
+            input.setCursorVisible(hasFocus && host.isImeVisible());
             applyFieldAlpha();
             if (!hasFocus && searching && (input.getText() == null
                     || input.getText().toString().trim().isEmpty())) {
                 collapse();
             }
         });
+        input.setOnClickListener(v -> {
+            input.requestFocus();
+            InputMethodManager imm = (InputMethodManager)
+                    host.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
         return true;
     }
 
-    /** 搜索框底板按 80% 不透明：和首页壁纸下半透明底板同一口径。 */
+    /** 搜索框底板按 80% 透明（alpha 20%），与设置页搜索框同口径。 */
     private void applyFieldAlpha() {
         if (input == null) {
             return;
@@ -163,7 +182,7 @@ final class PanelSearchBar {
             return;
         }
         bg = bg.mutate();
-        bg.setAlpha(Math.round(255f * 80f / 100f));
+        bg.setAlpha(51);
         input.setBackground(bg);
     }
 

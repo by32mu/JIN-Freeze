@@ -145,6 +145,8 @@ public class AppFreezeActivity extends BaseActivity {
     private FrameLayout viewModeRow;
     private TextView batchBtn;
     private ImageButton pickDoneBtn;
+    private ImageButton pickAllBtn;
+    private ImageButton pickInvertBtn;
     private LinearLayout batchBar;
     /** 选择应用页顶部的已选图标条：按行铺满，可折行显示全部已选应用。 */
     private LinearLayout pickStrip;
@@ -285,6 +287,25 @@ public class AppFreezeActivity extends BaseActivity {
         pickDoneBtn = findViewById(R.id.pick_done);
         if (pickDoneBtn != null) {
             pickDoneBtn.setOnClickListener(v -> finishWithPicked());
+        }
+        pickAllBtn = findViewById(R.id.pick_all);
+        if (pickAllBtn != null) {
+            pickAllBtn.setOnClickListener(v -> togglePickAllDisplayed());
+        }
+        pickInvertBtn = findViewById(R.id.pick_invert);
+        if (pickInvertBtn != null) {
+            pickInvertBtn.setOnClickListener(v -> togglePickAllDisplayed());
+        }
+        if (pickMode) {
+            // 选择页右上角全选/反选/打勾的图形中心对齐下方列表-宫格切换标识的中心
+            View pickActions = findViewById(R.id.pick_actions);
+            if (pickActions != null) {
+                boolean list = listView();
+                float inkRight = list ? 20.25f : 21.3f;
+                int glyphInset = Math.round(Ui.dp(this, 16) * (24f - inkRight) / 24f);
+                pickActions.setPadding(0, 0,
+                        Math.max(0, Ui.dp(this, 21) - glyphInset), 0);
+            }
         }
 
         batchBtn.setText("批量");
@@ -1263,8 +1284,8 @@ public class AppFreezeActivity extends BaseActivity {
         });
         // 切换标签、切换状态筛选都保留已选应用：不再按当前可见范围收缩 selected，
         // 顶部已选图标条始终展示全部勾选项。
-        updateBatchBar();
         displayed.addAll(shown);
+        updateBatchBar();
         if (list) {
             for (int i = 0; i < shown.size(); i++) {
                 View r = cellViewFor(shown.get(i));
@@ -2113,11 +2134,47 @@ public class AppFreezeActivity extends BaseActivity {
         updateBatchBar();
     }
 
+    /** 选择应用页右上角「全选 / 反选」：只作用于当前页面显示的应用。 */
+    private void togglePickAllDisplayed() {
+        if (!pickMode || displayed.isEmpty()) {
+            return;
+        }
+        if (selected.isEmpty()) {
+            for (App a : displayed) {
+                selected.add(instanceKey(a.pkg, a.userId));
+            }
+        } else {
+            for (App a : displayed) {
+                String key = instanceKey(a.pkg, a.userId);
+                if (!selected.remove(key)) {
+                    selected.add(key);
+                }
+            }
+        }
+        for (App a : displayed) {
+            Cell cell = cells.get(instanceKey(a.pkg, a.userId));
+            if (cell != null) {
+                bindCell(a, cell);
+            }
+        }
+        updateBatchBar();
+        refreshPickStrip();
+    }
+
     private void updateBatchBar() {
         if (pickMode) {
             // 勾选到应用后：右上角显示打勾的「确定」；列表/宫格标识固定在状态分段行，
             // 不再随勾选隐藏
             boolean has = !selected.isEmpty();
+            boolean showPickAll = loaded && !displayed.isEmpty();
+            if (pickAllBtn != null) {
+                pickAllBtn.setVisibility(showPickAll && !has
+                        ? View.VISIBLE : View.GONE);
+            }
+            if (pickInvertBtn != null) {
+                pickInvertBtn.setVisibility(showPickAll && has
+                        ? View.VISIBLE : View.GONE);
+            }
             if (pickDoneBtn != null) {
                 pickDoneBtn.setVisibility(has ? View.VISIBLE : View.GONE);
             }

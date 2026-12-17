@@ -121,7 +121,8 @@ public final class ShizukuLite {
      * 不能报「服务未连接」——那是故障口径，会让人以为 Shizuku 挂了。
      */
     public static boolean anySwitchOn(Context c) {
-        return c != null && (enabled(c) || lockEnabled(c) || bgEnabled(c));
+        return c != null && (enabled(c) || lockEnabled(c) || bgEnabled(c)
+                || RelayConfig.isEnabled(c));
     }
 
     public static String lastError() {
@@ -139,6 +140,7 @@ public final class ShizukuLite {
             return;
         }
         if (!enabled(app) && !lockEnabled(app) && !bgEnabled(app)
+                && !RelayConfig.isEnabled(app)
                 && !PlanStore.hasEnabled(app)) {
             return;
         }
@@ -291,6 +293,17 @@ public final class ShizukuLite {
                 }
                 s.syncProtect(FreezeProtect.chargingEnabled(app),
                         FreezeProtect.notifyEnabled(app));
+                try {
+                    s.syncJump(SwipeFreeze.relayJumpEnabled(app));
+                } catch (Throwable ignored) {
+                }
+                try {
+                    s.syncRelay(RelayConfig.isEnabled(app),
+                            new String[0],
+                            FreezeListStore.keys(app).toArray(new String[0]),
+                            SwipeFreeze.relayRefreezeSeconds(app));
+                } catch (Throwable ignored) {
+                }
                 lastError = "";
                 stopDaemon();
                 return;
@@ -305,7 +318,8 @@ public final class ShizukuLite {
         // UserService 没连上：配置写到 /data/local/tmp，交给 app_process 守护
         writeDaemonConfig(app, swipe, lock, bg, whitelist, hidden,
                 swipeOn, lockOn, bgOn, delay, bgDelay, suspend);
-        boolean on = swipeOn || lockOn || bgOn || PlanStore.hasEnabled(app);
+        boolean relayOn = RelayConfig.isEnabled(app);
+        boolean on = swipeOn || lockOn || bgOn || relayOn || PlanStore.hasEnabled(app);
         if (!on) {
             stopDaemon();
             return;
@@ -341,6 +355,11 @@ public final class ShizukuLite {
             root.put("suspend", suspend);
             root.put("protectCharging", FreezeProtect.chargingEnabled(app));
             root.put("protectNotify", FreezeProtect.notifyEnabled(app));
+            root.put("relayOn", RelayConfig.isEnabled(app));
+            root.put("jumpOn", SwipeFreeze.relayJumpEnabled(app));
+            root.put("relayRefreeze", SwipeFreeze.relayRefreezeSeconds(app));
+            root.put("relayExceptions", new org.json.JSONArray());
+            root.put("frozen", new org.json.JSONArray(FreezeListStore.keys(app)));
             // 计划任务：到点由守护进程自己执行，不依赖凚 App 进程存活
             root.put("plans", PlanStore.liteJson(app));
             String b64 = android.util.Base64.encodeToString(

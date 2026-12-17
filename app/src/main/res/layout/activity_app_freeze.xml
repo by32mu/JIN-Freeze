@@ -40,12 +40,35 @@
         <!-- 右上角：与全屏页「加号」同一位置（14dp 内边距 + 44dp 触摸区）；
              勾选应用后显示打勾确定。列表/宫格标识移到状态分段那一行右端 -->
         <LinearLayout
+            android:id="@+id/pick_actions"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:layout_gravity="end|center_vertical"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingEnd="14dp">
+
+            <ImageButton
+                android:id="@+id/pick_all"
+                style="@style/PageHeaderActionIcon"
+                android:layout_width="44dp"
+                android:layout_marginEnd="0dp"
+                android:contentDescription="全选"
+                android:padding="10dp"
+                android:src="@drawable/ic_pick_all"
+                android:tint="@color/text_primary"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/pick_invert"
+                style="@style/PageHeaderActionIcon"
+                android:layout_width="44dp"
+                android:layout_marginEnd="-13dp"
+                android:contentDescription="反选"
+                android:padding="10dp"
+                android:src="@drawable/ic_pick_invert"
+                android:tint="@color/text_primary"
+                android:visibility="gone" />
 
             <ImageButton
                 android:id="@+id/pick_done"

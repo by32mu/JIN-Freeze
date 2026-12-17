@@ -116,6 +116,10 @@ public class BaseActivity extends AppCompatActivity {
         applyImeCursor();
     }
 
+    protected boolean isImeVisible() {
+        return imeVisible;
+    }
+
     /** 子类如果自己接管了 insets 监听（如全屏冻结列表），要在里面回调这里同步键盘状态。 */
     protected void applyImeState(boolean imeShown) {
         imeVisible = imeShown;

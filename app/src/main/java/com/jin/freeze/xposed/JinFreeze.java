@@ -1,5 +1,7 @@
 package com.jin.freeze.xposed;
 
+import android.content.ComponentName;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 
@@ -440,6 +442,42 @@ final class JinFreeze {
             unfreezeNow(pkg, userId);
             return null;
         });
+    }
+
+    /**
+     * DoL 启用后 Request.resolveActivity 偶尔仍按旧缓存返回 null（真机实测支付宝
+     * TransProcessPayActivity），直接向 IPackageManager 取一次 ActivityInfo 补到请求里。
+     */
+    static ActivityInfo resolveComponent(ComponentName cn, int userId) {
+        Object manager = packageManager();
+        if (manager == null || cn == null) {
+            return null;
+        }
+        for (Method method : manager.getClass().getMethods()) {
+            if (!"getActivityInfo".equals(method.getName())) {
+                continue;
+            }
+            Class<?>[] types = method.getParameterTypes();
+            if (types.length != 3 || types[0] != ComponentName.class) {
+                continue;
+            }
+            Object flags;
+            if (types[1] == long.class) {
+                flags = Long.valueOf(0L);
+            } else if (types[1] == int.class) {
+                flags = Integer.valueOf(0);
+            } else {
+                continue;
+            }
+            try {
+                Object result = method.invoke(manager, cn, flags, userId);
+                if (result instanceof ActivityInfo) {
+                    return (ActivityInfo) result;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
     }
 
     /** DoL 等待启用完成用：直读 IPackageManager 的组件启用状态。 */

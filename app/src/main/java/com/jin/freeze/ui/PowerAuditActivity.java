@@ -241,8 +241,8 @@ public class PowerAuditActivity extends JinPanelActivity {
         tools.addView(sortChip, slp);
 
         // 不用手动刷新：页面打开期间每 3 秒自动采一帧，右上角不再放「刷新」
-        // 胶囊自带 8dp 内边距：整行左移 8dp，文字与下面图标左缘对齐
-        body.addView(tools, lp(-8, 0, 0, 4));
+        // 第一颗胶囊不能再负边距外推：左侧背景会被卡片裁掉，只保留正常内容边距
+        body.addView(tools, lp(0, 4, 0, 6));
 
         emptyView = Ui.text(this, "", 12, Ui.TEXT_SECONDARY, false);
         emptyView.setGravity(Gravity.CENTER);
@@ -276,7 +276,7 @@ public class PowerAuditActivity extends JinPanelActivity {
         t.setBackgroundResource(R.drawable.bg_btn_soft);
         // 横向 8dp：配合整行左移，胶囊里的文字正好落在内容左边缘（图标那条线）
         int px = Ui.dp(this, 8);
-        int py = Ui.dp(this, 6);
+        int py = Ui.dp(this, 8);
         t.setPadding(px, py, px, py);
         return t;
     }
@@ -892,16 +892,7 @@ public class PowerAuditActivity extends JinPanelActivity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         // 头部与「应用管理-应用详情」同一套：图标 + 名称 + 包名（2026-12-11 用户要求）。
-        // 系统共享 uid 没有包名，头部的副标题留空，改用下面的灰字补 uid 说明。
-        String detail;
-        if (!b.pkg.isEmpty()) {
-            detail = b.pkg;
-        } else if (b.procCount > 0) {
-            detail = "系统共享 uid " + b.uid + " · 这个 uid 下同时跑着 "
-                    + b.procCount + " 个系统进程";
-        } else {
-            detail = "系统共享 uid " + b.uid;
-        }
+        // 系统共享 uid 不再额外显示 uid / 进程数小灰字。
         // 只有真实应用（有包名、非共享系统 uid）才能强制停止 / 加入冻结名单
         final boolean joinable = !b.pkg.isEmpty() && b.uid >= 10000;
         final boolean[] inList = {joinable && FreezeListStore.contains(this, b.pkg)};
@@ -928,12 +919,6 @@ public class PowerAuditActivity extends JinPanelActivity {
         // 系统共享 uid 没有图标，用列表同款默认图标补位，头部左侧不留空档
         addDetailHeader(content, b.pkg, b.label, b.icon != null ? b.icon : defaultIcon(),
                 joinable ? new View[]{stopIcon, listIcon[0]} : null);
-        if (b.pkg.isEmpty()) {
-            TextView sharedUidDetail = Ui.text(this, detail, 11, Ui.TEXT_SECONDARY, false);
-            sharedUidDetail.setPadding(Ui.dp(this, 6), 0, 0, 0);
-            content.addView(sharedUidDetail);
-        }
-
         View line = new View(this);
         line.setBackgroundColor(getColor(R.color.divider));
         LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(

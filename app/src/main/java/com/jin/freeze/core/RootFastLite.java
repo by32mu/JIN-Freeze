@@ -115,6 +115,15 @@ public final class RootFastLite {
             root.put("suspend", suspend);
             root.put("protectCharging", FreezeProtect.chargingEnabled(app));
             root.put("protectNotify", FreezeProtect.notifyEnabled(app));
+            // 免解中转：常驻进程侧按前台任务预解冻显式跳转目标（拼多多 → 支付宝支付页）
+            boolean relayOn = RelayConfig.isEnabled(app);
+            Set<String> relayExceptions = java.util.Collections.emptySet();
+            Set<String> frozen = new HashSet<>(FreezeListStore.keys(app));
+            root.put("relayOn", relayOn);
+            root.put("jumpOn", SwipeFreeze.relayJumpEnabled(app));
+            root.put("relayRefreeze", SwipeFreeze.relayRefreezeSeconds(app));
+            root.put("relayExceptions", new JSONArray(relayExceptions));
+            root.put("frozen", new JSONArray(frozen));
             // 定时任务互斥：LSPosed 模块在线且带计划调度时，计划由 LSPosed 执行，
             // 不再下发给 RootFlash 守护，避免两边同时跑同一份计划。
             boolean hasPlans = PlanStore.hasEnabled(app);
@@ -131,9 +140,9 @@ public final class RootFastLite {
                     root.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
             PrivShell.exec("mkdir -p " + DIR + " && echo " + b64
                     + " | base64 -d > " + CONFIG, 8);
-            // 只要还有任一 RootFlash 功能开着（计划任务 / 划卡 / 锁屏 / 回后台），守护就必须常驻：
-            // 划卡、锁屏、回后台不依赖计划任务，不能因为「没有启用的计划」就把守护停掉。
-            if (!rootPlans && !swipeOn && !lockOn && !bgOn) {
+            // 只要还有任一 RootFlash 功能开着（计划任务 / 划卡 / 锁屏 / 回后台 / 免解中转），守护就必须常驻：
+            // 划卡、锁屏、回后台、免解中转不依赖计划任务，不能因为「没有启用的计划」就把守护停掉。
+            if (!rootPlans && !swipeOn && !lockOn && !bgOn && !relayOn) {
                 stopBlocking();
                 return true;
             }

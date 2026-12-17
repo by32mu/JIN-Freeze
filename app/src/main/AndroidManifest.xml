@@ -116,6 +116,96 @@
             </intent-filter>
         </activity>
 
+        <!-- 2.10.64-zhongji 隔离实验：免解中继。
+             默认 enabled=false，先在设置「特殊功能 → 免解中继」打开开关才出现在系统打开/分享列表；
+             选中后匹配凚的冻结列表，解冻并转发原 Intent。 -->
+        <activity
+            android:name=".ui.RelayActivity"
+            android:label="凚·免解中转"
+            android:enabled="false"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.Jin.Panel">
+            <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="content" />
+            <data android:scheme="file" />
+            </intent-filter>
+            <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
+            <data android:scheme="https" />
+            </intent-filter>
+            <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
+            <data android:scheme="https" />
+            <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+            <action android:name="android.intent.action.SEND" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+            <action android:name="android.intent.action.SEND_MULTIPLE" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+            <action android:name="android.intent.action.EDIT" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+            <action android:name="android.intent.action.EDIT" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="content" />
+            <data android:scheme="file" />
+            </intent-filter>
+            <intent-filter>
+            <action android:name="android.intent.action.SENDTO" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="mailto" />
+            <data android:scheme="sms" />
+            <data android:scheme="smsto" />
+            <data android:scheme="mms" />
+            <data android:scheme="mmsto" />
+            </intent-filter>
+            <intent-filter>
+            <action android:name="android.intent.action.DIAL" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="tel" />
+            </intent-filter>
+        </activity>
+
+        <!-- 拼多多等购物 App 拉起支付宝时走隐式 alipays:// Intent（不经过系统选择器），
+             普通中继入口接不到。这里单独开一个默认停用的别名，只在免解中继开启且支付宝
+             处于冻结态时由 RelayConfig 打开；支付宝正常启用时别名关闭，不会多出选择项。 -->
+        <activity-alias
+            android:name=".ui.RelayAlipayBridge"
+            android:enabled="false"
+            android:exported="true"
+            android:targetActivity=".ui.RelayActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="alipays" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- 分享进来的安装包信息页：图标/名称/包名 + 版本、大小、来源、路径，
              底部「静默安装」（root/Shizuku 通道）与「系统安装」（系统安装器） -->
         <activity

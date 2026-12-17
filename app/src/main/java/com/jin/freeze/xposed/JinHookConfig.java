@@ -89,6 +89,10 @@ public final class JinHookConfig {
         final Map<String, List<String>> pairs;
         /** 计划任务（定时冻结/定时解冻）：由 ScheduleHook 读取并排系统闹钟。 */
         final List<PlanSched> plans;
+        /** 免解中继：应用间显式组件跳转拉起冻结应用时由 DoLHook 解冻放行。 */
+        final boolean relayEnabled;
+        /** 桥接例外：不参与免解中继的包名集合。 */
+        final Set<String> relayExceptions;
 
         /** 一条计划任务（与 App 侧 PlanStore 的 hookJson 字段一致）。 */
         public static final class PlanSched {
@@ -167,8 +171,12 @@ public final class JinHookConfig {
                  boolean protectCharging, boolean protectNotify, boolean launcherShow,
                  Map<String, List<String>> pairs,
                  boolean shortcutThaw, int shortcutRefreeze,
-                 List<PlanSched> plans) {
+                 List<PlanSched> plans,
+                 boolean relayEnabled, Set<String> relayExceptions) {
             this.plans = plans == null ? new ArrayList<PlanSched>() : plans;
+            this.relayEnabled = relayEnabled;
+            this.relayExceptions = relayExceptions == null
+                    ? Collections.<String>emptySet() : relayExceptions;
             this.enabled = enabled;
             this.lockEnabled = lockEnabled;
             this.lockDelaySeconds = lockDelaySeconds;
@@ -688,6 +696,11 @@ public final class JinHookConfig {
                 plans.add(ps);
             }
         }
+        boolean relayEnabled = root.optBoolean("relay_enabled", false);
+        Set<String> relayExceptions = readIds(root, "relay_exceptions");
+        if (relayExceptions == null) {
+            relayExceptions = new HashSet<>();
+        }
         return new Snapshot(enabled, lockEnabled, lockDelaySeconds,
                 Collections.unmodifiableSet(packages),
                 Collections.unmodifiableMap(tags), Collections.unmodifiableMap(labels),
@@ -701,7 +714,7 @@ public final class JinHookConfig {
                 root.optBoolean("protect_notify", false),
                 root.optBoolean("launcher_show", false),
                 Collections.unmodifiableMap(pairs), shortcutThaw, shortcutRefreeze,
-                plans);
+                plans, relayEnabled, Collections.unmodifiableSet(relayExceptions));
     }
 
     /**
@@ -767,6 +780,18 @@ public final class JinHookConfig {
     public static int linkRefreezeSeconds() {
         Snapshot snap = snapshot();
         return snap == null ? -1 : snap.linkRefreeze;
+    }
+
+    /** 免解中继：应用间显式组件跳转拉起冻结应用时解冻放行。 */
+    public static boolean relayEnabled() {
+        Snapshot snap = snapshot();
+        return snap != null && snap.relayEnabled;
+    }
+
+    /** 目标包是否被用户列入桥接例外。 */
+    public static boolean relayException(String pkg) {
+        Snapshot snap = snapshot();
+        return snap != null && pkg != null && snap.relayExceptions.contains(pkg);
     }
 
     /** 无感跳转唤醒：应用间跳转拉起冻结应用时临时解冻。 */
