@@ -151,10 +151,9 @@ framework-stubs/  # 编译期用的隐藏 API 桩（TaskStackListener），不�
 
 本项目部分实现参考了以下项目，版权归各自作者所有：
 
-- hyper2B（本人项目）
-- 搞机助手（本人项目）
-- 冰箱（IceBox）
-- 雹（Hail）
+- 雹
+- 冰箱
+- 黑白门
 - Thanox
 - 冻结管家@km_lj
 - 极简冰箱@C_AJMD_W
