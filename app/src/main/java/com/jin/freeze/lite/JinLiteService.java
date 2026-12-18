@@ -62,12 +62,15 @@ public class JinLiteService extends IJinLite.Stub {
 
     private volatile Set<String> swipePkgs = Collections.emptySet();
     private volatile Set<String> lockPkgs = Collections.emptySet();
+    private volatile Set<String> lockUnfreezePkgs = Collections.emptySet();
     private volatile Set<String> bgPkgs = Collections.emptySet();
     private volatile Set<String> whitelist = Collections.emptySet();
     private volatile boolean swipeEnabled;
     private volatile boolean lockEnabled;
+    private volatile boolean lockUnfreezeEnabled;
     private volatile boolean bgEnabled;
     private volatile int lockDelaySeconds;
+    private volatile int lockUnfreezeDelaySeconds;
     private volatile int bgDelaySeconds;
     private volatile boolean useSuspend;
     /** 免解中转：常驻进程监听任务栈，在应用间跳转前预先解冻显式目标。 */
@@ -124,8 +127,14 @@ public class JinLiteService extends IJinLite.Stub {
     private volatile String lastEvent = "";
 
     private Runnable pendingLockFreeze;
+    private Runnable pendingLockUnfreeze;
+    /** 本次锁屏压制新冻住的实例键：解锁后只恢复这些，不动用户原本已冻结的应用。 */
+    private final Set<String> lockFrozenKeys = new java.util.LinkedHashSet<>();
+    private final Object lockSessionLock = new Object();
     /** 上一次屏幕点亮状态：照 Thanox DeviceStateLooper，每秒轮询 isInteractive 判灭屏。 */
     private volatile boolean lastInteractive = true;
+    /** 上一次是否已真正解锁（亮屏但停在锁屏界面不算解锁）。 */
+    private volatile boolean lastUnlocked = true;
     private final Runnable screenPoll = new Runnable() {
         @Override
         public void run() {
@@ -135,7 +144,20 @@ public class JinLiteService extends IJinLite.Stub {
                 if (interactive) {
                     cancelPendingLockFreeze();
                 } else {
+                    lastUnlocked = false;
+                    cancelPendingLockUnfreeze();
                     onScreenOff();
+                }
+            }
+            if (interactive) {
+                boolean unlocked = !isKeyguardLocked();
+                if (unlocked && !lastUnlocked) {
+                    lastUnlocked = true;
+                    cancelPendingLockFreeze();
+                    onScreenUnlocked();
+                } else if (!unlocked) {
+                    lastUnlocked = false;
+                    cancelPendingLockUnfreeze();
                 }
             }
             handler.postDelayed(this, 1000L);
@@ -478,28 +500,41 @@ public class JinLiteService extends IJinLite.Stub {
     public void syncConfig(String[] swipePkgs, String[] lockPkgs, String[] bgPkgs,
                            String[] whitelist, String[] hiddenPkgs,
                            boolean swipeEnabled, boolean lockEnabled, boolean bgEnabled,
-                           int lockDelaySeconds, int bgDelaySeconds, boolean useSuspend) {
+                           int lockDelaySeconds, int bgDelaySeconds, boolean useSuspend,
+                           boolean lockUnfreezeEnabled, int lockUnfreezeDelaySeconds,
+                           String[] unfreezePkgs) {
         this.swipePkgs = toSet(swipePkgs);
         this.lockPkgs = toSet(lockPkgs);
+        this.lockUnfreezePkgs = toSet(unfreezePkgs);
         this.bgPkgs = toSet(bgPkgs);
         this.whitelist = toSet(whitelist);
         this.hiddenPkgs = toSet(hiddenPkgs);
         this.swipeEnabled = swipeEnabled;
         this.lockEnabled = lockEnabled;
+        this.lockUnfreezeEnabled = lockUnfreezeEnabled;
         this.bgEnabled = bgEnabled;
         this.lockDelaySeconds = Math.max(0, Math.min(300, lockDelaySeconds));
+        this.lockUnfreezeDelaySeconds = Math.max(0, Math.min(300, lockUnfreezeDelaySeconds));
         this.bgDelaySeconds = Math.max(0, Math.min(300, bgDelaySeconds));
         this.useSuspend = useSuspend;
         if (!lockEnabled && pendingLockFreeze != null) {
             handler.removeCallbacks(pendingLockFreeze);
             pendingLockFreeze = null;
         }
+        if (!lockUnfreezeEnabled) {
+            cancelPendingLockUnfreeze();
+            if (lastInteractive && lastUnlocked) {
+                clearLockFrozen();
+            }
+        }
         if (!bgEnabled) {
             cancelAllPendingBg();
         }
         lastEvent = "config:swipe=" + this.swipePkgs.size() + ",lock=" + this.lockPkgs.size()
                 + ",bg=" + this.bgPkgs.size()
-                + ",delay=" + this.lockDelaySeconds + ",bgDelay=" + this.bgDelaySeconds
+                + ",delay=" + this.lockDelaySeconds + ",uDelay=" + this.lockUnfreezeDelaySeconds
+                + ",uOn=" + this.lockUnfreezeEnabled
+                + ",bgDelay=" + this.bgDelaySeconds
                 + ",suspend=" + this.useSuspend;
     }
 
@@ -1123,7 +1158,7 @@ public class JinLiteService extends IJinLite.Stub {
                 return;
             }
             lastEvent = "task_removed:" + target;
-            freezePkgs(Collections.singleton(target));
+            freezePkgs(Collections.singleton(target), false);
         }, TASK_REMOVE_DELAY_MS);
     }
 
@@ -1198,7 +1233,7 @@ public class JinLiteService extends IJinLite.Stub {
                     return;
                 }
                 lastEvent = "bg:" + key;
-                freezePkgs(Collections.singleton(key));
+                freezePkgs(Collections.singleton(key), false);
             } catch (Throwable t) {
                 android.util.Log.w("JinLite", "后台定时执行失败: " + key, t);
             }
@@ -1258,8 +1293,24 @@ public class JinLiteService extends IJinLite.Stub {
 
     private void initScreenPoll() {
         lastInteractive = isInteractive();
+        lastUnlocked = lastInteractive && !isKeyguardLocked();
         screenStatus = "轮询中";
         handler.postDelayed(screenPoll, 1000L);
+    }
+
+    private boolean isKeyguardLocked() {
+        try {
+            if (context != null) {
+                android.app.KeyguardManager km = (android.app.KeyguardManager)
+                        context.getSystemService(Context.KEYGUARD_SERVICE);
+                if (km != null) {
+                    return km.isKeyguardLocked();
+                }
+            }
+            return false;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private boolean isInteractive() {
@@ -1296,7 +1347,7 @@ public class JinLiteService extends IJinLite.Stub {
                 return;
             }
             lastEvent = "screen_off:freeze=" + targets.size();
-            freezePkgs(targets);
+            freezePkgs(targets, true);
         };
         if (lockDelaySeconds <= 0) {
             handler.post(pendingLockFreeze);
@@ -1312,9 +1363,91 @@ public class JinLiteService extends IJinLite.Stub {
         }
     }
 
+    /** 真正解锁后：按「解锁后解冻」开关和延时，只恢复本次锁屏压制新冻住的应用。 */
+    private void onScreenUnlocked() {
+        cancelPendingLockUnfreeze();
+        if (!lockUnfreezeEnabled) {
+            clearLockFrozen();
+            return;
+        }
+        synchronized (lockSessionLock) {
+            if (lockFrozenKeys.isEmpty()) {
+                return;
+            }
+        }
+        final int delay = Math.max(0, Math.min(300, lockUnfreezeDelaySeconds));
+        pendingLockUnfreeze = () -> {
+            pendingLockUnfreeze = null;
+            if (!lockUnfreezeEnabled || !lastInteractive || !lastUnlocked) {
+                return;
+            }
+            runLockUnfreezeNow();
+        };
+        if (delay <= 0) {
+            handler.post(pendingLockUnfreeze);
+        } else {
+            handler.postDelayed(pendingLockUnfreeze, delay * 1000L);
+        }
+    }
+
+    private void cancelPendingLockUnfreeze() {
+        if (pendingLockUnfreeze != null) {
+            handler.removeCallbacks(pendingLockUnfreeze);
+            pendingLockUnfreeze = null;
+        }
+    }
+
+    private void clearLockFrozen() {
+        synchronized (lockSessionLock) {
+            lockFrozenKeys.clear();
+        }
+    }
+
+    /** 锁屏压制实际新冻住一个应用时记入本次解锁恢复名单。 */
+    private void recordLockFrozen(String key) {
+        boolean unlockedNow;
+        synchronized (lockSessionLock) {
+            lockFrozenKeys.add(key);
+            unlockedNow = lastInteractive && lastUnlocked;
+        }
+        if (unlockedNow) {
+            // 冻结任务晚于解锁完成：补排一次解锁恢复，避免解锁后仍停留在冻结态
+            handler.post(() -> {
+                if (lastInteractive && lastUnlocked) {
+                    onScreenUnlocked();
+                }
+            });
+        }
+    }
+
+    private void runLockUnfreezeNow() {
+        final java.util.List<String> keys;
+        synchronized (lockSessionLock) {
+            if (lockFrozenKeys.isEmpty()) {
+                return;
+            }
+            keys = new java.util.ArrayList<>(lockFrozenKeys);
+            lockFrozenKeys.clear();
+        }
+        io.execute(() -> {
+            int okN = 0;
+            for (String key : keys) {
+                String pkg = packagePart(key);
+                if (!lockUnfreezePkgs.contains(key) && !lockUnfreezePkgs.contains(pkg)) {
+                    continue;
+                }
+                String result = fastUnfreeze(pkg, userId(key));
+                if ("ok".equals(result)) {
+                    okN++;
+                }
+            }
+            lastEvent = "screen_on:unfreeze=" + okN + "/" + keys.size();
+        });
+    }
+
     // ---------------- 冻结执行（直接 Binder，不 fork pm） ----------------
 
-    private void freezePkgs(Set<String> keys) {
+    private void freezePkgs(Set<String> keys, boolean recordLock) {
         final boolean suspend = useSuspend;
         final Set<String> targets = new HashSet<>(keys);
         targets.remove(SELF_PKG);
@@ -1344,12 +1477,16 @@ public class JinLiteService extends IJinLite.Stub {
                 if (alreadyFrozen(pkg, userId)) {
                     continue;
                 }
+                boolean ok;
                 if (suspend && userId == 0) {
-                    setSuspended(pkg, userId, true);
+                    ok = setSuspended(pkg, userId, true);
                 } else {
-                    setEnabled(pkg, userId, false);
+                    ok = setEnabled(pkg, userId, false);
                 }
                 forceStop(pkg, userId);
+                if (ok && recordLock) {
+                    recordLockFrozen(key);
+                }
             }
         });
     }
@@ -1412,7 +1549,7 @@ public class JinLiteService extends IJinLite.Stub {
     private static final long MATCH_UNINSTALLED = 0x00002000L;
 
     /** IPackageManager.setApplicationEnabledSetting(pkg, state, flags, userId, callingPackage, 0)。 */
-    private void setEnabled(String pkg, int userId, boolean enabled) {
+    private boolean setEnabled(String pkg, int userId, boolean enabled) {
         try {
             Object pm = packageManager();
             int state = enabled
@@ -1425,13 +1562,15 @@ public class JinLiteService extends IJinLite.Stub {
             Method method = findMethod(pm, "setApplicationEnabledSetting", 5, 6);
             if (method == null) {
                 lastEvent = "无 setApplicationEnabledSetting";
-                return;
+                return false;
             }
             method.invoke(pm, adapt(new Object[]{pkg, state, flags, userId, SELF_PKG, 0},
                     method.getParameterTypes()));
+            return true;
         } catch (Throwable t) {
             lastEvent = "setEnabled 失败:" + t;
             android.util.Log.w("JinLite", "setEnabled(" + pkg + ") 失败", t);
+            return false;
         }
     }
 
@@ -1443,19 +1582,18 @@ public class JinLiteService extends IJinLite.Stub {
      * 参数按运行期真实签名摆放（7 参：…, info, callingPackage, userId；
      * 9 参：…, info, flags, suspendingPackage, suspendingUserId, targetUserId）。
      */
-    private void setSuspended(String pkg, int userId, boolean suspended) {
+    private boolean setSuspended(String pkg, int userId, boolean suspended) {
         // 统一记在 com.android.shell 名下：即使服务以 root(0) 运行，之后切回 Shizuku(shell)
         // 或 pm unsuspend 也能直接撤销；写成凚包名会让 shell 通道无法解除暂停。
-        setSuspendedAs(pkg, userId, suspended, "com.android.shell");
+        return setSuspendedAs(pkg, userId, suspended, "com.android.shell");
     }
 
-    private void setSuspendedAs(String pkg, int userId, boolean suspended, String caller) {
+    private boolean setSuspendedAs(String pkg, int userId, boolean suspended, String caller) {
         try {
             Object pm = packageManager();
             Method method = findSuspendedMethod(pm);
             if (method == null) {
-                setEnabled(pkg, userId, false);
-                return;
+                return setEnabled(pkg, userId, false);
             }
             String name = method.getName();
             boolean asUser = "setPackagesSuspendedAsUser".equals(name);
@@ -1481,8 +1619,10 @@ public class JinLiteService extends IJinLite.Stub {
                 }
             }
             method.invoke(pm, args);
+            return true;
         } catch (Throwable t) {
             lastEvent = "setSuspended 失败:" + t;
+            return false;
         }
     }
 

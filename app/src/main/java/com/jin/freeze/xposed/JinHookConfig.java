@@ -36,6 +36,10 @@ public final class JinHookConfig {
         final boolean lockEnabled;
         /** 锁屏后延时秒数，0 = 立即冻结 */
         final int lockDelaySeconds;
+        /** 解锁后解冻：只恢复本次锁屏压制新冻住的应用 */
+        final boolean lockUnfreeze;
+        /** 解锁后延时秒数，0 = 立即解冻 */
+        final int lockUnfreezeDelaySeconds;
         final Set<String> packages;
         final Map<String, Set<String>> tags;
         final Map<String, String> labels;
@@ -43,6 +47,8 @@ public final class JinHookConfig {
         final Set<String> selected;
         /** 锁屏冻结自己的标签勾选；null = 未写该字段（视为全选） */
         final Set<String> lockSelected;
+        /** 解锁后解禁自己的标签勾选；未设置时 App 侧已同步为锁屏标签，null = 全选 */
+        final Set<String> lockUnfreezeSelected;
         /** 消除启动白底：关掉时完全按系统默认的启动动画走。 */
         final boolean noLaunchBg;
         /** 静默打开置灰图标：真正取消暂停后静默打开，回后台不再自动暂停。 */
@@ -160,8 +166,10 @@ public final class JinHookConfig {
         }
 
         Snapshot(boolean enabled, boolean lockEnabled, int lockDelaySeconds,
+                 boolean lockUnfreeze, int lockUnfreezeDelaySeconds,
                  Set<String> packages, Map<String, Set<String>> tags,
                  Map<String, String> labels, Set<String> selected, Set<String> lockSelected,
+                 Set<String> lockUnfreezeSelected,
                  boolean noLaunchBg, boolean silentOpen, boolean linkThaw, int linkRefreeze,
                  boolean jumpThaw, int jumpRefreeze, boolean suspend,
                  Set<String> hiddenIntent, java.util.Map<String, String> freezeStyle,
@@ -180,11 +188,14 @@ public final class JinHookConfig {
             this.enabled = enabled;
             this.lockEnabled = lockEnabled;
             this.lockDelaySeconds = lockDelaySeconds;
+            this.lockUnfreeze = lockUnfreeze;
+            this.lockUnfreezeDelaySeconds = lockUnfreezeDelaySeconds;
             this.packages = packages;
             this.tags = tags;
             this.labels = labels;
             this.selected = selected;
             this.lockSelected = lockSelected;
+            this.lockUnfreezeSelected = lockUnfreezeSelected;
             this.noLaunchBg = noLaunchBg;
             this.silentOpen = silentOpen;
             this.linkThaw = linkThaw;
@@ -306,6 +317,15 @@ public final class JinHookConfig {
             }
         }
         return instances;
+    }
+
+    /** 解锁后解禁按标签：只恢复本次锁屏新压制且命中解锁后解禁标签的实例。 */
+    public static boolean lockUnfreezeTarget(Instance instance) {
+        if (instance == null) {
+            return false;
+        }
+        Snapshot snap = snapshot();
+        return snap != null && passesTags(snap, instance.key(), snap.lockUnfreezeSelected);
     }
 
     /**
@@ -529,6 +549,9 @@ public final class JinHookConfig {
         boolean enabled = root.optBoolean("enabled", false);
         boolean lockEnabled = root.optBoolean("lock_enabled", false);
         int lockDelaySeconds = Math.max(0, Math.min(300, root.optInt("lock_delay", 0)));
+        boolean lockUnfreeze = root.optBoolean("lock_unfreeze", false);
+        int lockUnfreezeDelaySeconds = Math.max(0, Math.min(300,
+                root.optInt("lock_unfreeze_delay", 0)));
 
         Set<String> packages = new HashSet<>();
         JSONArray array = root.optJSONArray("packages");
@@ -582,6 +605,7 @@ public final class JinHookConfig {
 
         Set<String> selected = readIds(root, "selected");
         Set<String> lockSelected = readIds(root, "lock_tags");
+        Set<String> lockUnfreezeSelected = readIds(root, "lock_unfreeze_tags");
         Set<String> bgSelected = readIds(root, "bg_tags");
         Set<String> tombSelected = readIds(root, "tomb_tags");
         Set<String> tombExempt = readIds(root, "tomb_exempt");
@@ -702,9 +726,10 @@ public final class JinHookConfig {
             relayExceptions = new HashSet<>();
         }
         return new Snapshot(enabled, lockEnabled, lockDelaySeconds,
+                lockUnfreeze, lockUnfreezeDelaySeconds,
                 Collections.unmodifiableSet(packages),
                 Collections.unmodifiableMap(tags), Collections.unmodifiableMap(labels),
-                selected, lockSelected, noLaunchBg, silentOpen, linkThaw, linkRefreeze,
+                selected, lockSelected, lockUnfreezeSelected, noLaunchBg, silentOpen, linkThaw, linkRefreeze,
                 jumpThaw, jumpRefreeze, suspend,
                 Collections.unmodifiableSet(hiddenIntent),
                 Collections.unmodifiableMap(freezeStyle),

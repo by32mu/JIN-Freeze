@@ -56,6 +56,16 @@ final class JinFreeze {
 
     /** 批量冻结：每条按自己的用户号执行；整批只落一次盘（1 行汇总 + 失败明细）。 */
     static void freezeAll(Collection<JinHookConfig.Instance> instances, String reason) {
+        freezeAll(instances, reason, null);
+    }
+
+    interface FreezeListener {
+        void onFrozen(JinHookConfig.Instance instance);
+    }
+
+    /** 带回调的批量冻结：仅对「本次真正新冻住」的实例回调（原本已冻结/隐藏的不回调）。 */
+    static void freezeAll(Collection<JinHookConfig.Instance> instances, String reason,
+                          FreezeListener listener) {
         if (instances == null || instances.isEmpty()) {
             return;
         }
@@ -79,22 +89,57 @@ final class JinFreeze {
                 if (!IN_FLIGHT.add(key)) {
                     continue;
                 }
-                boolean ok;
+                int status = 0;
                 try {
-                    ok = freezeOne(instance.pkg, instance.userId);
+                    status = freezeOneStatus(instance.pkg, instance.userId);
                 } catch (Throwable t) {
-                    ok = false;
+                    status = 0;
                 } finally {
                     IN_FLIGHT.remove(key);
                 }
-                if (ok) {
+                if (status != 0) {
                     done++;
+                    if (status == 1 && listener != null) {
+                        try {
+                            listener.onFrozen(instance);
+                        } catch (Throwable ignored) {
+                        }
+                    }
                 } else {
                     failed.add(key);
                 }
             }
             appendOps(reason + (skipped > 0 ? "（保护跳过 " + skipped + "）" : ""),
                     list.size(), done, failed);
+        });
+    }
+
+    /** 批量解冻：供解锁后恢复等场景使用，整批只落一次流水。 */
+    static void unfreezeAll(Collection<JinHookConfig.Instance> instances, String reason) {
+        if (instances == null || instances.isEmpty()) {
+            return;
+        }
+        final List<JinHookConfig.Instance> list = new ArrayList<>(instances);
+        EXECUTOR.execute(() -> {
+            int done = 0;
+            List<String> failed = new ArrayList<>();
+            for (JinHookConfig.Instance instance : list) {
+                if (instance == null || instance.pkg == null || instance.pkg.isEmpty()) {
+                    continue;
+                }
+                boolean ok;
+                try {
+                    ok = unfreezeNow(instance.pkg, instance.userId);
+                } catch (Throwable t) {
+                    ok = false;
+                }
+                if (ok) {
+                    done++;
+                } else {
+                    failed.add(instance.key());
+                }
+            }
+            appendOps(reason, list.size(), done, failed);
         });
     }
 
@@ -195,34 +240,45 @@ final class JinFreeze {
      * 划卡/锁屏和列表必须同一种冻结方式，否则桌面图标会被停用摘掉。
      */
     private static boolean freezeOne(String pkg, int userId) {
+        return freezeOneStatus(pkg, userId) != 0;
+    }
+
+    /**
+     * 冻结一条并返回状态：0 = 失败，1 = 本次新冻住，2 = 之前已隐藏/已冻结（保持原状态）。
+     * 划卡/锁屏和列表必须同一种冻结方式，否则桌面图标会被停用摘掉。
+     */
+    private static int freezeOneStatus(String pkg, int userId) {
         // 用户标记隐藏的应用：划卡/锁屏也走隐藏，不再冻结（隐藏与冻结相互独立）
         if (JinHookConfig.hiddenIntent(pkg, userId)) {
+            if (isHiddenNow(pkg, userId) || isFrozenNow(pkg, userId)) {
+                return 2;
+            }
             boolean ok = setHidden(pkg, userId, true);
             forceStop(pkg, userId);
-            return ok;
+            return ok ? 1 : 0;
         }
         // 已隐藏的应用保持隐藏，不改成停用/暂停
         if (isHiddenNow(pkg, userId)) {
-            return true;
+            return 2;
         }
         // 已经冻结（停用或暂停）的应用保持原状态，不重复处理
         if (isFrozenNow(pkg, userId)) {
-            return true;
+            return 2;
         }
         // 即停Lite：未冻结且命中即停名单/标签的应用按所选方式做进程级冻结；
         // 白名单（不执行即停）与未勾选标签的应用继续走原来的强冻结通道
         String tomb = JinHookConfig.tombMode();
         if (!tomb.isEmpty() && JinHookConfig.tombTarget(pkg, userId)) {
-            return ProcessFreezer.freeze(pkg, userId, tomb);
+            return ProcessFreezer.freeze(pkg, userId, tomb) ? 1 : 0;
         }
         // 冻结方式跟随每应用偏好：暂停的走 suspend，冻结的走 disable-user，没设置过跟随全局
         if (!JinHookConfig.freezeStylePause(pkg, userId)) {
-            return setDisabledUser(pkg, userId);
+            return setDisabledUser(pkg, userId) ? 1 : 0;
         }
         boolean ok = setSuspended(pkg, userId, true, SUSPEND_CALLER);
         // suspend 不会结束已有进程，补一次 force-stop 让冻结立即生效
         forceStop(pkg, userId);
-        return ok;
+        return ok ? 1 : 0;
     }
 
     /** IPackageManager.setApplicationHiddenSettingAsUser(pkg, hidden, userId)。 */

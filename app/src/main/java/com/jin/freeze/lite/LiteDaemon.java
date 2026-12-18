@@ -111,13 +111,16 @@ public final class LiteDaemon {
             String[] bg = readArray(root, "bg");
             String[] white = readArray(root, "white");
             String[] hidden = readArray(root, "hidden");
+            String[] unfreeze = readArray(root, "unfreeze");
             core.syncConfig(swipe, lock, bg, white, hidden,
                     root.optBoolean("swipeOn", false),
                     root.optBoolean("lockOn", false),
                     root.optBoolean("bgOn", false),
                     root.optInt("delay", 0),
                     root.optInt("bgDelay", 0),
-                    root.optBoolean("suspend", false));
+                    root.optBoolean("suspend", false),
+                    root.optBoolean("lockUnfreeze", false),
+                    root.optInt("lockUnfreezeDelay", 0), unfreeze);
             core.syncProtect(root.optBoolean("protectCharging", false),
                     root.optBoolean("protectNotify", false));
             JSONArray plans = root.optJSONArray("plans");

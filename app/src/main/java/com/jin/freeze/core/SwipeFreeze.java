@@ -41,7 +41,11 @@ public final class SwipeFreeze {
     public static final String KEY_LOCK_DELAY = "lock_freeze_delay_seconds";
     /** 锁屏冻结自己的标签过滤（与划卡冻结互不影响）。 */
     public static final String KEY_LOCK_TAGS = "lock_freeze_tags";
-    /** 应用回后台定时冻结开关（测试）：应用退到后台后按延时暂停。 */
+    /** 解锁后解冻开关：只恢复本次锁屏压制新冻住的应用，默认关闭。 */
+    public static final String KEY_LOCK_UNFREEZE_ENABLED = "lock_unfreeze_enabled";
+    /** 解锁后延时秒数（0-300），0 表示立即解冻。 */
+    public static final String KEY_LOCK_UNFREEZE_DELAY = "lock_unfreeze_delay_seconds";
+        /** 应用回后台定时冻结开关（测试）：应用退到后台后按延时暂停。 */
     public static final String KEY_BG_ENABLED = "bg_freeze_enabled";
     /** 后台延时秒数（0-300），0 表示退到后台立即冻结。 */
     public static final String KEY_BG_DELAY = "bg_freeze_delay_seconds";
@@ -156,6 +160,31 @@ public final class SwipeFreeze {
     public static void setLockDelaySeconds(Context context, int seconds) {
         int value = Math.max(0, Math.min(LOCK_DELAY_MAX, seconds));
         prefs(context).edit().putInt(KEY_LOCK_DELAY, value).apply();
+    }
+
+    /** 解锁后解冻：默认关。 */
+    public static boolean lockUnfreezeEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_LOCK_UNFREEZE_ENABLED, false);
+    }
+
+    public static void setLockUnfreezeEnabled(Context context, boolean on) {
+        prefs(context).edit().putBoolean(KEY_LOCK_UNFREEZE_ENABLED, on).apply();
+    }
+
+    /** 解锁后延时秒数：0 表示立即解冻，范围 0-300。 */
+    public static int lockUnfreezeDelaySeconds(Context context) {
+        int value = prefs(context).getInt(KEY_LOCK_UNFREEZE_DELAY, LOCK_DELAY_DEFAULT);
+        return Math.max(0, Math.min(LOCK_DELAY_MAX, value));
+    }
+
+    public static void setLockUnfreezeDelaySeconds(Context context, int seconds) {
+        int value = Math.max(0, Math.min(LOCK_DELAY_MAX, seconds));
+        prefs(context).edit().putInt(KEY_LOCK_UNFREEZE_DELAY, value).apply();
+    }
+
+    /** 解锁解禁直接沿用锁屏压制名单，不再单独维护标签。 */
+    public static Set<String> lockUnfreezeSelectedTags(Context context) {
+        return lockSelectedTags(context);
     }
 
     /** 锁屏冻结的标签过滤；null = 从未改过，按「全选」处理。 */
@@ -661,6 +690,7 @@ public final class SwipeFreeze {
         }
         Set<String> selected = selectedTags(context);
         Set<String> lockSelected = lockSelectedTags(context);
+        Set<String> lockUnfreezeSelected = lockUnfreezeSelectedTags(context);
         Set<String> bgSelected = bgSelectedTags(context);
         Set<String> tombSelected = tombSelectedTags(context);
         Set<String> tombExempt = tombExemptKeys(context);
@@ -684,6 +714,9 @@ public final class SwipeFreeze {
             // 锁屏冻结独立开关与延时（秒），hook 侧锁屏时读取
             root.put("lock_enabled", lockEnabled(context));
             root.put("lock_delay", lockDelaySeconds(context));
+            // 解锁后解冻：只恢复本次锁屏压制新冻住的应用
+            root.put("lock_unfreeze", lockUnfreezeEnabled(context));
+            root.put("lock_unfreeze_delay", lockUnfreezeDelaySeconds(context));
             // 应用回后台定时冻结（测试）：退到后台后按秒数暂停
             root.put("bg_enabled", bgFreezeEnabled(context));
             root.put("bg_delay", bgDelaySeconds(context));
@@ -764,6 +797,9 @@ public final class SwipeFreeze {
             }
             if (lockSelected != null) {
                 root.put("lock_tags", new JSONArray(lockSelected));
+            }
+            if (lockUnfreezeSelected != null) {
+                root.put("lock_unfreeze_tags", new JSONArray(lockUnfreezeSelected));
             }
             if (bgSelected != null) {
                 root.put("bg_tags", new JSONArray(bgSelected));

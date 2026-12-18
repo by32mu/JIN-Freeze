@@ -11,7 +11,8 @@ interface IJinLite {
             in String[] whitelist, in String[] hiddenPkgs,
             boolean swipeEnabled, boolean lockEnabled, boolean bgEnabled,
             int lockDelaySeconds, int bgDelaySeconds,
-            boolean useSuspend) = 1;
+            boolean useSuspend, boolean lockUnfreezeEnabled,
+            int lockUnfreezeDelaySeconds, in String[] unfreezePkgs) = 1;
 
     /** 服务自检：监听器注册情况、三套名单条数、最近一次事件。 */
     String status() = 2;

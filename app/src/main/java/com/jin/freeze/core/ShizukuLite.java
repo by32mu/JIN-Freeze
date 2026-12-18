@@ -265,6 +265,7 @@ public final class ShizukuLite {
     private static void push(Context app) {
         Set<String> swipe = SwipeFreeze.packagesForTags(app, SwipeFreeze.selectedTags(app));
         Set<String> lock = SwipeFreeze.packagesForTags(app, SwipeFreeze.lockSelectedTags(app));
+        Set<String> unfreeze = SwipeFreeze.packagesForTags(app, SwipeFreeze.lockUnfreezeSelectedTags(app));
         Set<String> bg = SwipeFreeze.packagesForTags(app, SwipeFreeze.bgSelectedTags(app));
         Set<String> white = Whitelist.enabled(app)
                 ? prefs(app).getStringSet("freeze_whitelist", null)
@@ -277,6 +278,8 @@ public final class ShizukuLite {
         boolean bgOn = bgEnabled(app);
         int delay = lockDelaySeconds(app);
         int bgDelay = bgDelaySeconds(app);
+        boolean lockUnfreeze = SwipeFreeze.lockUnfreezeEnabled(app);
+        int lockUnfreezeDelay = SwipeFreeze.lockUnfreezeDelaySeconds(app);
         // 用户标记隐藏的实例键：划卡/锁屏不再冻结它们
         Set<String> hidden = HideSupport.hiddenIntentKeys(app);
 
@@ -286,7 +289,9 @@ public final class ShizukuLite {
                 s.syncConfig(swipe.toArray(new String[0]), lock.toArray(new String[0]),
                         bg.toArray(new String[0]),
                         whitelist.toArray(new String[0]), hidden.toArray(new String[0]),
-                        swipeOn, lockOn, bgOn, delay, bgDelay, suspend);
+                        swipeOn, lockOn, bgOn, delay, bgDelay, suspend,
+                        lockUnfreeze, lockUnfreezeDelay,
+                        unfreeze.toArray(new String[0]));
                 try {
                     s.syncPlans(PlanStore.liteJson(app).toString());
                 } catch (Throwable ignored) {
@@ -317,7 +322,8 @@ public final class ShizukuLite {
         }
         // UserService 没连上：配置写到 /data/local/tmp，交给 app_process 守护
         writeDaemonConfig(app, swipe, lock, bg, whitelist, hidden,
-                swipeOn, lockOn, bgOn, delay, bgDelay, suspend);
+                swipeOn, lockOn, bgOn, delay, bgDelay, suspend,
+                lockUnfreeze, lockUnfreezeDelay, unfreeze);
         boolean relayOn = RelayConfig.isEnabled(app);
         boolean on = swipeOn || lockOn || bgOn || relayOn || PlanStore.hasEnabled(app);
         if (!on) {
@@ -339,11 +345,14 @@ public final class ShizukuLite {
                                           Set<String> bg, Set<String> whitelist,
                                           Set<String> hidden,
                                           boolean swipeOn, boolean lockOn, boolean bgOn,
-                                          int delay, int bgDelay, boolean suspend) {
+                                          int delay, int bgDelay, boolean suspend,
+                                          boolean lockUnfreeze, int lockUnfreezeDelay,
+                                          Set<String> unfreeze) {
         try {
             org.json.JSONObject root = new org.json.JSONObject();
             root.put("swipe", new org.json.JSONArray(swipe));
             root.put("lock", new org.json.JSONArray(lock));
+            root.put("unfreeze", new org.json.JSONArray(unfreeze));
             root.put("bg", new org.json.JSONArray(bg));
             root.put("white", new org.json.JSONArray(whitelist));
             root.put("hidden", new org.json.JSONArray(hidden));
@@ -352,6 +361,8 @@ public final class ShizukuLite {
             root.put("bgOn", bgOn);
             root.put("delay", delay);
             root.put("bgDelay", bgDelay);
+            root.put("lockUnfreeze", lockUnfreeze);
+            root.put("lockUnfreezeDelay", lockUnfreezeDelay);
             root.put("suspend", suspend);
             root.put("protectCharging", FreezeProtect.chargingEnabled(app));
             root.put("protectNotify", FreezeProtect.notifyEnabled(app));

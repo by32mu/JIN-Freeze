@@ -248,7 +248,7 @@ public class FreezeListActivity extends BaseActivity {
     private static final int TAG_MODE_LOCK = 1;
     private static final int TAG_MODE_BG = 2;
     private static final int TAG_MODE_TOMB = 3;
-
+    
     /** 左右两侧「靠内」的边缘触发区宽度（dp，20–200），两边分开设置。 */
     private static final String KEY_GESTURE_EDGE_LEFT = "gesture_edge_left_dp";
     private static final String KEY_GESTURE_EDGE_RIGHT = "gesture_edge_right_dp";
@@ -921,6 +921,8 @@ public class FreezeListActivity extends BaseActivity {
     private boolean keepLauncherIcon;
     /** 功能模式：true = 极客（全部功能），false = 普通（只留基础冻结/暂停）。 */
     private boolean geekMode = true;
+    /** 各锁屏分区里「解锁后解冻」开关/延时行的联动刷新。 */
+    private final java.util.List<Runnable> lockUnfreezeUiSyncs = new java.util.ArrayList<>();
     /** 首次引导只弹一次（Activity 重建也不重复）。 */
     private boolean modeOnboardingShown;
     /** 首次引导当前步骤：0 无、1 功能模式、2 桌面图标模式、3 欢迎/功能介绍；深浅色重建时靠它恢复弹窗。 */
@@ -3868,6 +3870,20 @@ public class FreezeListActivity extends BaseActivity {
                 });
     }
 
+    /** 语言手动二选一（默认简体中文）；切换后重建当前页面，旧界面无需原地重译。 */
+    private void showLanguagePicker() {
+        final boolean curEn = com.jin.freeze.core.LangManager.isEnglish(this);
+        showRadioChoiceDialog("选择语言", new String[]{"简体中文", "English"}, null,
+                curEn ? 1 : 0, (d, which) -> {
+                    d.dismiss();
+                    boolean targetEn = which == 1;
+                    if (targetEn != curEn) {
+                        com.jin.freeze.core.LangManager.setEnglish(FreezeListActivity.this, targetEn);
+                        recreate();
+                    }
+                });
+    }
+
     /** 主题皮肤选择：默认 / 经典 / 深空灰 / 黑白 / 柔光 / 流光（默认置顶）。柔光组内保持当前变体。 */
     private void showSkinPickerDialog(final TextView state) {
         settingsSubKey = "skin";
@@ -4508,7 +4524,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         boolean en = com.jin.freeze.core.LangManager.isEnglish(this);
         String prefix = en
-                ? (geekMode ? "Frozen" : (keepLauncherIcon ? "Stopped" : "Frozen"))
+                ? "Frozen"
                 : freezeDoneWord();
         String nums = on + " / " + total;
         String head = en
@@ -9312,21 +9328,18 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     private String rootFastSwipeHint() {
-        String w = channelWord();
         return rootFastFeatureHint(lspChannelName("划卡"),
-                "滑动最近任务卡片" + w + "，已标记隐藏的应用改为隐藏。");
+                "滑动最近任务卡片压制；已标记隐藏的应用改为隐藏。");
     }
 
     private String rootFastLockHint() {
-        String w = channelWord();
         return rootFastFeatureHint(lspChannelName("锁屏"),
-                "锁屏计时，亮屏重计，" + w + "，已标记隐藏的应用改为隐藏。");
+                "锁屏计时，亮屏重计，到点后压制；已标记隐藏的应用改为隐藏。");
     }
 
     private String rootFastBgHint() {
-        String w = channelWord();
         return rootFastFeatureHint(lspChannelName("后台定时"),
-                "退到后台按设定秒数" + w + "；已标记隐藏的应用改为隐藏。");
+                "退到后台按设定秒数压制；已标记隐藏的应用改为隐藏。");
     }
 
     /**
@@ -9354,9 +9367,8 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     private String lspSwipeHint() {
-        String w = channelWord();
         return lspFeatureHint(lspChannelName("划卡"),
-                "滑动最近任务卡片" + w + "，已标记隐藏的应用改为隐藏。");
+                "滑动最近任务卡片压制；已标记隐藏的应用改为隐藏。");
     }
 
     private String lspLauncherShowHint() {
@@ -9367,15 +9379,13 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     private String lspLockHint() {
-        String w = channelWord();
         return lspFeatureHint(lspChannelName("锁屏"),
-                "锁屏计时，亮屏重计，" + w + "，已标记隐藏的应用改为隐藏。");
+                "锁屏计时，亮屏重计，到点后压制；已标记隐藏的应用改为隐藏。");
     }
 
     private String lspBgHint() {
-        String w = channelWord();
         return lspFeatureHint(lspChannelName("后台定时"),
-                "退到后台按设定秒数" + w + "；已标记隐藏的应用改为隐藏。");
+                "退到后台按设定秒数压制；已标记隐藏的应用改为隐藏。");
     }
 
     private String lspSilentHint() {
@@ -9563,6 +9573,61 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
+     * 锁屏分区子项：解锁后解冻开关 + 解锁后延时滑块（立即～300 秒）。
+     * 三处锁屏设置（LSPosed / RootFlash / Shizuku）共用同一份偏好，勾选后各分区同步刷新。
+     */
+    private LinearLayout lockUnfreezeRows() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(Ui.dp(this, 28));
+
+        TextView label = new TextView(this);
+        label.setText("锁屏定时压制后解锁解禁");
+        label.setTextSize(12);
+        label.setTypeface(null, android.graphics.Typeface.NORMAL);
+        label.setTextColor(getColor(R.color.text_secondary));
+        row.addView(label, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final FrameLayout swBox = new FrameLayout(this);
+        row.addView(swBox, new LinearLayout.LayoutParams(
+                Ui.dp(this, 30), Ui.dp(this, 14)));
+
+        final LinearLayout slider = delaySliderRow("解锁后延时",
+                SwipeFreeze.lockUnfreezeDelaySeconds(this), false, 0,
+                s -> SwipeFreeze.setLockUnfreezeDelaySeconds(this, s));
+
+        final Runnable[] refresh = new Runnable[1];
+        refresh[0] = () -> {
+            boolean on = SwipeFreeze.lockUnfreezeEnabled(this);
+            swBox.removeAllViews();
+            swBox.addView(okSwitchView(on), new FrameLayout.LayoutParams(
+                    Ui.dp(this, 30), Ui.dp(this, 14)));
+            label.setTextColor(getColor(R.color.text_secondary));
+            slider.setVisibility(on ? View.VISIBLE : View.GONE);
+        };
+        lockUnfreezeUiSyncs.add(refresh[0]);
+        refresh[0].run();
+
+        row.setOnClickListener(v -> {
+            boolean next = !SwipeFreeze.lockUnfreezeEnabled(this);
+            SwipeFreeze.setLockUnfreezeEnabled(this, next);
+            SwipeFreeze.syncAsync(this);
+            for (Runnable r : new java.util.ArrayList<>(lockUnfreezeUiSyncs)) {
+                r.run();
+            }
+        });
+
+        box.addView(row);
+        box.addView(slider);
+        return box;
+    }
+
+    /**
      * 滑块数值统一改成「标题 ── 滑块 ──（数值）」一行（用户 2026-12-13 口径，
      * 与 LSPosed 那几行「回冻延时 / 快捷方式回冻」完全同一套排布：标题在左、滑块占中间、
      * 数值灰色小字带括号贴在右端）。
@@ -9618,7 +9683,8 @@ public class FreezeListActivity extends BaseActivity {
         }
         ViewGroup g = (ViewGroup) v;
         // LSPosed / Shizuku 特权那两块的滑块保持原样（2026-12-13 19:42 用户口径）
-        final boolean priv = privileged || v == lspSectionBody || v == szSectionBody;
+        final boolean priv = privileged || v == lspSectionBody || v == szSectionBody
+                || v == rootFastSectionBody;
         if (!priv) {
             // 其余滑块行的标题字号统一成「列表应用图标 / 冻结图标样式」那一档（14sp）
             applySliderTitleTextSize(g);
@@ -9831,21 +9897,18 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     private String szSwipeHint() {
-        String w = channelWord();
-        return shizukuFeatureHint("划卡" + w,
-                "从最近任务划掉应用后" + w + "，已标记隐藏的应用改为隐藏");
+        return shizukuFeatureHint("划卡压制",
+                "从最近任务划掉应用后压制，已标记隐藏的应用改为隐藏");
     }
 
     private String szLockHint() {
-        String w = channelWord();
-        return shizukuFeatureHint("锁屏" + w,
-                "息屏后按设定延时" + w + "，已标记隐藏的应用改为隐藏");
+        return shizukuFeatureHint("锁屏定时压制",
+                "息屏后按设定延时压制，已标记隐藏的应用改为隐藏");
     }
 
     private String szBgHint() {
-        String w = channelWord();
-        return shizukuFeatureHint("后台定时" + w,
-                "退到后台按设定秒数" + w + "，已标记隐藏的应用改为隐藏");
+        return shizukuFeatureHint("后台定时压制",
+                "退到后台按设定秒数压制，已标记隐藏的应用改为隐藏");
     }
 
     /** 关联应用的说明正文：点主副应用关联入口时提醒。 */
@@ -9860,7 +9923,7 @@ public class FreezeListActivity extends BaseActivity {
     /** 列表白名单的说明正文：点白名单应用入口时提醒。 */
     private String whitelistHintText() {
         return "「白名单列表」\n"
-                + "·不受底部按钮 / 划卡 / 锁屏冻结；\n"
+                + "·不受底部按钮 / 划卡压制 / 锁屏定时压制；\n"
                 + "·长按图标、快捷手势冻结不受限制。";
     }
 
@@ -11802,16 +11865,15 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 专属通道的操作名：显示图标模式下冻结实际走 suspend，
-     * 开关名称跟着改成「暂停」，切回隐藏图标再改回「冻结」。
+     * 专属通道的操作名统一叫「压制」：不再区分冻结 / 暂停 / 隐藏。
      */
     private String channelActionName(String base) {
-        return base + (keepLauncherIcon ? "暂停" : "冻结");
+        return "锁屏".equals(base) ? "锁屏定时压制" : base + "压制";
     }
 
-    /** 专属 LSPosed 的开关名：当前动作词后面直接接「/隐藏」，例如「划卡冻结/隐藏」。 */
+    /** 专属 LSPosed 的开关名也统一为「划卡压制 / 锁屏定时压制 / 后台定时压制」。 */
     private String lspChannelName(String base) {
-        return channelActionName(base) + (hideMode ? "/隐藏" : "");
+        return channelActionName(base);
     }
 
     /** 「桌面图标模式」切换后刷新专属 LSPosed / Shizuku 里各开关的名称。 */
@@ -12313,16 +12375,18 @@ public class FreezeListActivity extends BaseActivity {
                 items.addAll(list);
                 loadedOnce = true;
                 // 同步「已压制」快照，供应用升级后被系统放开时自动补压（仅作用于原本冻结/暂停的应用）
-                Set<String> frozenSnapshot = new HashSet<>();
+                final Set<String> frozenSnapshot = new HashSet<>();
                 for (Item it : items) {
-                    if (it.frozen) {
+                    // 只记录冻结/暂停；隐藏应用不参与应用更新后重新压制
+                    if (it.frozen && !it.hidden) {
                         frozenSnapshot.add(it.pkg);
                     }
                 }
-                com.jin.freeze.core.PackageUpdateReceiver.syncSnapshot(this, frozenSnapshot);
                 if (com.jin.freeze.core.PackageUpdateReceiver.isEnabled(this)) {
-                    // 打开凚时兜底检查一次：后台 Job/接收器没赶上时，升级过的应用在这里立刻补压
                     IO.execute(() -> {
+                        com.jin.freeze.core.PackageUpdateReceiver
+                                .syncSnapshot(this, frozenSnapshot);
+                        // 打开凚时兜底检查一次：后台 Job/接收器没赶上时，升级过的应用在这里立刻补压
                         boolean refroze = com.jin.freeze.core.PackageUpdateReceiver
                                 .refreezeAllUpdated(this);
                         if (refroze) {
@@ -12333,6 +12397,9 @@ public class FreezeListActivity extends BaseActivity {
                             }, 200);
                         }
                     });
+                } else {
+                    com.jin.freeze.core.PackageUpdateReceiver
+                            .syncSnapshotAsync(this, frozenSnapshot);
                 }
                 // 顺序表必须与完整名单对齐：首次、或 order 缺项（名单新增应用、
                 // 或在某个标签下解冻时 persistOrder 只存了屏幕子集）时，用当前
@@ -16782,14 +16849,10 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 冻结成功后的提示词：三套口径。
-     * 极客模式统一「已压制」；普通模式按桌面图标模式分「已暂停」（显示图标）/「已冻结」（隐藏图标）。
+     * 冻结成功后的提示词：普通模式与极客模式统一用「已压制」。
      */
     private String freezeDoneWord() {
-        if (geekMode) {
-            return "已压制";
-        }
-        return keepLauncherIcon ? "已暂停" : "已冻结";
+        return "已压制";
     }
 
     /**
@@ -16798,22 +16861,10 @@ public class FreezeListActivity extends BaseActivity {
      * 再按范围拼成「…此页」或「已全部…」。
      */
     private String batchDoneWord(boolean freeze, boolean thisPage, boolean pauseMode) {
-        if (geekMode) {
-            if (thisPage) {
-                return freeze ? "已压制此页" : "已解禁此页";
-            }
-            return freeze ? "已全部压制" : "已全部解禁";
-        }
-        if (pauseMode) {
-            if (thisPage) {
-                return freeze ? "已暂停此页" : "已取消暂停此页";
-            }
-            return freeze ? "已全部暂停" : "已全部取消暂停";
-        }
         if (thisPage) {
-            return freeze ? "已冻结此页" : "已解冻此页";
+            return freeze ? "已压制此页" : "已解禁此页";
         }
-        return freeze ? "已全部冻结" : "已全部解冻";
+        return freeze ? "已全部压制" : "已全部解禁";
     }
 
     /**
@@ -16870,12 +16921,9 @@ public class FreezeListActivity extends BaseActivity {
         return sk;
     }
 
-    /** 解冻成功的提示词：极客「已解禁」；普通暂停模式「取消暂停」，其余「已解冻」。 */
+    /** 解冻成功的提示词：普通模式与极客模式统一用「已解禁」。 */
     private String unfreezeDoneWord() {
-        if (geekMode) {
-            return "已解禁";
-        }
-        return keepLauncherIcon ? "取消暂停" : "已解冻";
+        return "已解禁";
     }
 
     /** 冻结成功后落偏好：让解冻后再冻结能恢复成同一种方式，并同步给 Xposed 层。 */
@@ -17145,10 +17193,22 @@ public class FreezeListActivity extends BaseActivity {
             boolean ok;
             if (wasSuspended) {
                 // 暂停态：走取消暂停（pm unsuspend 撤不掉 shell 建的暂停，由 SuspendSupport 按真值撤）
-                r = SuspendSupport.unsuspend(packagePart(it.pkg));
-                Set<String> left = SuspendSupport.unsuspendBatch(this,
-                        Collections.singletonList(packagePart(it.pkg)));
-                ok = left == null || left.isEmpty();
+                String pkgName = packagePart(it.pkg);
+                r = SuspendSupport.unsuspend(pkgName);
+                // Shizuku 路径内部已 isPackageSuspendedForUser 复核；root 路径也校验了输出/兜底结果。
+                // 成功时直接信任，不再无条件多跑一轮 unsuspendBatch（pm unsuspend + dumpsys）。
+                // Dhizuku 的 DPM 撤销只清自己的记录，仍保留批量真值复核，防止外部暂停残留。
+                boolean verified = r != null && !r.timeout && r.code == 0
+                        && (r.out == null || !r.out.contains("new suspended state: true"));
+                boolean dhizuku = com.jin.freeze.core.AuthMode.isDhizuku(this)
+                        || com.jin.freeze.core.DhizukuGate.only(this);
+                if (!dhizuku && verified) {
+                    ok = true;
+                } else {
+                    Set<String> left = SuspendSupport.unsuspendBatch(this,
+                            Collections.singletonList(pkgName));
+                    ok = left == null || left.isEmpty();
+                }
             } else {
                 // 停用冻结态：走 pm enable
                 r = execPm(it.pkg, it.userId, false);
@@ -17168,6 +17228,9 @@ public class FreezeListActivity extends BaseActivity {
                 it.suspended = false;
                 it.disabled = false;
                 it.sysOff = false;
+                if (wasSuspended) {
+                    SuspendSupport.forget(this, packagePart(it.pkg));
+                }
                 com.jin.freeze.core.PackageUpdateReceiver.clearSuppressed(this, it.pkg);
                 rebindCells();
                 String unfreezeMsg = (wasSuspended ? "已取消暂停"
@@ -20070,6 +20133,7 @@ public class FreezeListActivity extends BaseActivity {
                     SwipeFreeze.setLockDelaySeconds(FreezeListActivity.this, s);
                     SwipeFreeze.syncAsync(FreezeListActivity.this);
                 }));
+        child.addView(lockUnfreezeRows());
         child.setVisibility(initial ? View.VISIBLE : View.GONE);
         lspLockChildBox = child;
 
@@ -20285,7 +20349,7 @@ public class FreezeListActivity extends BaseActivity {
         box.addView(swipeRow);
         box.addView(swipeChild);
 
-        // 锁屏冻结（含锁屏延时）
+        // 锁屏定时压制（含锁屏延时）
         final boolean lockOn = com.jin.freeze.core.RootFastLite.lockEnabled(this);
         final LinearLayout lockRow = okRow(R.drawable.ic_plan_time,
                 lspChannelName("锁屏"), null,
@@ -20307,6 +20371,7 @@ public class FreezeListActivity extends BaseActivity {
                     SwipeFreeze.setLockDelaySeconds(FreezeListActivity.this, s);
                     SwipeFreeze.syncAsync(FreezeListActivity.this);
                 }));
+        lockChild.addView(lockUnfreezeRows());
         lockChild.setVisibility(lockOn ? View.VISIBLE : View.GONE);
         rfLockRow = lockRow;
         rfLockChild = lockChild;
@@ -20329,8 +20394,6 @@ public class FreezeListActivity extends BaseActivity {
                 apply.run();
             }
         });
-        box.addView(lockRow);
-        box.addView(lockChild);
 
         // 回后台冻结（后台定时，含回后台延时）
         final boolean bgOn = com.jin.freeze.core.RootFastLite.bgEnabled(this);
@@ -20378,6 +20441,8 @@ public class FreezeListActivity extends BaseActivity {
         });
         box.addView(bgRow);
         box.addView(bgChild);
+        box.addView(lockRow);
+        box.addView(lockChild);
     }
 
     /**
@@ -20438,6 +20503,7 @@ public class FreezeListActivity extends BaseActivity {
                     ShizukuLite.setLockDelaySeconds(FreezeListActivity.this, s);
                     ShizukuLite.syncAsync(FreezeListActivity.this);
                 }));
+        lockChild.addView(lockUnfreezeRows());
         lockChild.setVisibility(lockOn ? View.VISIBLE : View.GONE);
 
         swipeRow.setOnClickListener(v -> {
@@ -20517,10 +20583,10 @@ public class FreezeListActivity extends BaseActivity {
 
         box.addView(swipeRow);
         box.addView(swipeChild);
-        box.addView(lockRow);
-        box.addView(lockChild);
         box.addView(bgRow);
         box.addView(bgChild);
+        box.addView(lockRow);
+        box.addView(lockChild);
 
         final View[] controls = {swipeRow, swipeChild, lockRow, lockChild, bgRow, bgChild};
         if (!ShizukuGate.available(this)) {
@@ -20713,6 +20779,7 @@ public class FreezeListActivity extends BaseActivity {
         return tagSummaryText(SwipeFreeze.lockSelectedTags(this));
     }
 
+    
     /** 后台定时冻结的标签勾选摘要。 */
     private String bgTagSummaryText() {
         return tagSummaryText(SwipeFreeze.bgSelectedTags(this));
@@ -20834,8 +20901,6 @@ public class FreezeListActivity extends BaseActivity {
         root.setPadding(padH, Ui.dp(this, 6), padH, Ui.dp(this, 2));
 
         // 标题与「白名单列表」同一套：内容内左对齐，16sp 加粗，不再用系统标题的内缩。
-        // 名称跟随桌面图标模式：显示图标时是「暂停」，隐藏图标时是「冻结」
-        String action = keepLauncherIcon ? "暂停" : "冻结";
         String headingText = mode == TAG_MODE_LOCK ? channelActionName("锁屏") + "标签"
                 : mode == TAG_MODE_BG ? channelActionName("后台定时") + "标签"
                 : mode == TAG_MODE_TOMB ? "即停Lite标签"
@@ -20846,12 +20911,12 @@ public class FreezeListActivity extends BaseActivity {
 
         TextView hint = new TextView(this);
         hint.setText(mode == TAG_MODE_LOCK
-                ? "锁屏" + action + "时，应用的标签与勾选项有交集才" + action + "；一个都不勾则不" + action + "。"
+                ? "锁屏定时压制时，应用的标签与勾选项有交集才压制；一个都不勾则不压制。"
                 : mode == TAG_MODE_BG
-                ? "应用退到后台时，标签与勾选项有交集才" + action + "；一个都不勾则不" + action + "。"
+                ? "应用退到后台时，标签与勾选项有交集才压制；一个都不勾则不压制。"
                 : mode == TAG_MODE_TOMB
                 ? "应用退到后台时，标签与勾选项有交集才即停；一个都不勾则不即停。"
-                : "应用的标签与勾选项有交集才" + action + "；一个都不勾则不" + action + "。");
+                : "应用的标签与勾选项有交集才压制；一个都不勾则不压制。");
         hint.setTextSize(10);
         hint.setTextColor(getColor(R.color.text_secondary));
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
@@ -20965,7 +21030,7 @@ public class FreezeListActivity extends BaseActivity {
         message.setText("开关已记录，但还没在 system_server 里跑起来。\n\n"
                 + "1. 在 LSPosed 里启用凚（作用域已预置，不用手动勾选）；\n"
                 + "2. 重启手机；\n"
-                + "3. 重启后划卡才会真正冻结。");
+                + "3. 重启后划卡压制才会生效。");
         message.setTextSize(13);
         message.setLineSpacing(Ui.dp(this, 2), 1f);
         message.setTextColor(getColor(R.color.text_primary));
@@ -20973,7 +21038,7 @@ public class FreezeListActivity extends BaseActivity {
         col.addView(message);
 
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("划卡冻结需激活 LSPosed 并重启")
+                .setTitle("划卡压制需激活 LSPosed 并重启")
                 .setView(col)
                 .setNegativeButton("知道了", null)
                 .create();
@@ -21237,22 +21302,31 @@ public class FreezeListActivity extends BaseActivity {
 
         boolean refreezeUpdateOn = prefs().getBoolean(KEY_REFREEZE_ON_UPDATE, false);
         LinearLayout refreezeUpdateRow = okRow(R.drawable.ic_update,
-                "应用更新后重新压制", "列表里未解冻的应用升级后自动压制",
+                "列表应用更新重新压制", "列表里已冻结或暂停的应用更新后自动恢复",
                 refreezeUpdateOn ? "已开启" : "已关闭",
                 refreezeUpdateOn ? getColor(R.color.blue) : null, v -> {
                     boolean to = !prefs().getBoolean(KEY_REFREEZE_ON_UPDATE, false);
-                    com.jin.freeze.core.PackageUpdateReceiver.setEnabled(this, to);
-                    okSetValue(v, to, null);
-                    if (to) {
-                        // 开启时立刻按当前列表状态记一份已压制快照
+                    if (!to) {
+                        com.jin.freeze.core.PackageUpdateReceiver.setEnabled(this, false);
+                        okSetValue(v, false, null);
+                        return;
+                    }
+                    Runnable apply = () -> {
+                        com.jin.freeze.core.PackageUpdateReceiver.setEnabled(this, true);
+                        okSetValue(v, true, null);
+                        // 开启时立刻按当前列表状态记一份已压制快照（只记冻结/暂停，不含隐藏）
                         Set<String> frozenKeys = new HashSet<>();
                         for (Item it : items) {
-                            if (it.frozen) {
+                            if (it.frozen && !it.hidden) {
                                 frozenKeys.add(it.pkg);
                             }
                         }
-                        com.jin.freeze.core.PackageUpdateReceiver.syncSnapshot(this, frozenKeys);
-                    }
+                        com.jin.freeze.core.PackageUpdateReceiver.syncSnapshotAsync(this, frozenKeys);
+                    };
+                    showEnableHint("refreeze_on_update",
+                            "「列表应用更新重新压制」\n"
+                                    + "·说明：列表未解冻应用更新时，会被重新压制；",
+                            apply, null);
                 });
 
         if (panelMode) {
@@ -21748,7 +21822,7 @@ public class FreezeListActivity extends BaseActivity {
         rfTitle.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
         final LinearLayout rfHead = collapsibleHead(rfTitle, rfBody,
                 KEY_SETTINGS_ROOTFAST_COLLAPSED, null, null,
-                0, "划卡冻结 / 锁屏冻结 / 回后台冻结，后台 root 进程执行");
+                0, "划卡压制 / 锁屏定时压制 / 后台定时压制，后台 root 进程执行");
         rootFastSectionHead = rfHead;
         rootFastSectionBody = rfBody;
         rfHead.addView(createRootFastBadge(), 0);
@@ -21765,7 +21839,7 @@ public class FreezeListActivity extends BaseActivity {
         lspTitle.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
         final LinearLayout lspHead = collapsibleHead(lspTitle, lspBody,
                 KEY_SETTINGS_LSP_COLLAPSED, null, null,
-                R.drawable.ic_qp_lsposed_official, "划卡冻结 / 锁屏冻结，需要 LSPosed");
+                R.drawable.ic_qp_lsposed_official, "划卡压制 / 锁屏定时压制，需要 LSPosed");
         lspSectionHead = lspHead;
         lspSectionBody = lspBody;
         // 状态行：绿点=运行中，红点=未运行，黄点=读取中/异常
@@ -21780,8 +21854,8 @@ public class FreezeListActivity extends BaseActivity {
         lspHiddenBody.setVisibility(View.VISIBLE);
         lspBody.addView(lspHiddenBody);
         addSwipeFreezeSection(lspHiddenBody);
-        addLockFreezeSection(lspHiddenBody);
         addBgFreezeSection(lspHiddenBody);
+        addLockFreezeSection(lspHiddenBody);
         normalizePrivilegeMutex();
         addTombLiteSection(lspBody);
         // 桌面始终显示冻结应用：关闭后，冻结中的列表应用从桌面查询里滤掉（LSPosed hook 桌面，不动应用状态）
@@ -22476,38 +22550,36 @@ public class FreezeListActivity extends BaseActivity {
         okKeepArrow(layoutFeatureModeEntry);
         okRowSpacing98Arrow(layoutFeatureModeEntry);
         spBody.addView(layoutFeatureModeEntry);
-        if (keepLauncherIcon || pauseChannel() || execDhizuku) {
-            // 2026-12-08 用户「执行模式：当前权限放在当前方式下面；
-            // 当前权限仍为单击弹授权方式选择器（标题处的长按弹窗已去掉）」
-            layoutKeepIconEntry = okRow(R.drawable.ic_exec_mode, "当前方式", null,
-                    okValue(execDhizuku ? "暂停" : keepIconEntryText()), null,
-                    execDhizuku ? v -> toast("Dhizuku 只有暂停")
-                            : v -> openKeepIconWithHint());
-            okRowSmallTitle(layoutKeepIconEntry);
-            okRowSpacing98Arrow(layoutKeepIconEntry);
-            // Dhizuku 只有暂停：› 不显示（避免看着还能切冻结），但保留它那一格宽度，
-            // 「暂停」才和上面功能模式、下面当前权限的值对齐一条右边缘
-            if (execDhizuku) {
-                okKeepArrowSlot(layoutKeepIconEntry);
-            } else {
-                okKeepArrow(layoutKeepIconEntry);
-            }
-            spBody.addView(layoutKeepIconEntry);
-            final LinearLayout[] execAuthRow = new LinearLayout[1];
-            execAuthRow[0] = okRow(R.drawable.ic_shell, "当前授权", null,
-                    okValue(execAuthValue()), null, v -> showAuthModePicker(() -> {
-                        okSetValue(execAuthRow[0], execAuthValue());
-                        if (privTitleRefresh != null) {
-                            privTitleRefresh.run();
-                        }
-                    }));
-            okRowSmallTitle(execAuthRow[0]);
-            okKeepArrow(execAuthRow[0]);
-            okRowSpacing98Arrow(execAuthRow[0]);
-            spBody.addView(execAuthRow[0]);
+        // 当前方式 / 当前授权始终显示：即使暂时没有可用权限（例如重启后 Shizuku 未运行），
+        // 也要能从「执行模式」里看到当前选择并切回 Root / 自动授权，不能把入口一起藏掉。
+        // 2026-12-08 用户「执行模式：当前权限放在当前方式下面；
+        // 当前权限仍为单击弹授权方式选择器（标题处的长按弹窗已去掉）」
+        layoutKeepIconEntry = okRow(R.drawable.ic_exec_mode, "当前方式", null,
+                okValue(execDhizuku ? "暂停" : keepIconEntryText()), null,
+                execDhizuku ? v -> toast("Dhizuku 只有暂停")
+                        : v -> openKeepIconWithHint());
+        okRowSmallTitle(layoutKeepIconEntry);
+        okRowSpacing98Arrow(layoutKeepIconEntry);
+        // Dhizuku 只有暂停：› 不显示（避免看着还能切冻结），但保留它那一格宽度，
+        // 「暂停」才和上面功能模式、下面当前权限的值对齐一条右边缘
+        if (execDhizuku) {
+            okKeepArrowSlot(layoutKeepIconEntry);
         } else {
-            layoutKeepIconEntry = null;
+            okKeepArrow(layoutKeepIconEntry);
         }
+        spBody.addView(layoutKeepIconEntry);
+        final LinearLayout[] execAuthRow = new LinearLayout[1];
+        execAuthRow[0] = okRow(R.drawable.ic_shell, "当前授权", null,
+                okValue(execAuthValue()), null, v -> showAuthModePicker(() -> {
+                    okSetValue(execAuthRow[0], execAuthValue());
+                    if (privTitleRefresh != null) {
+                        privTitleRefresh.run();
+                    }
+                }));
+        okRowSmallTitle(execAuthRow[0]);
+        okKeepArrow(execAuthRow[0]);
+        okRowSpacing98Arrow(execAuthRow[0]);
+        spBody.addView(execAuthRow[0]);
         // 按标签定时：与「功能模式 / 当前方式 / 当前权限」同一套 okRow 样式（图标+标题+副标题+
 // 右侧状态字+箭头）。Dhizuku / 无权限时整行不显示；通道判定在后台线程做。
         layoutPlanRow = okRow(R.drawable.ic_action_tag, "定时任务",
@@ -23857,7 +23929,12 @@ public class FreezeListActivity extends BaseActivity {
         okKeepArrow(feedbackEntry);
         box.addView(feedbackEntry);
 
-        // 反馈Q群下方不再提供语言设置入口：语言跟随系统，非中文自动显示英文。
+        // 反馈Q群下方：选择语言（手动二选一，默认简体中文）
+        LinearLayout languageEntry = okRow(R.drawable.ic_action_app_info, "选择语言",
+                null, null, null,
+                v -> showLanguagePicker());
+        okKeepArrow(languageEntry);
+        box.addView(languageEntry);
 
         // 最底部：赞赏开发者（点开显示收款码，可保存到相册）
         LinearLayout donateEntry = okRow(R.drawable.ic_star_outline, "捐赠开发者",
@@ -23868,7 +23945,7 @@ public class FreezeListActivity extends BaseActivity {
         // 关于七行不要行尾 ›（2026-12-13 21:58 用户口径）：撤掉 ok_row_arrow 标记，
         // 走普通 ok_row，okDotRowsIn 会把箭头删掉
         for (View r : new View[]{aboutEntry, updateEntry, changelogEntry,
-                openSourceEntry, thanksEntry, feedbackEntry, donateEntry}) {
+                openSourceEntry, thanksEntry, feedbackEntry, languageEntry, donateEntry}) {
             if (r != null) {
                 r.setTag("ok_row");
             }
@@ -23877,7 +23954,7 @@ public class FreezeListActivity extends BaseActivity {
         // 关于子页行距与个性设置子页一致（2026-12-13 21:33 用户口径 98px）：
         // 这七行原本停在 okRow 的 9dp 上下内边距，这里收成 7dp，行高 111 → 98px
         for (View r : new View[]{aboutEntry, updateEntry, changelogEntry,
-                openSourceEntry, thanksEntry, feedbackEntry, donateEntry}) {
+                openSourceEntry, thanksEntry, feedbackEntry, languageEntry, donateEntry}) {
             okRowSpacing98(r);
         }
 
@@ -23886,7 +23963,7 @@ public class FreezeListActivity extends BaseActivity {
         final LinearLayout otherGroup = new LinearLayout(this);
         otherGroup.setOrientation(LinearLayout.VERTICAL);
         for (View child : new View[]{aboutEntry, updateEntry, changelogEntry,
-                openSourceEntry, thanksEntry, feedbackEntry, donateEntry}) {
+                openSourceEntry, thanksEntry, feedbackEntry, languageEntry, donateEntry}) {
             box.removeView(child);
             otherGroup.addView(child);
         }
@@ -27958,6 +28035,22 @@ public class FreezeListActivity extends BaseActivity {
             int maxBottom;
             int shadow;
             int curH;
+            int pendingH;
+            int pendingY;
+            boolean hasPending;
+
+            void flushPending() {
+                if (!hasPending) {
+                    return;
+                }
+                hasPending = false;
+                android.app.Dialog d = qpHolder[0];
+                if (d == null || d.getWindow() == null || !d.isShowing()) {
+                    return;
+                }
+                applyQuickPanelFrame(d, pendingH, pendingY, shadow);
+                applyQuickPanelCompactUi(root, top, sv, qpToggleRow, pendingH);
+            }
 
             @Override
             public boolean onTouch(View v, android.view.MotionEvent e) {
@@ -27994,12 +28087,21 @@ public class FreezeListActivity extends BaseActivity {
                         int targetY = panelMode
                                 ? Math.max(-shadow, Math.min(baseY, maxY))
                                 : Math.max(expandedTopLimitY(shadow), Math.min(baseY, maxY));
-                        applyQuickPanelFrame(d, newH, targetY, shadow);
-                        applyQuickPanelCompactUi(root, top, sv, qpToggleRow, newH);
+                        pendingH = newH;
+                        pendingY = targetY;
+                        if (!hasPending) {
+                            hasPending = true;
+                            v.postOnAnimation(() -> {
+                                if (hasPending) {
+                                    flushPending();
+                                }
+                            });
+                        }
                         return true;
                     }
                     case android.view.MotionEvent.ACTION_UP:
                     case android.view.MotionEvent.ACTION_CANCEL: {
+                        flushPending();
                         int dp = Math.max(250, Math.round(curH / getResources().getDisplayMetrics().density));
                         prefs().edit().putInt(lk(KEY_QUICK_PANEL_HEIGHT), dp).apply();
                         return true;
@@ -38020,7 +38122,13 @@ public class FreezeListActivity extends BaseActivity {
             } else {
                 ok = DhizukuGate.authorized(this);
             }
-            toast("当前授权：自选·" + AuthMode.label(pref) + (ok ? "（已刷新）" : "，尚未授权"));
+            if (!ok) {
+                // 当前手动选中的通道不可用（如重启后 Shizuku 未运行）时，直接打开授权方式选择器，
+                // 让人能切回 Root / 自动授权，而不是只弹一个“尚未授权”的死提示。
+                showAuthModePicker(refresh);
+                return;
+            }
+            toast("当前授权：自选·" + AuthMode.label(pref) + "（已刷新）");
             return;
         }
         PrivShell.Mode mode = PrivShell.peek();
@@ -38060,6 +38168,10 @@ public class FreezeListActivity extends BaseActivity {
      * 自动 / Root / Shizuku / Dhizuku 四项都显示；未授权的置灰，点击会发起对应授权。
      */
     private void showAuthModePicker(Runnable refresh) {
+        showAuthModePicker(refresh, false);
+    }
+
+    private void showAuthModePicker(Runnable refresh, boolean confirmCloseLabel) {
         // 连点两次：探测期间直接忽略，避免探测完各弹一层「授权方式」。
         if (authModeOpening || (authModeDialog != null && authModeDialog.isShowing())) {
             return;
@@ -38071,18 +38183,33 @@ public class FreezeListActivity extends BaseActivity {
             boolean root = PrivShell.probeRoot();
             boolean shizuku = PrivShell.probeShizuku();
             boolean dhizuku = DhizukuGate.authorized(this);
+            if (confirmCloseLabel) {
+                // 首次授权失败点「重新检测」进入：默认自动通道已生效，这里的探测结果
+                // 也同步回 PrivShell，标题/列表立即按自动通道显示；弹窗本身保持打开等用户确认或改选。
+                PrivShell.reset();
+                PrivShell.mode(true);
+            }
             main.post(() -> {
                 authModeOpening = false;
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
-                showAuthModeDialog(root, shizuku, dhizuku, refresh);
+                showAuthModeDialog(root, shizuku, dhizuku, refresh, confirmCloseLabel);
+                if (refresh != null) {
+                    refresh.run();
+                }
             });
         });
     }
 
     private void showAuthModeDialog(boolean rootGranted, boolean shizukuGranted,
                                     boolean dhizukuGranted, Runnable refresh) {
+        showAuthModeDialog(rootGranted, shizukuGranted, dhizukuGranted, refresh, false);
+    }
+
+    private void showAuthModeDialog(boolean rootGranted, boolean shizukuGranted,
+                                    boolean dhizukuGranted, Runnable refresh,
+                                    boolean confirmCloseLabel) {
         // 选择器是走 IO 线程探测后再弹的，连点两次会各自探测完各弹一个，
         // 屏幕上就叠出两层「授权方式」（用户 15:45「还是会」的截图）。
         // 探测期间就置位 authModeOpening，弹之前再看一眼是否已有实例。
@@ -38202,7 +38329,7 @@ public class FreezeListActivity extends BaseActivity {
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        TextView close = cardButton("返回");
+        TextView close = cardButton(confirmCloseLabel ? "确认" : "返回");
         close.setOnClickListener(v -> d.dismiss());
         btnRow.addView(close, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 30)));
@@ -38417,24 +38544,17 @@ public class FreezeListActivity extends BaseActivity {
         retry.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         retry.setPadding(Ui.dp(this, 12), Ui.dp(this, 9), Ui.dp(this, 12), Ui.dp(this, 7));
         retry.setOnClickListener(v -> {
-            retry.setEnabled(false);
-            retry.setText("检测中…");
-            Runnable recheck = () -> recheckPrivilegeAsync(true, true, () -> {
-                retry.setEnabled(true);
-                retry.setText("重新检测");
-                if (!isFinishing() && privDialog != null && privDialog.isShowing()) {
-                    toast("仍未激活：" + PrivShell.failureHint());
-                }
-            });
-            // Shizuku 装着且在运行时，先补一次授权请求（弹「要允许凚使用 Shizuku 吗？」），
-            // 否则光重测永远不会通过；Shizuku 不可用时改试 Dhizuku
-            if (ShizukuGate.available(this)) {
-                ShizukuGate.requestAnyway(recheck);
-            } else if (DhizukuGate.available(this)) {
-                DhizukuGate.requestAnyway(recheck);
-            } else {
-                recheck.run();
+            // 先关掉「您未授权于凚」，再弹授权方式选择框，避免两层弹窗叠在一起。
+            // 默认切到自动授权并勾选，但选择框不会立刻消失；用户仍可点其他通道立即切换。
+            if (dialog.isShowing()) {
+                dialog.dismiss();
             }
+            AuthMode.set(this, AuthMode.AUTO);
+            PrivShell.reset();
+            if (privTitleRefresh != null) {
+                privTitleRefresh.run();
+            }
+            showAuthModePicker(privTitleRefresh, true);
         });
 
         LinearLayout actions = new LinearLayout(this);
@@ -38774,8 +38894,7 @@ public class FreezeListActivity extends BaseActivity {
                 // 普通模式按桌面图标/通道分「无需暂停」/「无需冻结」。
                 FrozenTip.show(this, whiteSkipped > 0 && skippedCount == 0
                         ? "白名单应用不冻结"
-                        : (geekMode ? "无需压制"
-                        : ((keepLauncherIcon || dhizukuOnly) ? "无需暂停" : "无需冻结")));
+                        : "无需压制");
             } else {
                 // 一键解冻没有可处理的目标：同样用自绘提示，尺寸与「已解冻」一致
                 FrozenTip.show(this, (keepLauncherIcon || pauseWord || dhizukuOnly)
@@ -38862,8 +38981,7 @@ public class FreezeListActivity extends BaseActivity {
                         }
                         reload();
                         FrozenTip.show(this, freeze
-                                ? (geekMode ? "无需压制"
-                                : ((keepLauncherIcon || dhizukuOnly) ? "无需暂停" : "无需冻结"))
+                                ? "无需压制"
                                 : ((keepLauncherIcon || pauseWord) ? "无需取消暂停" : "无需解冻"));
                     });
                     return;

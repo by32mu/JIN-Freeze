@@ -54,16 +54,9 @@ public class JinApp extends Application {
         // 否则 authorized() 会因 appCtx==null 误判未授权，Shizuku 通道直接退化。
         ShizukuGate.installed(this);
         RelayConfig.sync(this);
-        // ACTION_PACKAGE_REPLACED 是隐式广播：进程活着时用动态接收器接，进程被杀后靠周期 Job 巡检
+        // 更新后重新压制：仅开关开启时注册动态广播并按需恢复周期 Job
         try {
-            IntentFilter pkgFilter = new IntentFilter(Intent.ACTION_PACKAGE_REPLACED);
-            pkgFilter.addDataScheme("package");
-            androidx.core.content.ContextCompat.registerReceiver(this,
-                    new com.jin.freeze.core.PackageUpdateReceiver(), pkgFilter,
-                    androidx.core.content.ContextCompat.RECEIVER_EXPORTED);
-            if (com.jin.freeze.core.PackageUpdateReceiver.isEnabled(this)) {
-                com.jin.freeze.core.PackageUpdateReceiver.scheduleJob(this);
-            }
+            com.jin.freeze.core.PackageUpdateReceiver.init(this);
         } catch (Throwable ignored) {
         }
         ShortcutSync.publish(this);

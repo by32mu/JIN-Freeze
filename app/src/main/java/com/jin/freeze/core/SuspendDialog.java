@@ -54,6 +54,39 @@ public final class SuspendDialog {
 
     /** 隐藏 API 豁免只做一次。 */
     private static volatile Boolean exempted;
+    /** 反射结果缓存：IPackageManager 相关 Method 每次撤销都重新查找太浪费。 */
+    private static volatile Method sAsInterface;
+    private static volatile Method sUnsuspend;
+    private static volatile Method sIsSuspended;
+
+    private static synchronized boolean loadMethods() {
+        if (sAsInterface != null && sUnsuspend != null) {
+            return true;
+        }
+        try {
+            Method asInterface = Class.forName(STUB).getMethod("asInterface", IBinder.class);
+            Method target = null;
+            Method isSuspended = null;
+            for (Method m : Class.forName(DESC).getMethods()) {
+                if (METHOD.equals(m.getName())) {
+                    target = m;
+                } else if ("isPackageSuspendedForUser".equals(m.getName())
+                        && m.getParameterTypes().length == 2) {
+                    isSuspended = m;
+                }
+            }
+            if (target == null) {
+                return false;
+            }
+            // 完整找到后再一次性发布，避免并发线程看到半初始化缓存
+            sIsSuspended = isSuspended;
+            sUnsuspend = target;
+            sAsInterface = asInterface;
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
 
     private SuspendDialog() {
     }
@@ -146,22 +179,12 @@ public final class SuspendDialog {
         try {
             exemptHiddenApi();
             IBinder service = SystemServiceHelper.getSystemService("package");
-            if (service == null) {
+            if (service == null || !loadMethods()) {
                 return false;
             }
-            Object pm = Class.forName(STUB)
-                    .getMethod("asInterface", IBinder.class)
-                    .invoke(null, new ShizukuBinderWrapper(service));
-            Method target = null;
-            Method isSuspended = null;
-            for (Method m : Class.forName(DESC).getMethods()) {
-                if (METHOD.equals(m.getName())) {
-                    target = m;
-                } else if ("isPackageSuspendedForUser".equals(m.getName())
-                        && m.getParameterTypes().length == 2) {
-                    isSuspended = m;
-                }
-            }
+            Object pm = sAsInterface.invoke(null, new ShizukuBinderWrapper(service));
+            Method target = sUnsuspend;
+            Method isSuspended = sIsSuspended;
             if (target == null) {
                 return false;
             }

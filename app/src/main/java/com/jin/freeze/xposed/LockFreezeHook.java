@@ -10,7 +10,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 锁屏冻结：灭屏后按设置延时冻结名单内应用。
@@ -41,6 +45,11 @@ final class LockFreezeHook {
     private static volatile boolean locked;
     /** 尚未触发的冻结闹钟时间点（elapsedRealtime），0 表示没有 */
     private static volatile long pendingAt;
+    /** 本次锁屏压制实际新冻住的实例：解锁后只恢复这些，不动用户原本已冻结的应用。 */
+    private static final Object SESSION_LOCK = new Object();
+    private static final Map<String, JinHookConfig.Instance> LOCK_FROZEN =
+            new LinkedHashMap<>();
+    private static Runnable pendingUnfreeze;
 
     private static final BroadcastReceiver SCREEN_RECEIVER = new BroadcastReceiver() {
         @Override
@@ -169,11 +178,13 @@ final class LockFreezeHook {
 
     private static void onScreenOff() {
         locked = true;
+        cancelPendingUnfreeze();
         JinHookConfig.Snapshot snap = JinHookConfig.snapshot();
         boolean on = snap != null && snap.lockEnabled;
         int delay = snap == null ? 0 : snap.lockDelaySeconds;
         if (!on) {
             cancelAlarm("锁屏冻结开关关闭");
+            clearLockFrozen();
             return;
         }
         if (delay <= 0) {
@@ -192,6 +203,86 @@ final class LockFreezeHook {
         try {
             ProcessFreezer.requestUnlockSweep();
         } catch (Throwable ignored) {
+        }
+        cancelPendingUnfreeze();
+        JinHookConfig.Snapshot snap = JinHookConfig.snapshot();
+        if (snap == null || !snap.lockUnfreeze) {
+            clearLockFrozen();
+            return;
+        }
+        scheduleUnfreeze(snap.lockUnfreezeDelaySeconds);
+    }
+
+    /** 记录本次锁屏新冻住的实例；若解锁已完成，补排一次解锁恢复，避免漏解。 */
+    private static void recordFrozen(JinHookConfig.Instance instance) {
+        if (instance == null) {
+            return;
+        }
+        if (!JinHookConfig.lockUnfreezeTarget(instance)) {
+            return;
+        }
+        synchronized (SESSION_LOCK) {
+            LOCK_FROZEN.put(instance.key(), instance);
+        }
+        if (!locked) {
+            handler.post(() -> {
+                if (!locked) {
+                    JinHookConfig.Snapshot snap = JinHookConfig.snapshot();
+                    if (snap != null && snap.lockUnfreeze) {
+                        cancelPendingUnfreeze();
+                        scheduleUnfreeze(snap.lockUnfreezeDelaySeconds);
+                    } else {
+                        clearLockFrozen();
+                    }
+                }
+            });
+        }
+    }
+
+    private static void scheduleUnfreeze(int delaySeconds) {
+        synchronized (SESSION_LOCK) {
+            if (LOCK_FROZEN.isEmpty()) {
+                return;
+            }
+        }
+        final int delay = Math.max(0, Math.min(300, delaySeconds));
+        pendingUnfreeze = () -> {
+            pendingUnfreeze = null;
+            if (locked) {
+                return;
+            }
+            JinHookConfig.Snapshot snap = JinHookConfig.snapshot();
+            if (snap == null || !snap.lockUnfreeze) {
+                clearLockFrozen();
+                return;
+            }
+            List<JinHookConfig.Instance> out;
+            synchronized (SESSION_LOCK) {
+                if (LOCK_FROZEN.isEmpty()) {
+                    return;
+                }
+                out = new ArrayList<>(LOCK_FROZEN.values());
+                LOCK_FROZEN.clear();
+            }
+            JinFreeze.unfreezeAll(out, "lock-unfreeze");
+        };
+        if (delay <= 0) {
+            handler.post(pendingUnfreeze);
+        } else {
+            handler.postDelayed(pendingUnfreeze, delay * 1000L);
+        }
+    }
+
+    private static void cancelPendingUnfreeze() {
+        if (pendingUnfreeze != null) {
+            handler.removeCallbacks(pendingUnfreeze);
+            pendingUnfreeze = null;
+        }
+    }
+
+    private static void clearLockFrozen() {
+        synchronized (SESSION_LOCK) {
+            LOCK_FROZEN.clear();
         }
     }
 
@@ -218,7 +309,7 @@ final class LockFreezeHook {
         if (packages.isEmpty()) {
             return;
         }
-        JinFreeze.freezeAll(packages, reason);
+        JinFreeze.freezeAll(packages, reason, LockFreezeHook::recordFrozen);
     }
 
     private static void scheduleAlarm(int seconds) {

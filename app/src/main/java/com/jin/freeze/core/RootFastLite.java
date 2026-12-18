@@ -32,6 +32,12 @@ public final class RootFastLite {
     private static final String KEY_BG = "root_fast_bg_enabled";
     /** 列表页在前台时临时保活 Root 守护，保证点击暂停/冻结应用的极速解冻通道可用。 */
     private static volatile boolean foregroundKeepAlive = false;
+    /** 上一次成功写入守护进程的配置；配置完全一致时不再重复起 root 写文件。 */
+    private static volatile String sLastConfigB64;
+    /** 最近一次确认守护存活且版本/心跳正常的时间（elapsedRealtime）。 */
+    private static volatile long sLastDaemonOkAt;
+    /** 是否已确认守护停止（用于跳过重复的 onStop pkill）。 */
+    private static volatile boolean sDaemonStopped;
 
     private RootFastLite() {
     }
@@ -121,6 +127,7 @@ public final class RootFastLite {
             // 由 root 守护进程独立监听任务栈/屏幕状态执行，凚不在后台也能生效
             Set<String> swipe = SwipeFreeze.packagesForTags(app, SwipeFreeze.selectedTags(app));
             Set<String> lock = SwipeFreeze.packagesForTags(app, SwipeFreeze.lockSelectedTags(app));
+            Set<String> unfreeze = SwipeFreeze.packagesForTags(app, SwipeFreeze.lockUnfreezeSelectedTags(app));
             Set<String> bg = SwipeFreeze.packagesForTags(app, SwipeFreeze.bgSelectedTags(app));
             boolean swipeOn = swipeEnabled(app);
             boolean lockOn = lockEnabled(app);
@@ -130,6 +137,7 @@ public final class RootFastLite {
             boolean suspend = SwipeFreeze.keepLauncherIcon(app);
             root.put("swipe", new JSONArray(swipe));
             root.put("lock", new JSONArray(lock));
+            root.put("unfreeze", new JSONArray(unfreeze));
             root.put("bg", new JSONArray(bg));
             root.put("white", new JSONArray(whitelist));
             root.put("hidden", new JSONArray(hidden));
@@ -138,6 +146,8 @@ public final class RootFastLite {
             root.put("bgOn", bgOn);
             root.put("delay", delay);
             root.put("bgDelay", bgDelay);
+            root.put("lockUnfreeze", SwipeFreeze.lockUnfreezeEnabled(app));
+            root.put("lockUnfreezeDelay", SwipeFreeze.lockUnfreezeDelaySeconds(app));
             root.put("suspend", suspend);
             root.put("protectCharging", FreezeProtect.chargingEnabled(app));
             root.put("protectNotify", FreezeProtect.notifyEnabled(app));
@@ -164,12 +174,27 @@ public final class RootFastLite {
             root.put("plans", rootPlans ? PlanStore.liteJson(app) : new JSONArray());
             String b64 = android.util.Base64.encodeToString(
                     root.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
-            PrivShell.exec("mkdir -p " + DIR + " && echo " + b64
-                    + " | base64 -d > " + CONFIG, 8);
             // 只要还有任一 RootFlash 功能开着（计划任务 / 划卡 / 锁屏 / 回后台 / 免解中转），守护就必须常驻：
             // 划卡、锁屏、回后台、免解中转不依赖计划任务，不能因为「没有启用的计划」就把守护停掉。
-            if (!rootPlans && !swipeOn && !lockOn && !bgOn && !relayOn && !foregroundKeepAlive) {
-                stopBlocking();
+            boolean needDaemon = rootPlans || swipeOn || lockOn || bgOn || relayOn || foregroundKeepAlive;
+            if (!needDaemon) {
+                if (!sDaemonStopped) {
+                    stopBlocking();
+                }
+                return true;
+            }
+            boolean configChanged = !b64.equals(sLastConfigB64);
+            if (configChanged) {
+                PrivShell.Result wr = PrivShell.exec("mkdir -p " + DIR + " && echo " + b64
+                        + " | base64 -d > " + CONFIG, 8);
+                if (wr != null && !wr.timeout && wr.code == 0) {
+                    sLastConfigB64 = b64;
+                    configChanged = false;
+                }
+            }
+            // 配置没变且刚刚确认过守护存活：onResume/onStop 连续触发时不再多起 pgrep/version/stat。
+            if (!configChanged && !sDaemonStopped && sLastDaemonOkAt > 0
+                    && android.os.SystemClock.elapsedRealtime() - sLastDaemonOkAt < 15000L) {
                 return true;
             }
             ensureDaemon(app, 0);
@@ -182,12 +207,14 @@ public final class RootFastLite {
     private static void ensureDaemon(Context app, int attempt) {
         try {
             final String vc = String.valueOf(serviceVersion(app));
-            if (daemonRunning()) {
-                PrivShell.Result v = PrivShell.exec(
-                        "cat " + VERSION + " 2>/dev/null", 4);
-                if (v.out != null && vc.equals(v.out.trim()) && statusFresh()) {
-                    return;
-                }
+            int state = daemonState(vc);
+            if (state == 1) {
+                sDaemonStopped = false;
+                sLastDaemonOkAt = android.os.SystemClock.elapsedRealtime();
+                return;
+            }
+            if (state == 2) {
+                // 进程在，但版本或心跳不对：收掉后重启
                 stopDaemon();
             }
             String apk = app.getPackageCodePath();
@@ -203,32 +230,61 @@ public final class RootFastLite {
                     Thread.sleep(800L);
                 } catch (InterruptedException ignored) {
                 }
-                if (!daemonRunning()) {
+                if (daemonState(vc) != 1) {
                     ensureDaemon(app, attempt + 1);
+                } else {
+                    sDaemonStopped = false;
+                    sLastDaemonOkAt = android.os.SystemClock.elapsedRealtime();
                 }
             }
         } catch (Throwable ignored) {
         }
     }
 
-    private static boolean daemonRunning() {
-        PrivShell.Result r = PrivShell.exec(
-                "if pgrep -f 'jin_fas[t]' >/dev/null 2>&1; then echo yes; fi", 5);
-        return r.out != null && r.out.contains("yes");
-    }
-
-    private static boolean statusFresh() {
-        PrivShell.Result r = PrivShell.exec(
-                "stat -c %Y " + STATUS + " 2>/dev/null", 4);
+    /**
+     * 一次 root 调用同时查存活、版本、心跳；返回 1=健康，2=活着但版本/心跳不对，0=没运行。
+     * 原来分 pgrep / cat version / stat status 三次 su，现在合并成单次 shell。
+     */
+    private static int daemonState(String expectedVersion) {
         try {
-            long ts = Long.parseLong(r.out == null ? "" : r.out.trim());
-            return System.currentTimeMillis() / 1000 - ts <= 15;
+            PrivShell.Result r = PrivShell.exec(
+                    "if pgrep -f 'jin_fas[t]' >/dev/null 2>&1; then echo YES; else echo NO; fi"
+                            + "; cat " + VERSION + " 2>/dev/null; echo"
+                            + "; stat -c %Y " + STATUS + " 2>/dev/null", 6);
+            if (r == null || r.out == null) {
+                return 0;
+            }
+            String[] raw = r.out.split("\n", -1);
+            // version 文件自带换行，echo 后会多一个空行；过滤空行再按位置解析
+            String[] lines = new String[3];
+            int n = 0;
+            for (String line : raw) {
+                String t = line.trim();
+                if (!t.isEmpty() && n < lines.length) {
+                    lines[n++] = t;
+                }
+            }
+            if (n == 0 || !"YES".equals(lines[0])) {
+                return 0;
+            }
+            String ver = n > 1 ? lines[1] : "";
+            long ts = 0L;
+            if (n > 2) {
+                try {
+                    ts = Long.parseLong(lines[2]);
+                } catch (Throwable ignored) {
+                }
+            }
+            boolean fresh = ts > 0 && System.currentTimeMillis() / 1000 - ts <= 15;
+            return expectedVersion.equals(ver) && fresh ? 1 : 2;
         } catch (Throwable t) {
-            return false;
+            return 0;
         }
     }
 
     private static void stopBlocking() {
+        sLastDaemonOkAt = 0;
+        sDaemonStopped = true;
         // 用 su 直接收尾：切到 Shizuku/其它通道后 PrivShell 已不走 root，不能借它停守护
         Process p = null;
         try {

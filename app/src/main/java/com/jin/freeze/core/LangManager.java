@@ -1,24 +1,20 @@
 package com.jin.freeze.core;
 
-import android.app.ActivityManager;
 import android.app.Application;
 import android.app.Activity;
-import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.AssetManager;
-import android.graphics.drawable.Drawable;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
+import android.text.Editable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.text.style.ImageSpan;
 import android.view.Choreographer;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewTreeObserver;
 import android.widget.EditText;
 import android.widget.TextView;
 
@@ -26,49 +22,134 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * 英文界面支持：跟随系统语言，非中文统一显示英文，不再提供应用内语言设置入口。
- * 现有界面文案都硬编码在 Java/XML 里，这里用一份离线映射在运行时翻译已显示的 TextView。
+ * 英文界面支持：应用内手动二选一（默认简体中文），切换语言后重建界面。
+ * 中文模式不加载词典、不注册任何监听；英文模式只对文本发生变化的节点做翻译。
  */
 public final class LangManager {
     public static final String PREFS = "freeze_list";
     public static final String SKIP_TAG = "jin_skip_translate";
+    private static final String KEY_LANG = "manual_language";
+    private static final String LANG_ZH = "zh";
+    private static final String LANG_EN = "en";
 
     private static final Map<String, String> MAP = new HashMap<>();
     private static final Map<String, String> CACHE = new HashMap<>();
     private static final Map<Character, List<String[]>> FRAGMENTS_BY_CHAR = new HashMap<>();
     private static final List<String[]> FRAGMENTS = new ArrayList<>();
+    private static final Map<View, Boolean> WATCHED = new WeakHashMap<>();
+    private static final Map<View, Boolean> HOOKED_GROUPS = new WeakHashMap<>();
+    private static final Map<View, Boolean> ROOTS = new WeakHashMap<>();
+    private static final Map<View, Boolean> IN_TRANSLATE = new WeakHashMap<>();
     private static final Map<View, String> LAST_TEXT = new WeakHashMap<>();
-    private static final Map<View, Boolean> HOOKED = new WeakHashMap<>();
+
     private static boolean loaded;
-    private static boolean polling;
-    private static boolean framePosted;
-    private static Handler handler;
+    private static boolean initialized;
+    private static volatile boolean english;
+    private static Application appRef;
     private static Context appCtx;
+    private static Application.ActivityLifecycleCallbacks lifecycleCallbacks;
+    private static Choreographer.FrameCallback frameCallback;
+    private static boolean framePosted;
 
     private LangManager() {
     }
 
     public static void init(Application app) {
+        if (app == null) {
+            return;
+        }
+        appRef = app;
         appCtx = app.getApplicationContext();
-        ensureLoaded(app);
+        initialized = true;
+        english = readPref(appCtx);
+        if (english) {
+            activate(app);
+        }
+    }
+
+    private static boolean readPref(Context c) {
+        try {
+            SharedPreferences sp = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            return LANG_EN.equals(sp.getString(KEY_LANG, LANG_ZH));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isEnglish(Context c) {
+        if (!initialized && c != null) {
+            appCtx = c.getApplicationContext();
+            english = readPref(appCtx);
+        }
+        return english;
+    }
+
+    public static String currentLabel(Context c) {
+        return isEnglish(c) ? "English" : "简体中文";
+    }
+
+    /** 手动切换语言：保存偏好并启停翻译机制；调用方随后重建 Activity。 */
+    public static void setEnglish(Context c, boolean en) {
+        if (c == null) {
+            return;
+        }
+        Context app = c.getApplicationContext();
+        if (appCtx == null) {
+            appCtx = app;
+        }
+        if (app instanceof Application) {
+            appRef = (Application) app;
+        }
+        boolean changed = initialized && english != en;
+        try {
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_LANG, en ? LANG_EN : LANG_ZH).apply();
+        } catch (Throwable ignored) {
+        }
+        english = en;
+        initialized = true;
+        if (!changed) {
+            if (en && lifecycleCallbacks == null) {
+                if (appRef != null) {
+                    activate(appRef);
+                }
+            }
+            return;
+        }
+        clearHooks();
+        if (en) {
+            if (appRef != null) {
+                activate(appRef);
+            }
+        } else {
+            deactivate();
+        }
+    }
+
+    private static void activate(Application app) {
+        if (app == null || !english) {
+            return;
+        }
+        appRef = app;
+        appCtx = app.getApplicationContext();
+        ensureLoaded(appCtx);
         try {
             org.lsposed.hiddenapibypass.HiddenApiBypass.setHiddenApiExemptions("L");
         } catch (Throwable ignored) {
         }
-        handler = new Handler(Looper.getMainLooper());
-        try {
-            app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+        if (lifecycleCallbacks == null) {
+            lifecycleCallbacks = new Application.ActivityLifecycleCallbacks() {
                 @Override
                 public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
                 }
@@ -79,12 +160,13 @@ public final class LangManager {
 
                 @Override
                 public void onActivityResumed(Activity activity) {
+                    if (!english) {
+                        return;
+                    }
                     try {
                         View d = activity.getWindow().getDecorView();
-                        hookRoot(d);
-                        if (isEnglish(appCtx)) {
-                            translateTree(d);
-                        }
+                        ROOTS.put(d, Boolean.TRUE);
+                        translateTree(d);
                     } catch (Throwable ignored) {
                     }
                 }
@@ -104,23 +186,43 @@ public final class LangManager {
                 @Override
                 public void onActivityDestroyed(Activity activity) {
                 }
-            });
-        } catch (Throwable ignored) {
+            };
+            try {
+                app.registerActivityLifecycleCallbacks(lifecycleCallbacks);
+            } catch (Throwable t) {
+                lifecycleCallbacks = null;
+            }
         }
         startFrameWatch();
-        startPolling();
     }
 
-    public static boolean isEnglish(Context c) {
-        // 完全跟随系统语言：中文（含各中文地区）用中文，其他语言统一英文。
-        // 旧版临时设置里残留的 app_language 偏好不再生效。
-        String lang = Locale.getDefault().getLanguage();
-        return lang != null && !lang.toLowerCase(Locale.ROOT).startsWith("zh");
+    private static void deactivate() {
+        try {
+            if (appRef != null && lifecycleCallbacks != null) {
+                appRef.unregisterActivityLifecycleCallbacks(lifecycleCallbacks);
+            }
+        } catch (Throwable ignored) {
+        }
+        lifecycleCallbacks = null;
+        stopFrameWatch();
+        clearHooks();
+        loaded = false;
+        MAP.clear();
+        FRAGMENTS.clear();
+        FRAGMENTS_BY_CHAR.clear();
+    }
+
+    private static void clearHooks() {
+        LAST_TEXT.clear();
+        CACHE.clear();
+        WATCHED.clear();
+        HOOKED_GROUPS.clear();
+        ROOTS.clear();
+        IN_TRANSLATE.clear();
     }
 
     public static void onChanged() {
         LAST_TEXT.clear();
-        startPolling();
     }
 
     private static synchronized void ensureLoaded(Context c) {
@@ -270,48 +372,51 @@ public final class LangManager {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
     }
 
-    private static void startPolling() {
-        if (polling || handler == null) {
-            return;
-        }
-        polling = true;
-        handler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    if (appCtx != null && isEnglish(appCtx)) {
-                        translateAllWindows();
-                    }
-                } catch (Throwable ignored) {
-                }
-                handler.postDelayed(this, 300);
-            }
-        }, 300);
-    }
-
     private static void startFrameWatch() {
-        if (framePosted) {
+        if (!english || framePosted) {
             return;
         }
         framePosted = true;
         try {
-            Choreographer.getInstance().postFrameCallback(new Choreographer.FrameCallback() {
+            frameCallback = new Choreographer.FrameCallback() {
                 @Override
                 public void doFrame(long frameTimeNanos) {
+                    if (!english) {
+                        framePosted = false;
+                        frameCallback = null;
+                        return;
+                    }
                     try {
-                        if (appCtx != null && isEnglish(appCtx)) {
-                            hookNewWindows();
-                        }
+                        hookNewWindows();
                     } catch (Throwable ignored) {
                     }
-                    Choreographer.getInstance().postFrameCallback(this);
+                    if (english) {
+                        Choreographer.getInstance().postFrameCallback(this);
+                    } else {
+                        framePosted = false;
+                        frameCallback = null;
+                    }
                 }
-            });
-        } catch (Throwable ignored) {
+            };
+            Choreographer.getInstance().postFrameCallback(frameCallback);
+        } catch (Throwable t) {
+            framePosted = false;
+            frameCallback = null;
         }
     }
 
-    /** 每帧绘制前检查新窗口（弹窗 / Toast 根视图），赶在第一帧出来前挂上翻译。 */
+    private static void stopFrameWatch() {
+        if (frameCallback != null) {
+            try {
+                Choreographer.getInstance().removeFrameCallback(frameCallback);
+            } catch (Throwable ignored) {
+            }
+        }
+        frameCallback = null;
+        framePosted = false;
+    }
+
+    /** 每帧只检查有没有新窗口（弹窗 / Toast）；已有窗口的文本变化由 TextWatcher 驱动。 */
     private static java.lang.reflect.Method sGetWmg;
     private static Field sViewsField;
 
@@ -328,63 +433,24 @@ public final class LangManager {
     }
 
     private static void hookNewWindows() {
-        try {
-            List<View> views = windowViewsReflective();
-            if (views == null) {
-                return;
-            }
-            View[] snapshot;
-            synchronized (views) {
-                snapshot = views.toArray(new View[0]);
-            }
-            for (View v : snapshot) {
-                if (v != null && !HOOKED.containsKey(v)) {
-                    hookRoot(v);
-                    translateTree(v);
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static void translateAllWindows() {
-        try {
-            List<View> views = windowViewsReflective();
-            if (views == null) {
-                return;
-            }
-            View[] snapshot;
-            synchronized (views) {
-                snapshot = views.toArray(new View[0]);
-            }
-            for (View v : snapshot) {
-                hookRoot(v);
-                translateTree(v);
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    /** 在每帧绘制前同步翻译，避免动态创建的文案先闪一帧中文。 */
-    private static void hookRoot(final View root) {
-        if (root == null || HOOKED.containsKey(root)) {
+        if (!english) {
             return;
         }
         try {
-            HOOKED.put(root, Boolean.TRUE);
-            root.getViewTreeObserver().addOnPreDrawListener(
-                    new ViewTreeObserver.OnPreDrawListener() {
-                        @Override
-                        public boolean onPreDraw() {
-                            try {
-                                if (appCtx != null && isEnglish(appCtx)) {
-                                    translateTree(root);
-                                }
-                            } catch (Throwable ignored) {
-                            }
-                            return true;
-                        }
-                    });
+            List<View> views = windowViewsReflective();
+            if (views == null) {
+                return;
+            }
+            View[] snapshot;
+            synchronized (views) {
+                snapshot = views.toArray(new View[0]);
+            }
+            for (View v : snapshot) {
+                if (v != null && !ROOTS.containsKey(v)) {
+                    ROOTS.put(v, Boolean.TRUE);
+                    translateTree(v);
+                }
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -507,36 +573,86 @@ public final class LangManager {
         return new int[]{ns, ne};
     }
 
-    private static void translateTree(View v) {
-        if (v == null || SKIP_TAG.equals(v.getTag())) {
-            return;
+    private static final class LangTextWatcher implements TextWatcher {
+        private final WeakReference<TextView> tvRef;
+
+        LangTextWatcher(TextView tv) {
+            tvRef = new WeakReference<>(tv);
         }
-        if (v instanceof TextView) {
-            TextView tv = (TextView) v;
-            CharSequence text = tv.getText();
-            if (text != null) {
-                String src = text.toString();
-                if (!src.equals(LAST_TEXT.get(tv))) {
-                    if (hasCjk(src)) {
-                        CharSequence dst = translateCharSequence(text);
-                        String out = dst == null ? src : dst.toString();
-                        LAST_TEXT.put(tv, out);
-                        if (!TextUtils.equals(src, out)) {
-                            tv.setText(dst);
+
+        @Override
+        public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+        }
+
+        @Override
+        public void onTextChanged(CharSequence s, int start, int before, int count) {
+        }
+
+        @Override
+        public void afterTextChanged(Editable s) {
+            TextView tv = tvRef.get();
+            if (tv == null || !english || SKIP_TAG.equals(tv.getTag())) {
+                return;
+            }
+            applyTextViewTranslation(tv, s);
+        }
+    }
+
+    private static final ViewGroup.OnHierarchyChangeListener HIERARCHY_LISTENER =
+            new ViewGroup.OnHierarchyChangeListener() {
+                @Override
+                public void onChildViewAdded(View parent, View child) {
+                    if (english && child != null) {
+                        try {
+                            translateTree(child);
+                        } catch (Throwable ignored) {
                         }
-                    } else {
-                        LAST_TEXT.put(tv, src);
                     }
                 }
-            }
-            if (tv instanceof EditText) {
-                CharSequence hint = ((EditText) tv).getHint();
-                if (hint != null && hasCjk(hint.toString())) {
-                    String src = hint.toString();
-                    String dst = tr(src);
-                    if (!TextUtils.equals(src, dst)) {
-                        ((EditText) tv).setHint(dst);
-                    }
+
+                @Override
+                public void onChildViewRemoved(View parent, View child) {
+                }
+            };
+
+    private static void applyTextViewTranslation(TextView tv, CharSequence cs) {
+        if (tv == null || cs == null || !english || SKIP_TAG.equals(tv.getTag())) {
+            return;
+        }
+        if (Boolean.TRUE.equals(IN_TRANSLATE.get(tv))) {
+            return;
+        }
+        String src = cs.toString();
+        if (!hasCjk(src) || src.equals(LAST_TEXT.get(tv))) {
+            return;
+        }
+        CharSequence dst = translateCharSequence(cs);
+        if (dst == null) {
+            return;
+        }
+        String out = dst.toString();
+        if (TextUtils.equals(src, out)) {
+            LAST_TEXT.put(tv, src);
+            return;
+        }
+        LAST_TEXT.put(tv, out);
+        IN_TRANSLATE.put(tv, Boolean.TRUE);
+        try {
+            tv.setText(dst);
+        } catch (Throwable ignored) {
+        } finally {
+            IN_TRANSLATE.remove(tv);
+        }
+    }
+
+    private static void translateAux(TextView tv) {
+        try {
+            CharSequence hint = tv.getHint();
+            if (hint != null && hasCjk(hint.toString())) {
+                String src = hint.toString();
+                String dst = tr(src);
+                if (!TextUtils.equals(src, dst)) {
+                    tv.setHint(dst);
                 }
             }
             CharSequence cd = tv.getContentDescription();
@@ -547,11 +663,40 @@ public final class LangManager {
                     tv.setContentDescription(dst);
                 }
             }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void translateTree(View v) {
+        if (v == null || !english || SKIP_TAG.equals(v.getTag())) {
+            return;
+        }
+        if (v instanceof TextView) {
+            TextView tv = (TextView) v;
+            if (!WATCHED.containsKey(tv)) {
+                WATCHED.put(tv, Boolean.TRUE);
+                try {
+                    tv.addTextChangedListener(new LangTextWatcher(tv));
+                } catch (Throwable ignored) {
+                }
+            }
+            applyTextViewTranslation(tv, tv.getText());
+            translateAux(tv);
         } else if (v.getContentDescription() != null && hasCjk(v.getContentDescription().toString())) {
-            v.setContentDescription(tr(v.getContentDescription().toString()));
+            try {
+                v.setContentDescription(tr(v.getContentDescription().toString()));
+            } catch (Throwable ignored) {
+            }
         }
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
+            if (!HOOKED_GROUPS.containsKey(g)) {
+                HOOKED_GROUPS.put(g, Boolean.TRUE);
+                try {
+                    g.setOnHierarchyChangeListener(HIERARCHY_LISTENER);
+                } catch (Throwable ignored) {
+                }
+            }
             for (int i = 0; i < g.getChildCount(); i++) {
                 translateTree(g.getChildAt(i));
             }

@@ -6,18 +6,23 @@ import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
-import android.os.Build;
+
+import androidx.core.content.ContextCompat;
 
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -26,7 +31,7 @@ import java.util.Set;
  * 系统可能把启用/暂停状态清掉，这里按原方式补压一次。
  *
  * <p>Android 8+ 的 ACTION_PACKAGE_REPLACED 是隐式广播，静态清单接收器收不到，
- * 所以用三层兜底：进程活着时用动态接收器，后台由 15 分钟周期 JobScheduler 巡检，
+ * 所以用三层兜底：开关开启时在进程内动态接收，后台由 15 分钟周期 JobScheduler 巡检，
  * 打开凚时再按安装更新时间兜底检查一次。是否升级过用 PackageInfo.lastUpdateTime 判断，
  * 避免把用户手动解冻/临时打开的应用误重新压制。
  */
@@ -40,6 +45,14 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
     private static final String KEY_KEEP_LAUNCHER_ICON = "keep_launcher_icon";
     private static final int JOB_ID = 0x4A1F;
 
+    /** 串行化所有快照读改写，避免主线程/IO/Receiver 并发写回旧值。 */
+    private static final Object SNAPSHOT_LOCK = new Object();
+    /** 每次快照写入递增；syncSnapshot 扫描期间发生写入就放弃本次旧结果。 */
+    private static long sMutationSeq;
+
+    private static Context sReceiverContext;
+    private static BroadcastReceiver sRegisteredReceiver;
+
     public static boolean isEnabled(Context c) {
         return c != null && prefs(c).getBoolean(KEY_ENABLED, false);
     }
@@ -48,59 +61,146 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
         if (c == null) {
             return;
         }
-        prefs(c).edit().putBoolean(KEY_ENABLED, on).apply();
+        Context app = c.getApplicationContext();
+        prefs(app).edit().putBoolean(KEY_ENABLED, on).apply();
         if (on) {
-            scheduleJob(c);
+            registerReceiverIfNeeded(app);
+            scheduleJob(app);
         } else {
-            cancelJob(c);
+            unregisterReceiver(app);
+            cancelJob(app);
         }
     }
 
-    /** 按列表当前真值同步「已压制」快照：冻结/暂停/隐藏生效的记入，手动解冻的移除。 */
+    /** 进程启动时恢复：只在开关开启时注册动态接收器并按需补 Job。 */
+    public static void init(Context c) {
+        if (c == null) {
+            return;
+        }
+        Context app = c.getApplicationContext();
+        if (!isEnabled(app)) {
+            return;
+        }
+        registerReceiverIfNeeded(app);
+        scheduleJob(app);
+    }
+
+    private static void registerReceiverIfNeeded(Context app) {
+        if (app == null || sRegisteredReceiver != null) {
+            return;
+        }
+        try {
+            IntentFilter filter = new IntentFilter(Intent.ACTION_PACKAGE_REPLACED);
+            filter.addDataScheme("package");
+            BroadcastReceiver receiver = new PackageUpdateReceiver();
+            ContextCompat.registerReceiver(app, receiver, filter,
+                    ContextCompat.RECEIVER_EXPORTED);
+            sRegisteredReceiver = receiver;
+            sReceiverContext = app;
+        } catch (Throwable ignored) {
+            sRegisteredReceiver = null;
+            sReceiverContext = null;
+        }
+    }
+
+    private static void unregisterReceiver(Context app) {
+        BroadcastReceiver receiver = sRegisteredReceiver;
+        Context ctx = sReceiverContext != null ? sReceiverContext : app;
+        sRegisteredReceiver = null;
+        sReceiverContext = null;
+        if (receiver == null || ctx == null) {
+            return;
+        }
+        try {
+            ctx.unregisterReceiver(receiver);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 按列表当前真值同步「已压制」快照：冻结/暂停/隐藏生效的记入，手动解冻的移除。
+     * 可在任意线程调用；内部会串行化写入并避免旧扫描覆盖新的手动变更。
+     */
     public static void syncSnapshot(Context c, Set<String> frozenKeys) {
         if (c == null) {
             return;
         }
-        Map<String, Long> old = snapshot(c);
-        Map<String, Long> next = new HashMap<>();
-        if (frozenKeys != null) {
-            for (String key : frozenKeys) {
-                long t = updateTime(c, packagePart(key));
-                if (t > 0) {
-                    next.put(key, t);
-                }
+        final Context app = c.getApplicationContext();
+        final Set<String> frozenCopy = frozenKeys == null
+                ? Collections.<String>emptySet() : new HashSet<>(frozenKeys);
+
+        final Map<String, Long> old;
+        final Set<String> listed;
+        final long seq;
+        synchronized (SNAPSHOT_LOCK) {
+            old = snapshotLocked(app);
+            listed = FreezeListStore.keys(app);
+            seq = sMutationSeq;
+        }
+
+        final Map<String, Long> next = new HashMap<>();
+        final Map<String, Long> timeCache = new HashMap<>();
+        for (String key : frozenCopy) {
+            long t = cachedUpdateTime(app, packagePart(key), timeCache);
+            if (t > 0) {
+                next.put(key, t);
             }
         }
         // 旧快照里本次未处于冻结态、但安装时间已变的包：保留旧时间，交给巡检补压；
         // 安装时间没变说明是用户手动解冻或临时打开，直接从快照移除。
         if (!old.isEmpty()) {
-            Set<String> listed = FreezeListStore.keys(c);
             for (Map.Entry<String, Long> e : old.entrySet()) {
                 String key = e.getKey();
                 if (next.containsKey(key) || !listed.contains(key)) {
                     continue;
                 }
-                long now = updateTime(c, packagePart(key));
+                long now = cachedUpdateTime(app, packagePart(key), timeCache);
                 if (now > 0 && now != e.getValue()) {
                     next.put(key, e.getValue());
                 }
             }
         }
-        saveSnapshot(c, next);
+
+        synchronized (SNAPSHOT_LOCK) {
+            if (seq != sMutationSeq) {
+                // 扫描期间有冻结/解冻/补压写入，丢弃本次基于旧状态的结果，等下次刷新再同步
+                return;
+            }
+            Map<String, Long> cur = snapshotLocked(app);
+            if (!cur.equals(next)) {
+                saveSnapshotLocked(app, next);
+                sMutationSeq++;
+            }
+        }
+    }
+
+    /** 把快照同步丢到后台单线程队列，不在主线程做 PackageManager 查询。 */
+    public static void syncSnapshotAsync(Context c, Set<String> frozenKeys) {
+        if (c == null) {
+            return;
+        }
+        final Context app = c.getApplicationContext();
+        final Set<String> copy = frozenKeys == null
+                ? Collections.<String>emptySet() : new HashSet<>(frozenKeys);
+        com.jin.freeze.JinApp.IO.execute(() -> syncSnapshot(app, copy));
     }
 
     public static void markSuppressed(Context c, String key) {
         if (c == null || key == null || key.isEmpty()) {
             return;
         }
-        long t = updateTime(c, packagePart(key));
+        final long t = updateTime(c, packagePart(key));
         if (t <= 0) {
             return;
         }
-        Map<String, Long> m = snapshot(c);
-        if (!m.containsKey(key) || m.get(key) != t) {
-            m.put(key, t);
-            saveSnapshot(c, m);
+        synchronized (SNAPSHOT_LOCK) {
+            Map<String, Long> m = snapshotLocked(c);
+            Long old = m.get(key);
+            if (old == null || old.longValue() != t) {
+                m.put(key, t);
+                saveSnapshotLocked(c, m);
+                sMutationSeq++;
+            }
         }
     }
 
@@ -108,9 +208,12 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
         if (c == null || key == null || key.isEmpty()) {
             return;
         }
-        Map<String, Long> m = snapshot(c);
-        if (m.remove(key) != null) {
-            saveSnapshot(c, m);
+        synchronized (SNAPSHOT_LOCK) {
+            Map<String, Long> m = snapshotLocked(c);
+            if (m.remove(key) != null) {
+                saveSnapshotLocked(c, m);
+                sMutationSeq++;
+            }
         }
     }
 
@@ -118,7 +221,7 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    private static Map<String, Long> snapshot(Context c) {
+    private static Map<String, Long> snapshotLocked(Context c) {
         Map<String, Long> out = new HashMap<>();
         try {
             String raw = prefs(c).getString(KEY_SNAPSHOT, "");
@@ -139,7 +242,13 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
         return out;
     }
 
-    private static void saveSnapshot(Context c, Map<String, Long> map) {
+    private static Map<String, Long> snapshotCopy(Context c) {
+        synchronized (SNAPSHOT_LOCK) {
+            return snapshotLocked(c);
+        }
+    }
+
+    private static void saveSnapshotLocked(Context c, Map<String, Long> map) {
         JSONObject o = new JSONObject();
         for (Map.Entry<String, Long> e : map.entrySet()) {
             try {
@@ -159,10 +268,22 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
         }
     }
 
+    private static long cachedUpdateTime(Context c, String pkg, Map<String, Long> cache) {
+        Long v = cache.get(pkg);
+        if (v == null) {
+            v = updateTime(c, pkg);
+            cache.put(pkg, v);
+        }
+        return v;
+    }
+
     @Override
     public void onReceive(Context context, Intent intent) {
         if (context == null || intent == null
                 || !Intent.ACTION_PACKAGE_REPLACED.equals(intent.getAction())) {
+            return;
+        }
+        if (!isEnabled(context)) {
             return;
         }
         Uri data = intent.getData();
@@ -184,93 +305,130 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
 
     /** 巡检所有快照里安装时间发生变化的应用并补压；返回是否做了补压。 */
     public static boolean refreezeAllUpdated(Context c) {
-        if (!isEnabled(c)) {
+        if (c == null || !isEnabled(c)) {
             return false;
         }
-        Set<String> pkgs = new HashSet<>();
         Set<String> listed = FreezeListStore.keys(c);
-        Map<String, Long> snap = snapshot(c);
+        Map<String, Long> snap = snapshotCopy(c);
+        if (snap.isEmpty()) {
+            return false;
+        }
+        Map<String, List<String>> keysByPkg = new HashMap<>();
         for (String key : snap.keySet()) {
-            if (listed.contains(key)) {
-                pkgs.add(packagePart(key));
+            if (!listed.contains(key)) {
+                continue;
             }
-        }
-        boolean changed = false;
-        for (String pkg : pkgs) {
-            if (refreezeUpdated(c, pkg)) {
-                changed = true;
+            String pkg = packagePart(key);
+            List<String> keys = keysByPkg.get(pkg);
+            if (keys == null) {
+                keys = new ArrayList<>();
+                keysByPkg.put(pkg, keys);
             }
+            keys.add(key);
         }
-        return changed;
+        if (keysByPkg.isEmpty()) {
+            return false;
+        }
+        return refreezePackages(c, keysByPkg, snap);
     }
 
     /** 只处理某个包名：仅当快照记录存在且 lastUpdateTime 已变化时才重新压制。 */
     public static boolean refreezeUpdated(Context c, String replacedPkg) {
-        if (!isEnabled(c) || replacedPkg == null || replacedPkg.isEmpty()) {
+        if (c == null || !isEnabled(c) || replacedPkg == null || replacedPkg.isEmpty()) {
             return false;
         }
         Set<String> listed = FreezeListStore.keys(c);
-        Map<String, Long> snap = snapshot(c);
+        Map<String, Long> snap = snapshotCopy(c);
         if (snap.isEmpty()) {
             return false;
         }
-        Set<String> whitelist = Whitelist.enabled(c)
-                ? Whitelist.keys(c) : new HashSet<>();
+        List<String> keys = new ArrayList<>();
+        for (String key : snap.keySet()) {
+            if (listed.contains(key) && replacedPkg.equals(packagePart(key))) {
+                keys.add(key);
+            }
+        }
+        if (keys.isEmpty()) {
+            return false;
+        }
+        Map<String, List<String>> keysByPkg = new HashMap<>();
+        keysByPkg.put(replacedPkg, keys);
+        return refreezePackages(c, keysByPkg, snap);
+    }
+
+    private static boolean refreezePackages(Context c, Map<String, List<String>> keysByPkg,
+                                            Map<String, Long> snap) {
+        Set<String> whitelist = Whitelist.enabled(c) ? Whitelist.keys(c) : new HashSet<>();
         boolean globalPause = prefs(c).getBoolean(KEY_KEEP_LAUNCHER_ICON, false);
         boolean dhizuku = DhizukuGate.only(c) || AuthMode.isDhizuku(c);
-        boolean changed = false;
-        for (String key : new HashSet<>(snap.keySet())) {
-            int userId = userIdPart(key);
-            String pkg = packagePart(key);
-            if (!replacedPkg.equals(pkg)) {
-                continue;
-            }
-            Long savedTime = snap.get(key);
-            if (savedTime == null) {
-                continue;
-            }
+        Map<String, Long> updates = new HashMap<>();
+        for (Map.Entry<String, List<String>> pe : keysByPkg.entrySet()) {
+            String pkg = pe.getKey();
             long now = updateTime(c, pkg);
             if (now <= 0) {
                 continue;
             }
-            if (now == savedTime) {
-                // 没升级过：不碰（可能是用户手动解冻，或只是应用被打开过）
-                continue;
-            }
-            if (!listed.contains(key)) {
-                continue;
-            }
-            if (whitelist.contains(key) || whitelist.contains(pkg)) {
-                continue;
-            }
-            String label = appLabel(c, pkg);
-            boolean pause = dhizuku
-                    || FreezeStyle.usePause(c, key, pkg, globalPause);
-            boolean ok;
-            if (pause) {
-                PrivShell.Result r = SuspendSupport.suspend(c, pkg, label, userId);
-                ok = r == null || r.code == 0;
-            } else {
-                PrivShell.Result r = PrivShell.exec(
-                        "pm disable-user --user " + userId + " " + pkg, 20);
-                if (r != null && r.code == 0 && !SuspendSupport.romBlocked(r.out)) {
-                    FreezeListStore.clearRomLocked(c, pkg);
-                    ok = true;
+            for (String key : pe.getValue()) {
+                Long savedTime = snap.get(key);
+                if (savedTime == null || now == savedTime.longValue()) {
+                    // 没升级过：不碰（可能是用户手动解冻，或只是应用被打开过）
+                    continue;
+                }
+                if (whitelist.contains(key) || whitelist.contains(pkg)) {
+                    continue;
+                }
+                String label = appLabel(c, pkg);
+                boolean pause = dhizuku
+                        || FreezeStyle.usePause(c, key, pkg, globalPause);
+                boolean ok;
+                if (pause) {
+                    PrivShell.Result r = SuspendSupport.suspend(c, pkg, label, userIdPart(key));
+                    ok = r == null || r.code == 0;
                 } else {
-                    // 停用被 ROM 拦截时退回暂停，与列表内冻结逻辑一致
-                    PrivShell.Result s = SuspendSupport.suspend(c, pkg, label, userId);
-                    ok = s == null || s.code == 0;
+                    int userId = userIdPart(key);
+                    PrivShell.Result r = PrivShell.exec(
+                            "pm disable-user --user " + userId + " " + pkg, 20);
+                    if (r != null && r.code == 0 && !SuspendSupport.romBlocked(r.out)) {
+                        FreezeListStore.clearRomLocked(c, pkg);
+                        ok = true;
+                    } else {
+                        // 停用被 ROM 拦截时退回暂停，与列表内冻结逻辑一致
+                        PrivShell.Result s = SuspendSupport.suspend(c, pkg, label, userId);
+                        ok = s == null || s.code == 0;
+                    }
+                }
+                if (ok) {
+                    updates.put(key, now);
                 }
             }
-            if (ok) {
-                snap.put(key, now);
-                changed = true;
+        }
+        if (!updates.isEmpty()) {
+            applySnapshotUpdates(c, updates);
+            return true;
+        }
+        return false;
+    }
+
+    /** 只更新仍存在于快照中的 key，避免和用户手动解冻的 clearSuppressed 并发时写回旧记录。 */
+    private static void applySnapshotUpdates(Context c, Map<String, Long> updates) {
+        if (updates == null || updates.isEmpty()) {
+            return;
+        }
+        synchronized (SNAPSHOT_LOCK) {
+            Map<String, Long> cur = snapshotLocked(c);
+            boolean changed = false;
+            for (Map.Entry<String, Long> e : updates.entrySet()) {
+                Long old = cur.get(e.getKey());
+                if (old != null && old.longValue() != e.getValue().longValue()) {
+                    cur.put(e.getKey(), e.getValue());
+                    changed = true;
+                }
+            }
+            if (changed) {
+                saveSnapshotLocked(c, cur);
+                sMutationSeq++;
             }
         }
-        if (changed) {
-            saveSnapshot(c, snap);
-        }
-        return changed;
     }
 
     public static void scheduleJob(Context c) {
@@ -280,6 +438,9 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
         try {
             JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (js == null) {
+                return;
+            }
+            if (js.getPendingJob(JOB_ID) != null) {
                 return;
             }
             JobInfo job = new JobInfo.Builder(JOB_ID,
