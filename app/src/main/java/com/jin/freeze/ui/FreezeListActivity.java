@@ -202,6 +202,8 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_SHOW_NAME = "grid_show_name";
     /** 列表顶部显示最近打开过的应用图标：总开关 + 各标签各自一份最近打开顺序（换行分隔的实例键）。 */
     private static final String KEY_RECENT_ICONS = "recent_icons_on";
+    /** 个性设置：应用更新后，列表里原本冻结/暂停的应用自动重新压制。 */
+    private static final String KEY_REFREEZE_ON_UPDATE = "refreeze_on_update";
     /** 前缀 + 标签 id 即一条偏好，例如 recent_open_tab_user、recent_open_tab_system。 */
     private static final String KEY_RECENT_OPEN = "recent_open_tab_";
     /** 最近打开最多记 8 个（列数上限 8）；实际显示个数按当前列数截取。 */
@@ -331,13 +333,15 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_SETTINGS_WALLPAPER_COLLAPSED = "settings_wallpaper_collapsed";
     /** 设置面板里所有可折叠分组：长按左上角设置按钮时一键全部展开。 */
     private static final String[] SETTINGS_COLLAPSE_KEYS = {
-            KEY_SETTINGS_OTHER_COLLAPSED, KEY_SETTINGS_GESTURE_COLLAPSED,
+            KEY_SETTINGS_OTHER_COLLAPSED, KEY_SETTINGS_BACKUP_COLLAPSED,
+            KEY_SETTINGS_SHORTCUT_COLLAPSED, KEY_SETTINGS_GESTURE_COLLAPSED,
             KEY_SETTINGS_ICON_COLLAPSED, KEY_SETTINGS_FAB_COLLAPSED,
             KEY_SETTINGS_TAB_COLLAPSED, KEY_SETTINGS_PERSONAL_COLLAPSED,
-            KEY_SETTINGS_LSP_COLLAPSED, KEY_SETTINGS_PAIR_COLLAPSED,
+            KEY_SETTINGS_ROOTFAST_COLLAPSED, KEY_SETTINGS_LSP_COLLAPSED,
+            KEY_SETTINGS_SZ_COLLAPSED, KEY_SETTINGS_PAIR_COLLAPSED,
             KEY_SETTINGS_WL_COLLAPSED, KEY_SETTINGS_HL_COLLAPSED,
             KEY_SETTINGS_FP_COLLAPSED, KEY_SETTINGS_SP_COLLAPSED,
-            KEY_SETTINGS_RELAY_COLLAPSED,
+            KEY_SETTINGS_RELAY_COLLAPSED, KEY_SETTINGS_MODE_COLLAPSED,
             KEY_SETTINGS_OPACITY_COLLAPSED, KEY_SETTINGS_WALLPAPER_COLLAPSED
     };
     /** 设置栏目「默认折叠」的一次性迁移标记：迁过一次后不再强改用户之后的显隐状态。 */
@@ -363,6 +367,8 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_GEEK_MODE_CHOSEN = "geek_mode_chosen";
     /** 常用面板（快面板）条目：JSON 数组存条目 id，数组顺序=显示顺序。普通键，不分半屏/全屏。 */
     private static final String KEY_QUICK_PANEL_ITEMS = "quick_panel_items";
+    /** 快面板拖动小白条后记住的高度（dp，按形态分别存）。 */
+    private static final String KEY_QUICK_PANEL_HEIGHT = "quick_panel_height";
     /** 长按底栏打开快面板的总开关：设置里「个性设置」中，默认关闭。 */
     private static final String KEY_QUICK_PANEL_ENABLED = "quick_panel_enabled";
     /**
@@ -655,6 +661,20 @@ public class FreezeListActivity extends BaseActivity {
                     && HideSupport.available(FreezeListActivity.this);
             refreshChannelNames();
             reload();
+        }
+    };
+    /** 后台重新压制完成后，列表正开着就延迟刷新一次标识。 */
+    private final BroadcastReceiver packageUpdatedUiReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || !Intent.ACTION_PACKAGE_REPLACED.equals(intent.getAction())) {
+                return;
+            }
+            main.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    reload();
+                }
+            }, 700);
         }
     };
     private final BroadcastReceiver statusReceiver = new BroadcastReceiver() {        @Override
@@ -1600,6 +1620,11 @@ public class FreezeListActivity extends BaseActivity {
         androidx.core.content.ContextCompat.registerReceiver(this, tileRefreshReceiver,
                 new IntentFilter(ACTION_TILE_REFRESH),
                 androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
+        IntentFilter packageUpdateFilter = new IntentFilter(Intent.ACTION_PACKAGE_REPLACED);
+        packageUpdateFilter.addDataScheme("package");
+        androidx.core.content.ContextCompat.registerReceiver(this, packageUpdatedUiReceiver,
+                packageUpdateFilter,
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED);
         applyWallpaperBackground();
         // 顺手问一次模块「预启动底板透明化」的状态：刚装模块时缓存里还没有，
         // 收到 pong 后就按真实状态显示，并把结果留给下次冷启动
@@ -2209,13 +2234,12 @@ public class FreezeListActivity extends BaseActivity {
         // 撤销冻结就是「取消暂停」，正文和按钮统一用这个说法
         boolean oldPause = channelFrozeAsSuspend(before);
         String unfreezeWord = oldPause ? "取消暂停" : "解冻";
+        String freezeWord = oldPause ? "重新暂停" : "重新冻结";
         body.setText(boldHintTitle("「权限已切换」\n"
                 + "·上次使用：" + ChannelGuard.label(before)
                 + "，当前使用：" + ChannelGuard.label(now) + "。\n"
-                + "·不同通道能撤销的冻结不同：Dhizuku 只能撤销自己发起的暂停，"
-                + "Root/Shizuku 冻结的停用应用它解不开（Root 兜底除外）。\n"
-                + "·建议先在原通道把所有已冻结应用" + unfreezeWord + "，再用新通道重新冻结，"
-                + "否则可能留下无法" + unfreezeWord + "的应用。"));
+                + "·先全部" + unfreezeWord + "，切换后" + freezeWord
+                + "，否则无法" + unfreezeWord + "的应用。"));
         body.setTextSize(12);
         body.setTextColor(getColor(R.color.text_secondary));
         body.setLineSpacing(Ui.dp(this, 2), 1f);
@@ -4482,15 +4506,36 @@ public class FreezeListActivity extends BaseActivity {
                 }
             }
         }
-        String prefix = freezeDoneWord();
+        boolean en = com.jin.freeze.core.LangManager.isEnglish(this);
+        String prefix = en
+                ? (geekMode ? "Frozen" : (keepLauncherIcon ? "Stopped" : "Frozen"))
+                : freezeDoneWord();
         String nums = on + " / " + total;
-        String head = prefix + " " + nums + " 个应用 ";
+        String head = en
+                ? (prefix + " " + nums + " ")
+                : (prefix + " " + nums + " 个应用 ");
         // Dhizuku 没有常驻服务可探活（它只是 Device Owner 代理），
         // 手动选 Dhizuku 时保留原本的「·」标点，不画彩色状态点、也不弹胶囊
         // （用户 15:33「切了 dhizuku 首页应该是正常的标点符号黑点，因为他没有服务」）。
         boolean plainDot = AuthMode.DHIZUKU.equals(AuthMode.get(this));
         int dotColor = plainDot ? 0 : serviceDotColor();
-        String text = head + "·" + " " + currentAuthWord();
+        String authWord = currentAuthWord();
+        if (en) {
+            if ("未授权".equals(authWord)) {
+                authWord = "Not authorized";
+            } else if ("自选RootLite".equals(authWord)) {
+                authWord = "RootLite (manual)";
+            } else if ("自选RootFlash".equals(authWord)) {
+                authWord = "RootFlash (manual)";
+            } else if ("自选Shizuku".equals(authWord)) {
+                authWord = "Shizuku (manual)";
+            } else if ("自选Dhizuku".equals(authWord)) {
+                authWord = "Dhizuku (manual)";
+            } else if ("检测中".equals(authWord)) {
+                authWord = "Checking";
+            }
+        }
+        String text = head + "·" + " " + authWord;
         boolean planOn = false;
         boolean planComplete = false;
         boolean planActivated = false;
@@ -5021,7 +5066,7 @@ public class FreezeListActivity extends BaseActivity {
                     new android.graphics.drawable.GradientDrawable();
             cFocused.setCornerRadius(radius);
             cFocused.setColor(solid);
-            cFocused.setStroke(Ui.dp(this, 2), getColor(R.color.accent_surface_stroke));
+            cFocused.setStroke(Ui.dp(this, 1), getColor(R.color.accent_surface_stroke));
 
             android.graphics.drawable.StateListDrawable cSld =
                     new android.graphics.drawable.StateListDrawable();
@@ -5044,7 +5089,7 @@ public class FreezeListActivity extends BaseActivity {
                 new android.graphics.drawable.GradientDrawable();
         focused.setCornerRadius(radius);
         focused.setColor(fill);
-        focused.setStroke(Ui.dp(this, 2),
+        focused.setStroke(Ui.dp(this, 1),
                 scaleAlpha(getColor(R.color.accent_surface_stroke), pct));
 
         android.graphics.drawable.StateListDrawable sld =
@@ -6561,6 +6606,7 @@ public class FreezeListActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        com.jin.freeze.core.RootFastLite.setForegroundKeepAlive(this, true);
         refreshHookActive();
         // 2.10.63-donghua：从暂停位置继续飘雪（未到 800ms 或未开启时为空操作）
         com.jin.freeze.ui.donghua.DonghuaLaunch.onResume(this);
@@ -6943,6 +6989,7 @@ public class FreezeListActivity extends BaseActivity {
     @Override
     protected void onStop() {
         super.onStop();
+        com.jin.freeze.core.RootFastLite.setForegroundKeepAlive(this, false);
         wasStopped = true;
         // 下次进入凚重新检查一次解冻统计
         thawAlertShown = false;
@@ -7837,6 +7884,11 @@ public class FreezeListActivity extends BaseActivity {
      */
     private LinearLayout okRow(int iconRes, String title, String subtitle,
             String value, Integer valueColor, View.OnClickListener click) {
+        boolean enRow = com.jin.freeze.core.LangManager.isEnglish(this);
+        if (enRow) {
+            title = com.jin.freeze.core.LangManager.tr(title);
+            subtitle = com.jin.freeze.core.LangManager.tr(subtitle);
+        }
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -7901,7 +7953,7 @@ public class FreezeListActivity extends BaseActivity {
         // 右侧状态文字 + 箭头
         if (value != null && !value.isEmpty()) {
             TextView v = new TextView(this);
-            v.setText(value);
+            v.setText(enRow ? com.jin.freeze.core.LangManager.tr(value) : value);
             v.setTextSize(12);
             // 状态文字的颜色只认文本本身，调用方传错颜色也盖不过全局口径
             v.setTextColor(okValueColor(value, valueColor));
@@ -8327,7 +8379,8 @@ public class FreezeListActivity extends BaseActivity {
         View v = okFindByTag(row, "ok_val");
         if (v instanceof TextView) {
             TextView tv = (TextView) v;
-            tv.setText(text);
+            boolean en = com.jin.freeze.core.LangManager.isEnglish(this);
+            tv.setText(en ? com.jin.freeze.core.LangManager.tr(text) : text);
             tv.setTextColor(okValueColor(text, color));
             // 语义变了（开蓝关灰）：清掉壁纸反色快照，让下一次布局按新状态重新取色
             Ui.resetValueTint(tv);
@@ -8395,7 +8448,8 @@ public class FreezeListActivity extends BaseActivity {
     private void okSetTitle(View row, String text) {
         View v = okFindByTag(row, "ok_title");
         if (v instanceof TextView) {
-            ((TextView) v).setText(text);
+            boolean en = com.jin.freeze.core.LangManager.isEnglish(this);
+            ((TextView) v).setText(en ? com.jin.freeze.core.LangManager.tr(text) : text);
         }
     }
 
@@ -8765,7 +8819,7 @@ public class FreezeListActivity extends BaseActivity {
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER_HORIZONTAL);
             TextView label = new TextView(this);
-            label.setText(t.name);
+            label.setText(tabDisplayName(t.name));
             label.setTextSize(14);
             label.setSingleLine(true);
             label.setGravity(Gravity.CENTER);
@@ -9043,6 +9097,22 @@ public class FreezeListActivity extends BaseActivity {
      * - 用户长按自定义过（KEY_LIST_TITLE_CUSTOM=true）后，切方式不再自动改，一直用自定义值；
      * - 除非用户把标题改回「冻结列表」或「暂停列表」，才清掉自定义标记、恢复自动跟随。
      */
+    private String tabDisplayName(String name) {
+        if (name == null || !com.jin.freeze.core.LangManager.isEnglish(this)) {
+            return name;
+        }
+        if ("用户应用".equals(name)) {
+            return "UserApps";
+        }
+        if ("系统应用".equals(name)) {
+            return "SystemApps";
+        }
+        if ("全部应用".equals(name)) {
+            return "All Apps";
+        }
+        return com.jin.freeze.core.LangManager.tr(name);
+    }
+
     private String listTitle() {
         boolean custom = prefs().getBoolean(KEY_LIST_TITLE_CUSTOM, false);
         String saved = prefs().getString(KEY_LIST_TITLE, null);
@@ -9126,7 +9196,15 @@ public class FreezeListActivity extends BaseActivity {
 
     private void applyListTitle() {
         if (titleView != null) {
-            titleView.setText(listTitle());
+            String t = listTitle();
+            if (com.jin.freeze.core.LangManager.isEnglish(this)) {
+                if (TITLE_FREEZE.equals(t)) {
+                    t = "Freeze List";
+                } else if (TITLE_PAUSE.equals(t)) {
+                    t = "Stop List";
+                }
+            }
+            titleView.setText(t);
         }
     }
 
@@ -12234,6 +12312,28 @@ public class FreezeListActivity extends BaseActivity {
                 items.clear();
                 items.addAll(list);
                 loadedOnce = true;
+                // 同步「已压制」快照，供应用升级后被系统放开时自动补压（仅作用于原本冻结/暂停的应用）
+                Set<String> frozenSnapshot = new HashSet<>();
+                for (Item it : items) {
+                    if (it.frozen) {
+                        frozenSnapshot.add(it.pkg);
+                    }
+                }
+                com.jin.freeze.core.PackageUpdateReceiver.syncSnapshot(this, frozenSnapshot);
+                if (com.jin.freeze.core.PackageUpdateReceiver.isEnabled(this)) {
+                    // 打开凚时兜底检查一次：后台 Job/接收器没赶上时，升级过的应用在这里立刻补压
+                    IO.execute(() -> {
+                        boolean refroze = com.jin.freeze.core.PackageUpdateReceiver
+                                .refreezeAllUpdated(this);
+                        if (refroze) {
+                            main.postDelayed(() -> {
+                                if (!isFinishing() && !isDestroyed()) {
+                                    reload();
+                                }
+                            }, 200);
+                        }
+                    });
+                }
                 // 顺序表必须与完整名单对齐：首次、或 order 缺项（名单新增应用、
                 // 或在某个标签下解冻时 persistOrder 只存了屏幕子集）时，用当前
                 // items 顺序重写一遍。否则缺项会落进 byDefault 动态排序组，
@@ -12897,6 +12997,7 @@ public class FreezeListActivity extends BaseActivity {
         box.addView(iconBox);
 
         TextView name = Ui.text(this, "", 11, Ui.TEXT_PRIMARY, false);
+        name.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
         // 必须左对齐而不是居中：名字被 maxWidth 截断后（Google通讯录同步→"Google…"），
         // TextView 宽度仍顶在上限，居中会把变短的文字摆在框中间、左右留白，
         // 雪花贴着框左缘就看着离文字很远（2026-12-10 用户反馈 Google 那格）。
@@ -16986,6 +17087,7 @@ public class FreezeListActivity extends BaseActivity {
                 // 与整表刷新的真值口径对齐：停用通道成功才算系统停用，暂停包 enabled 仍为 true
                 it.disabled = !suspendedFinal;
                 it.sysOff = it.disabled && isSystemDisabled(packagePart(it.pkg));
+                com.jin.freeze.core.PackageUpdateReceiver.markSuppressed(this, it.pkg);
                 rememberFreezeStyle(it, suspendedFinal);
                 rebindCells();
                 String freezeMsg = (geekMode ? "已压制"
@@ -17066,6 +17168,7 @@ public class FreezeListActivity extends BaseActivity {
                 it.suspended = false;
                 it.disabled = false;
                 it.sysOff = false;
+                com.jin.freeze.core.PackageUpdateReceiver.clearSuppressed(this, it.pkg);
                 rebindCells();
                 String unfreezeMsg = (wasSuspended ? "已取消暂停"
                         : geekMode ? "已解禁" : "已解冻") + "：" + it.label;
@@ -18993,6 +19096,10 @@ public class FreezeListActivity extends BaseActivity {
             unregisterReceiver(tileRefreshReceiver);
         } catch (Throwable ignored) {
         }
+        try {
+            unregisterReceiver(packageUpdatedUiReceiver);
+        } catch (Throwable ignored) {
+        }
         super.onDestroy();
     }
 
@@ -19368,6 +19475,7 @@ public class FreezeListActivity extends BaseActivity {
                     ImageView icon = new ImageView(FreezeListActivity.this);
                     row.addView(icon, new LinearLayout.LayoutParams(iconPx, iconPx));
                     TextView name = Ui.text(FreezeListActivity.this, "", 14, Ui.TEXT_PRIMARY, false);
+        name.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
                     name.setSingleLine(true);
                     name.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
@@ -20779,7 +20887,7 @@ public class FreezeListActivity extends BaseActivity {
                 checkedIds.add(tag.id);
             }
             CheckBox tagBox = new CheckBox(this);
-            tagBox.setText(tag.name);
+            tagBox.setText(tabDisplayName(tag.name));
             tagBox.setTextSize(11);
             tagBox.setMinimumHeight(Ui.dp(this, 34));
             tagBox.setTag(tag.id);
@@ -20925,7 +21033,8 @@ public class FreezeListActivity extends BaseActivity {
         // 计划任务：「当前计划」行的显隐与状态字在面板重建后刷新
         onPlanActivityResume();
         // 一次性的「一开就展开」：内容、箭头、窗口高度都直接按展开态建，不再开小后补一次点击
-        buildExpanded = expandLayoutOnShow;
+        // 全屏列表设置页取消折叠功能：始终默认展开，重建时也保持展开态
+        buildExpanded = !panelMode || expandLayoutOnShow;
         expandLayoutOnShow = false;
         // 每次重建设置面板都重新登记分组，清掉上一版的引用
         settingsCollapsers.clear();
@@ -21004,7 +21113,7 @@ public class FreezeListActivity extends BaseActivity {
                 KEY_LAYOUT_HINT_UNFREEZE_HIDDEN, hintRows, refreshTipsHeader);
         View gestureHintExpand = hintRow("长按◎，展开设置页与全部栏目",
                 KEY_LAYOUT_HINT_EXPAND_HIDDEN, hintRows, refreshTipsHeader);
-        View gestureHintCollapse = hintRow("长按设置页底栏v，折叠全部栏目",
+        View gestureHintCollapse = hintRow("长按左上角设置，折叠全部栏目",
                 KEY_LAYOUT_HINT_COLLAPSE_HIDDEN, hintRows, refreshTipsHeader);
         refreshTipsHeader.run();
 
@@ -21124,6 +21233,26 @@ public class FreezeListActivity extends BaseActivity {
                     // 与冰箱拨开关时一样立刻同步任务属性：开着时当前任务马上退出最近任务，
                     // 关掉时恢复；下次从桌面进入会由 LaunchActivity 改走对应的隐藏/普通入口
                     syncRecentsExclusion();
+                });
+
+        boolean refreezeUpdateOn = prefs().getBoolean(KEY_REFREEZE_ON_UPDATE, false);
+        LinearLayout refreezeUpdateRow = okRow(R.drawable.ic_update,
+                "应用更新后重新压制", "列表里未解冻的应用升级后自动压制",
+                refreezeUpdateOn ? "已开启" : "已关闭",
+                refreezeUpdateOn ? getColor(R.color.blue) : null, v -> {
+                    boolean to = !prefs().getBoolean(KEY_REFREEZE_ON_UPDATE, false);
+                    com.jin.freeze.core.PackageUpdateReceiver.setEnabled(this, to);
+                    okSetValue(v, to, null);
+                    if (to) {
+                        // 开启时立刻按当前列表状态记一份已压制快照
+                        Set<String> frozenKeys = new HashSet<>();
+                        for (Item it : items) {
+                            if (it.frozen) {
+                                frozenKeys.add(it.pkg);
+                            }
+                        }
+                        com.jin.freeze.core.PackageUpdateReceiver.syncSnapshot(this, frozenKeys);
+                    }
                 });
 
         if (panelMode) {
@@ -21330,7 +21459,7 @@ public class FreezeListActivity extends BaseActivity {
                 row.setPadding(Ui.dp(this, 42), Ui.dp(this, 7), 0, Ui.dp(this, 7));
                 row.setTag("ok_raw");
                 final TextView tabName = new TextView(this);
-                tabName.setText(t.name);
+                tabName.setText(tabDisplayName(t.name));
                 tabName.setTextSize(12);
                 // 「标签设定」下面这一排标签名统一用灰色小字（2026-12-13 19:18 用户口径），
                 // 与上面的栏目标题区分开；星标 / 眼睛 / 垃圾桶这些入口图标各自保留状态色
@@ -21600,6 +21729,8 @@ public class FreezeListActivity extends BaseActivity {
         personalBody.addView(hideRowBox);
         // 隐藏后台紧贴「划卡冻结（lsposed）」上面
         personalBody.addView(hideRecentsRow);
+        // 应用更新后重新压制
+        personalBody.addView(refreezeUpdateRow);
         final LinearLayout personalHead = collapsibleHead(personalTitle, personalBody,
                 KEY_SETTINGS_PERSONAL_COLLAPSED, null, null, R.drawable.ic_qp_personal,
                 "应用名称、手势、最近打开与半屏行为");
@@ -23591,7 +23722,7 @@ public class FreezeListActivity extends BaseActivity {
         fontBar.setMax(SETTINGS_FONT_MAX - SETTINGS_FONT_MIN);
         int fontStart = settingsFontPct();
         fontBar.setProgress(fontStart - SETTINGS_FONT_MIN);
-        fontLabel.setText("设置/快面板字体调节：" + fontStart + "%");
+        fontLabel.setText("设置页字体：" + fontStart + "%");
         fontBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
@@ -23600,7 +23731,7 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 int pct = SETTINGS_FONT_MIN + p;
                 prefs().edit().putInt(KEY_SETTINGS_FONT, pct).apply();
-                fontLabel.setText("设置/快面板字体调节：" + pct + "%");
+                fontLabel.setText("设置页字体：" + pct + "%");
                 // 正在拖动这一条时只存值、不重排（2026-12-13 22:20 用户反馈拖动时字体抖动）：
                 // 拖动中每一帧都改字号会让整页重新测量、行高跟着变，视觉上就是文字和行在跳。
                 // 松手（onStopTrackingTouch）再统一铺一次。
@@ -23726,8 +23857,10 @@ public class FreezeListActivity extends BaseActivity {
         okKeepArrow(feedbackEntry);
         box.addView(feedbackEntry);
 
+        // 反馈Q群下方不再提供语言设置入口：语言跟随系统，非中文自动显示英文。
+
         // 最底部：赞赏开发者（点开显示收款码，可保存到相册）
-        LinearLayout donateEntry = okRow(R.drawable.ic_star_outline, "赞赏开发者",
+        LinearLayout donateEntry = okRow(R.drawable.ic_star_outline, "捐赠开发者",
                 "点开显示收款码，可保存到相册", null, null, null);
         okKeepArrow(donateEntry);
         box.addView(donateEntry);
@@ -23836,6 +23969,13 @@ public class FreezeListActivity extends BaseActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         header.addView(titleRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 全屏 / 半屏通用：长按左上角「设置」折叠全部栏目
+        titleRow.setOnLongClickListener(v -> {
+            for (Runnable collapse : settingsCollapsers) {
+                collapse.run();
+            }
+            return true;
+        });
         bindPrivilegeTitle(privTitle);
 
         // 中间留白，把右上角搜索与关闭入口推到最右；搜索框与耗电审计同一套放大镜 ↔ 输入框展开逻辑
@@ -24004,8 +24144,10 @@ public class FreezeListActivity extends BaseActivity {
 
         View divider = new View(this);
         divider.setBackgroundColor(getColor(R.color.divider));
-        root.addView(divider, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Ui.dp(this, 0.5f))));
+        if (panelMode) {
+            root.addView(divider, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Ui.dp(this, 0.5f))));
+        }
 
         // 倒三角那一行的整行都是热区：图形本身不吃点击，点到两侧空白同样能展开/收起
         LinearLayout toggleRow = new LinearLayout(this);
@@ -24030,8 +24172,11 @@ public class FreezeListActivity extends BaseActivity {
         sizeToggle.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
         toggleRow.addView(sizeToggle, new LinearLayout.LayoutParams(
                 Ui.dp(this, 28), Ui.dp(this, 28)));
-        root.addView(toggleRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 全屏取消设置页折叠功能，同时不显示折叠页底栏
+        if (panelMode) {
+            root.addView(toggleRow, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
         // 外层容器留出阴影空间：内容仍按圆角裁切，elevation 阴影沿圆角扩散
         FrameLayout shell = new FrameLayout(this);
@@ -24076,7 +24221,7 @@ public class FreezeListActivity extends BaseActivity {
         final int[] openMaxDp = {openSliderMaxDp()};
         openBar.setMax(openMaxDp[0]);
         openBar.setProgress(Math.min(openSliderDp(), openMaxDp[0]));
-        openLabel.setText("面板未展开高度：" + openBar.getProgress() + "dp");
+        openLabel.setText("半屏设置页未展开高度：" + openBar.getProgress() + "dp");
         openBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
@@ -24084,10 +24229,9 @@ public class FreezeListActivity extends BaseActivity {
                     return;
                 }
                 int dp = clampInt(p, 0, openMaxDp[0]);
-                if (!panelMode) {
-                    prefs().edit().putInt(lk(KEY_LAYOUT_OPEN_H), dp).apply();
-                }
-                openLabel.setText("面板未展开高度：" + dp + "dp");
+                // 全屏 / 半屏都按各自形态记忆未展开高度
+                prefs().edit().putInt(lk(KEY_LAYOUT_OPEN_H), dp).apply();
+                openLabel.setText("半屏设置页未展开高度：" + dp + "dp");
                 if (panelMode) {
                     // 半屏：只本次调短，不落盘；面板始终贴半屏上沿
                     panelOpenHeightDp = dp;
@@ -24113,7 +24257,7 @@ public class FreezeListActivity extends BaseActivity {
         // 提示行整块随「展开/收起」收放；折叠态、不再提示统一由 refreshTipsHeader 判断
         final Runnable applyHintRows = refreshTipsHeader;
         collapseHeightRow[0] = () -> {
-            if (!rowExpanded[0]) {
+            if (!panelMode || !rowExpanded[0]) {
                 return;
             }
             rowExpanded[0] = false;
@@ -24238,11 +24382,11 @@ public class FreezeListActivity extends BaseActivity {
                 if (openBar.getMax() != maxDp) {
                     openBar.setMax(maxDp);
                 }
-                int cur = panelMode ? maxDp : Math.min(openBar.getProgress(), maxDp);
+                int cur = Math.min(openSliderDp(), maxDp);
                 if (cur != openBar.getProgress()) {
                     openBar.setProgress(cur);
                 }
-                openLabel.setText("面板未展开高度：" + cur + "dp");
+                openLabel.setText("半屏设置页未展开高度：" + cur + "dp");
                 if (panelMode) {
                     relayoutPanelDialog(dialog);
                 }
@@ -25479,7 +25623,7 @@ public class FreezeListActivity extends BaseActivity {
         // 弹簧把「返回」顶到最右，多选留在左边
         View footerGap = new View(this);
         footer.addView(footerGap, new LinearLayout.LayoutParams(0, 1, 1f));
-        TextView negativeBtn = Ui.text(this, "关闭", 12, getColor(R.color.blue), true);
+        TextView negativeBtn = Ui.text(this, "返回", 12, getColor(R.color.blue), true);
         negativeBtn.setGravity(Gravity.CENTER);
         negativeBtn.setSingleLine(true);
         negativeBtn.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
@@ -25525,7 +25669,7 @@ public class FreezeListActivity extends BaseActivity {
                 syncFilter[0].run();
             }
             int total = groupPairs(shownPairs.get()).size();
-            negativeBtn.setText(multi ? actionNames[batchAction[0]] : "关闭");
+            negativeBtn.setText(multi ? actionNames[batchAction[0]] : "返回");
             neutralBtn.setText(!multi ? "多选" : checked.isEmpty() ? "全选"
                     : checked.size() >= total ? "全不选" : "反选");
 
@@ -25790,6 +25934,7 @@ public class FreezeListActivity extends BaseActivity {
                     ImageView icon = new ImageView(FreezeListActivity.this);
                     row.addView(icon, new LinearLayout.LayoutParams(iconPx, iconPx));
                     TextView name = Ui.text(FreezeListActivity.this, "", 14, Ui.TEXT_PRIMARY, false);
+        name.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
                     name.setSingleLine(true);
                     name.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
@@ -26263,7 +26408,7 @@ public class FreezeListActivity extends BaseActivity {
             case "credits":
                 return "致谢名单";
             case "donate":
-                return "赞赏开发者";
+                return "捐赠开发者";
             default:
                 return id;
         }
@@ -27683,6 +27828,25 @@ public class FreezeListActivity extends BaseActivity {
         return getColor(R.color.divider);
     }
 
+    /** 快面板缩到很矮时只保留底部小白条，避免标题/滚动区把小白条挤出裁切区。 */
+    private void applyQuickPanelCompactUi(LinearLayout root, View top, View sv,
+                                          View toggleRow, int heightPx) {
+        boolean compact = heightPx < Ui.dp(this, 64);
+        int side = Ui.dp(this, 16);
+        int vpad = compact ? 0 : Ui.dp(this, 4);
+        root.setPadding(side, vpad, side, vpad);
+        top.setVisibility(compact ? View.GONE : View.VISIBLE);
+        sv.setVisibility(compact ? View.GONE : View.VISIBLE);
+        ViewGroup.LayoutParams lp = toggleRow.getLayoutParams();
+        if (lp != null) {
+            int targetH = compact ? Math.max(1, heightPx) : Ui.dp(this, 22);
+            if (lp.height != targetH) {
+                lp.height = targetH;
+                toggleRow.setLayoutParams(lp);
+            }
+        }
+    }
+
     private void showQuickPanel() {
         showQuickPanel(false);
     }
@@ -27768,98 +27932,83 @@ public class FreezeListActivity extends BaseActivity {
         root.addView(sv, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // 面板未展开高度：与设置页同一套三合一显示（标题 + 滑块 + dp 值）
         final android.app.Dialog[] qpHolder = new android.app.Dialog[1];
-        final int[] qpOpenMaxDp = {openSliderMaxDp()};
-        LinearLayout qpHeightRow = new LinearLayout(this);
-        qpHeightRow.setOrientation(LinearLayout.HORIZONTAL);
-        qpHeightRow.setGravity(Gravity.CENTER_VERTICAL);
-        qpHeightRow.setPadding(0, Ui.dp(this, 2), 0, 0);
-        final TextView qpOpenLabel = Ui.text(this, "面板未展开高度", 10, Ui.TEXT_SECONDARY, false);
-        final TextView qpOpenValue = Ui.text(this, "", 10, Ui.TEXT_SECONDARY, false);
-        qpOpenValue.setGravity(Gravity.START);
-        qpOpenValue.setMinWidth(Ui.dp(this, 34));
-        final SeekBar qpOpenBar = new SeekBar(this);
-        int qpThumbPad = Ui.dp(this, 12);
-        qpOpenBar.setPadding(qpThumbPad, qpOpenBar.getPaddingTop(),
-                qpThumbPad, qpOpenBar.getPaddingBottom());
-        qpOpenBar.setMax(qpOpenMaxDp[0]);
-        qpOpenBar.setProgress(Math.min(openSliderDp(), qpOpenMaxDp[0]));
-        qpOpenValue.setText(qpOpenBar.getProgress() + "dp");
-        LinearLayout.LayoutParams qpOpenBarLp = new LinearLayout.LayoutParams(
-                Ui.dp(this, 76), ViewGroup.LayoutParams.WRAP_CONTENT);
-        qpHeightRow.addView(qpOpenLabel);
-        qpHeightRow.addView(qpOpenBar, qpOpenBarLp);
-        qpHeightRow.addView(qpOpenValue);
-        qpHeightRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-        qpOpenBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
-                if (!fromUser) {
-                    return;
-                }
-                int dp = clampInt(p, 0, qpOpenMaxDp[0]);
-                if (!panelMode) {
-                    prefs().edit().putInt(lk(KEY_LAYOUT_OPEN_H), dp).apply();
-                }
-                qpOpenValue.setText(dp + "dp");
-                android.app.Dialog d = qpHolder[0];
-                if (d == null) {
-                    return;
-                }
-                int shadow = Ui.dp(FreezeListActivity.this, 12);
-                if (panelMode) {
-                    panelOpenHeightDp = dp;
-                    applyQuickPanelFrame(d, openDialogHeightPx(), panelDialogY(shadow), shadow);
-                } else {
-                    applyQuickPanelFrame(d, openDialogHeightPx(),
-                            d.getWindow() == null ? shadow
-                                    : d.getWindow().getAttributes().y, shadow);
-                }
-                applyQuickPanelSurfaceAlpha(root);
-            }
+        final int qpShadowPad = Ui.dp(this, 12);
 
-            @Override
-            public void onStartTrackingTouch(SeekBar sb) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar sb) {
-            }
-        });
-
-        // 底部展开底栏：与设置页一致，居中箭头在「未展开高度 / 展开最大范围」之间切换
-        // 「面板未展开高度」三合一与设置页同位置：放在标题下面、内容滚动区上方，仅全屏提供；
-        // 与设置页「面板未展开高度调节」同一个开关，关着（首次安装的默认值）时整行不出现
-        if (!panelMode) {
-            root.addView(qpHeightRow, Math.max(0, root.indexOfChild(sv)),
-                    new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-        // 展开栏分割线：维持用户认可的浅色线，宽度保持内容宽度，不做两端连线处理。
-        View qpDivider = new View(this);
-        qpDivider.setBackgroundColor(quickPanelDividerColor());
-        root.addView(qpDivider, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Ui.dp(this, 0.5f))));
+        // 快面板不再提供展开/折叠切换与「面板未展开高度」滑块，也不做单独的底栏：
+        // 小白条放在页内底部，沿用半屏面板同款 22dp 热区 + 36x4dp 白色横条。
         LinearLayout qpToggleRow = new LinearLayout(this);
         qpToggleRow.setOrientation(LinearLayout.HORIZONTAL);
         qpToggleRow.setGravity(Gravity.CENTER);
-        qpToggleRow.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
-        final android.widget.ImageButton qpSizeToggle = new android.widget.ImageButton(this);
-        qpSizeToggle.setImageResource(R.drawable.ic_chevron_down);
-        qpSizeToggle.setBackground(null);
-        qpSizeToggle.setStateListAnimator(null);
-        qpSizeToggle.setElevation(0f);
-        qpSizeToggle.setClickable(false);
-        qpSizeToggle.setFocusable(false);
-        qpSizeToggle.setContentDescription("调节面板高度");
-        qpSizeToggle.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        qpSizeToggle.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
-        qpToggleRow.addView(qpSizeToggle, new LinearLayout.LayoutParams(
-                Ui.dp(this, 28), Ui.dp(this, 28)));
+        qpToggleRow.setContentDescription("拖动调节快面板高度");
+        View qpDragHandle = new View(this);
+        qpDragHandle.setBackgroundResource(R.drawable.bg_sheet_handle);
+        // 比小灰字体更淡一档的中性灰，视觉更轻不抢眼
+        qpDragHandle.setBackgroundTintList(ColorStateList.valueOf(0xFFB4BAC2));
+        qpToggleRow.addView(qpDragHandle, new LinearLayout.LayoutParams(
+                Ui.dp(this, 36), Ui.dp(this, 4)));
         root.addView(qpToggleRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 22)));
+        qpToggleRow.setOnTouchListener(new View.OnTouchListener() {
+            float downY;
+            int startH;
+            int baseY;
+            int minH;
+            int maxH;
+            int maxBottom;
+            int shadow;
+            int curH;
+
+            @Override
+            public boolean onTouch(View v, android.view.MotionEvent e) {
+                android.app.Dialog d = qpHolder[0];
+                if (d == null || d.getWindow() == null) {
+                    return false;
+                }
+                android.view.WindowManager.LayoutParams lp = d.getWindow().getAttributes();
+                switch (e.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        downY = e.getRawY();
+                        shadow = Ui.dp(FreezeListActivity.this, 12);
+                        startH = Math.max(0, lp.height - shadow * 2 - barCoverInset);
+                        curH = startH;
+                        baseY = lp.y;
+                        minH = Ui.dp(FreezeListActivity.this, 250); // 上拉最低缩到 250dp
+                        int screenH = getResources().getDisplayMetrics().heightPixels;
+                        int limit = bottomBarTopPx();
+                        maxBottom = limit > 0 ? limit - Ui.dp(FreezeListActivity.this, 8) : screenH;
+                        if (panelMode && limit > 0) {
+                            int topPx = lp.y + shadow + (statusBarHidden ? 0 : statusBarHeightPx());
+                            maxH = Math.max(Ui.dp(FreezeListActivity.this, 170), maxBottom - topPx);
+                        } else {
+                            maxH = expandDialogHeightPx();
+                        }
+                        maxH = Math.max(minH, maxH);
+                        v.getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    case android.view.MotionEvent.ACTION_MOVE: {
+                        int newH = Math.round(startH + (e.getRawY() - downY));
+                        newH = Math.max(minH, Math.min(maxH, newH));
+                        curH = newH;
+                        int maxY = maxBottom - newH - shadow - statusBarHeightPx();
+                        int targetY = panelMode
+                                ? Math.max(-shadow, Math.min(baseY, maxY))
+                                : Math.max(expandedTopLimitY(shadow), Math.min(baseY, maxY));
+                        applyQuickPanelFrame(d, newH, targetY, shadow);
+                        applyQuickPanelCompactUi(root, top, sv, qpToggleRow, newH);
+                        return true;
+                    }
+                    case android.view.MotionEvent.ACTION_UP:
+                    case android.view.MotionEvent.ACTION_CANCEL: {
+                        int dp = Math.max(250, Math.round(curH / getResources().getDisplayMetrics().density));
+                        prefs().edit().putInt(lk(KEY_QUICK_PANEL_HEIGHT), dp).apply();
+                        return true;
+                    }
+                    default:
+                        return false;
+                }
+            }
+        });
 
         final Runnable exitSort = () -> {
             quickPanelSortMode = false;
@@ -27967,7 +28116,6 @@ public class FreezeListActivity extends BaseActivity {
         });
 
         // 与设置页相同的容器结构：外层留阴影空间，内容按圆角裁切
-        final int qpShadowPad = Ui.dp(this, 12);
         FrameLayout shell = new FrameLayout(this);
         shell.setClipChildren(false);
         shell.setClipToPadding(false);
@@ -28002,175 +28150,10 @@ public class FreezeListActivity extends BaseActivity {
             // 快面板关闭：撤掉宿主 Activity 上的压暗层，状态栏图标恢复常态
             hidePanelScrim();
         });
-        // 展开底栏：与设置页同一套高度与位置规则
-        final boolean[] qpExpanded = {false};
-        // 三合一在展开时消失；未展开时下滑自动隐藏，回到顶部再出现（与全屏设置页一致）
-        final boolean[] qpRowHidden = {false};
-        final boolean[] qpFingerDown = {false};
-        final long[] qpSuppressUntil = {0};
-        // 打开时自适应展开（2026-12-11 用户口径）：内容比「未展开高度」高，就直接以展开态出现，
-        // 不用一进来先看到半截卡片、再自己点一下底部箭头。
-        final boolean[] qpAutoExpandDone = {false};
-        final boolean[] qpUserScrolled = {false};
-        final Runnable qpAutoExpandIfClipped = () -> {
-            if (qpAutoExpandDone[0] || qpExpanded[0] || panelMode) {
-                return;
-            }
-            if (quickPanelDialog != dialog || !dialog.isShowing() || qpUserScrolled[0]) {
-                return;
-            }
-            int viewH = sv.getHeight();
-            ViewGroup content = quickPanelContent;
-            if (viewH <= 0 || content == null) {
-                return;
-            }
-            // 空态（「面板为空」）本来就按可视高度居中，不算溢出
-            if (content.getChildCount() == 1 && "qp_empty".equals(content.getChildAt(0).getTag())) {
-                return;
-            }
-            // 留 4dp 容差：卡片行高取整后会有 1~2px 的余量，别为这点差异把面板弹开
-            if (content.getMeasuredHeight() - viewH <= Ui.dp(FreezeListActivity.this, 4)) {
-                return;
-            }
-            qpAutoExpandDone[0] = true;
-            qpToggleRow.performClick();
-        };
-        final Runnable qpShowHeightRow = () -> {
-            if (panelMode || qpExpanded[0] || !qpRowHidden[0] || !heightAdjustEnabled()) {
-                return;
-            }
-            qpRowHidden[0] = false;
-            qpHeightRow.animate().cancel();
-            qpHeightRow.setVisibility(View.VISIBLE);
-            qpHeightRow.setAlpha(0f);
-            qpHeightRow.animate().alpha(1f).setDuration(120).start();
-            qpSuppressUntil[0] = android.os.SystemClock.uptimeMillis() + 400;
-        };
-        final Runnable qpHideHeightRow = () -> {
-            if (panelMode || qpExpanded[0] || qpRowHidden[0]) {
-                return;
-            }
-            qpRowHidden[0] = true;
-            qpHeightRow.animate().cancel();
-            qpHeightRow.animate().alpha(0f).setDuration(100)
-                    .withEndAction(() -> qpHeightRow.setVisibility(View.GONE))
-                    .start();
-            qpSuppressUntil[0] = android.os.SystemClock.uptimeMillis() + 400;
-        };
-        sv.setOnTouchListener((v, e) -> {
-            switch (e.getActionMasked()) {
-                case android.view.MotionEvent.ACTION_DOWN:
-                case android.view.MotionEvent.ACTION_MOVE:
-                    qpFingerDown[0] = true;
-                    break;
-                case android.view.MotionEvent.ACTION_UP:
-                case android.view.MotionEvent.ACTION_CANCEL:
-                    qpFingerDown[0] = false;
-                    break;
-                default:
-                    break;
-            }
-            return false;
-        });
-        sv.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
-            int dy = scrollY - oldScrollY;
-            if (dy == 0) {
-                return;
-            }
-            // 用户自己滚过了就别再替他展开：手已经动过，高度突然变高会很跳
-            qpUserScrolled[0] = true;
-            // 面板未展开高度滑块始终显示，滑动快面板列表也不隐藏
-            qpRowHidden[0] = false;
-            if (!panelMode && qpHeightRow.getVisibility() != View.VISIBLE) {
-                qpHeightRow.animate().cancel();
-                qpHeightRow.setAlpha(1f);
-                qpHeightRow.setVisibility(View.VISIBLE);
-            }
-        });
-        // 按 qpExpanded[0] 当前值把窗口高度/位置、箭头、底栏一次性刷到对应态。
-        // 点箭头与「首帧自适应展开」共用这一段，保证两条路径外观完全一致。
-        final Runnable qpApplyFrame = () -> {
-            qpSizeToggle.setImageResource(qpExpanded[0]
-                    ? R.drawable.ic_chevron_up : R.drawable.ic_chevron_down);
-            qpRowHidden[0] = false;
-            qpHeightRow.animate().cancel();
-            qpHeightRow.setAlpha(1f);
-            qpHeightRow.setVisibility(panelMode ? View.GONE : View.VISIBLE);
-            int desired = qpExpanded[0] ? expandDialogHeightPx() : openDialogHeightPx();
-            int targetY;
-            if (qpExpanded[0]) {
-                int screenH = getResources().getDisplayMetrics().heightPixels;
-                int limit = bottomBarTopPx();
-                int maxBottom = limit > 0 ? limit - Ui.dp(this, 8) : screenH;
-                int curY = dialog.getWindow() == null
-                        ? -qpShadowPad : dialog.getWindow().getAttributes().y;
-                if (panelMode && limit > 0) {
-                    // 半屏展开的「最下沿」与全屏展开一致：顶边不动，高度按底栏上沿反推
-                    //（2026-12-10 用户要求，设置页与快面板同一口径）
-                    int topPx = curY + qpShadowPad + (statusBarHidden ? 0 : statusBarHeightPx());
-                    desired = Math.max(Ui.dp(this, 170), maxBottom - topPx);
-                }
-                int maxY = maxBottom - desired - qpShadowPad - statusBarHeightPx();
-                targetY = panelMode ? Math.max(-qpShadowPad, Math.min(curY, maxY))
-                        : Math.max(expandedTopLimitY(qpShadowPad), maxY);
-            } else {
-                targetY = panelMode ? panelDialogY(qpShadowPad)
-                        : (collapsedDefaultY(qpShadowPad)
-                        + prefs().getInt(lk(KEY_LAYOUT_DY), 0));
-            }
-            applyQuickPanelFrame(dialog, desired, targetY, qpShadowPad);
-            applyQuickPanelSurfaceAlpha(root);
-        };
-        qpToggleRow.setOnClickListener(v -> {
-            qpExpanded[0] = !qpExpanded[0];
-            quickPanelExpandedNow = qpExpanded[0];
-            qpApplyFrame.run();
-        });
         // 液态皮肤：窗口底透明，面板卡片自己带流动色光（玻璃只留薄雾）
         Ui.attachLiquidBg(dialog);
-        // 内容先构建好：自适应展开必须在 show 之前量高度，先有内容才能量。
+        // 内容先构建好，按默认高度显示；高度由底部小白条自由拖动调整。
         rebuildQuickPanelContent();
-        // 首帧就决定展开态（2026-12-11 用户口径「内容大于未折叠区域，直接展开」）：
-        // 旧的写法是 show 出折叠态后 postDelayed 280/1100ms 再 performClick，用户必然先看到
-        // 一下未折叠再弹开。现在在首帧绘制前离屏量一次内容高度，超出未展开可视区就直接按
-        // 展开高度落地，全程不出现折叠态那一帧。
-        boolean qpOpenExpanded = false;
-        if (expandOnOpen && !panelMode) {
-            qpOpenExpanded = true; // 长按入口同样首帧落地，不再 show 后再补一次点击
-        } else if (!panelMode) {
-            int panelW = homeSearchCardWidth();
-            int availW = Math.max(1, panelW - Ui.dp(this, 16) * 2);
-            quickPanelContent.measure(
-                    View.MeasureSpec.makeMeasureSpec(availW, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            // CPU / 运存 / 电量 / 审计是异步数据：首帧只有一行「读取中…」，回填后最多 6 行。
-            // 这里按满行预估，避免首帧量矮了不展开、1 秒后数据回来又弹开的跳变。
-            int asyncFullH = Ui.dp(this, 6 * 24 + 8);
-            int contentH = 0;
-            boolean emptyState = quickPanelContent.getChildCount() == 1
-                    && "qp_empty".equals(quickPanelContent.getChildAt(0).getTag());
-            for (int i = 0; i < quickPanelContent.getChildCount(); i++) {
-                View child = quickPanelContent.getChildAt(i);
-                int h = child.getMeasuredHeight();
-                if ("qp_async_card".equals(child.getTag())) {
-                    h = Math.max(h, asyncFullH);
-                }
-                contentH += h;
-            }
-            // 未展开时滚动区可视高度 = 窗口内容高 - 标题行 - 底栏 - 分割线 - 内边距
-            int chrome = Ui.dp(this, 4 + 4 + 28 + 6 + 1 + 32)
-                    + (qpHeightRow.getParent() != null ? Ui.dp(this, 36) : 0);
-            int viewH = openDialogHeightPx() - chrome;
-            qpOpenExpanded = !emptyState && viewH > 0
-                    && contentH - viewH > Ui.dp(this, 4);
-        }
-        if (qpOpenExpanded) {
-            qpExpanded[0] = true;
-            quickPanelExpandedNow = true;
-            qpAutoExpandDone[0] = true;
-            qpSizeToggle.setImageResource(R.drawable.ic_chevron_up);
-            qpHeightRow.setVisibility(View.VISIBLE);
-        }
         // 压暗在 show 前一瞬挂上：Activity 层 scrim 管背景压暗 + 状态栏图标，替代窗口 dim
         showPanelScrim();
         // 快面板里的同款滑块也照这个排布（数字在滑块右端）
@@ -28178,23 +28161,31 @@ public class FreezeListActivity extends BaseActivity {
         dialog.show();
         // 显示位置完全按设置页那套规则：半屏贴半屏上沿、全屏用设置页的记忆偏移
         applyQuickPanelGeometry(dialog, root);
-        if (qpOpenExpanded) {
-            // 首帧直接切到展开高度/位置（与点箭头同一套定位），不经过 performClick
-            qpApplyFrame.run();
-        }
-        // 布局落地后重新算「不侵入半屏」的最大值：半屏直接按最大值显示
-        qpOpenBar.post(() -> {
-            int maxDp = openSliderMaxDp();
-            qpOpenMaxDp[0] = maxDp;
-            qpOpenBar.setMax(Math.max(1, maxDp));
-            int cur = panelMode ? maxDp : Math.min(qpOpenBar.getProgress(), maxDp);
-            qpOpenBar.setProgress(cur);
-            qpOpenValue.setText(cur + "dp");
-            if (panelMode) {
-                panelOpenHeightDp = -1;
-                applyQuickPanelGeometry(dialog, root);
+        // 恢复上次拖动小白条记住的高度（最低 10dp）
+        int savedDp = prefs().getInt(lk(KEY_QUICK_PANEL_HEIGHT), -1);
+        if (savedDp > 0) {
+            int shadow = Ui.dp(this, 12);
+            int screenH = getResources().getDisplayMetrics().heightPixels;
+            int limit = bottomBarTopPx();
+            int maxBottom = limit > 0 ? limit - Ui.dp(this, 8) : screenH;
+            int baseY = dialog.getWindow() == null ? -shadow : dialog.getWindow().getAttributes().y;
+            int maxH;
+            if (panelMode && limit > 0) {
+                int topPx = baseY + shadow + (statusBarHidden ? 0 : statusBarHeightPx());
+                maxH = Math.max(Ui.dp(this, 170), maxBottom - topPx);
+            } else {
+                maxH = expandDialogHeightPx();
             }
-        });
+            int savedH = clampInt(Ui.dp(this, savedDp), Ui.dp(this, 250),
+                    Math.max(Ui.dp(this, 250), maxH));
+            int maxY = maxBottom - savedH - shadow - statusBarHeightPx();
+            int targetY = panelMode
+                    ? Math.max(-shadow, Math.min(baseY, maxY))
+                    : Math.max(expandedTopLimitY(shadow), Math.min(baseY, maxY));
+            applyQuickPanelFrame(dialog, savedH, targetY, shadow);
+            applyQuickPanelSurfaceAlpha(root);
+            applyQuickPanelCompactUi(root, top, sv, qpToggleRow, savedH);
+        }
         final android.view.Window qw = dialog.getWindow();
         // 快面板不支持拖动布局：位置由「默认位置 + 记忆偏移」固定决定
         // 部分 ROM 会在首帧后把系统对话框的窗口底板重铺回不透明：这里再压一次窗口背景并重刷，
@@ -28206,11 +28197,6 @@ public class FreezeListActivity extends BaseActivity {
             applyQuickPanelSurfaceAlpha(root);
             applyQuickPanelSurfaceAlpha(dialog);
         });
-        // 兜底仅在首帧判定为「装得下」时保留：异步卡预估万一偏小、数据回来仍超出时补一次。
-        // 首帧已展开的不再挂，避免重复 performClick 造成二次跳变。
-        if (!panelMode && !qpOpenExpanded) {
-            qpToggleRow.postDelayed(qpAutoExpandIfClipped, 1100);
-        }
     }
 
     private void rebuildQuickPanelContent() {
@@ -28908,6 +28894,7 @@ public class FreezeListActivity extends BaseActivity {
                 ilp.rightMargin = Ui.dp(this, 10);
                 row.addView(icon, ilp);
                 TextView name = Ui.text(this, labelFor(entry.pkg), 13, Ui.TEXT_PRIMARY, false);
+        name.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
                 name.setSingleLine(true);
                 name.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 row.addView(name, new LinearLayout.LayoutParams(
@@ -30471,6 +30458,7 @@ public class FreezeListActivity extends BaseActivity {
                 ImageView icon = new ImageView(FreezeListActivity.this);
                 row.addView(icon, new LinearLayout.LayoutParams(iconPx, iconPx));
                 TextView name = Ui.text(FreezeListActivity.this, "", 14, Ui.TEXT_PRIMARY, false);
+        name.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
                 name.setSingleLine(true);
                 name.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
@@ -31029,6 +31017,7 @@ public class FreezeListActivity extends BaseActivity {
             if (hasLog) {
                 android.widget.ScrollView sv = new android.widget.ScrollView(this);
                 TextView tv = Ui.text(this, body.trim(), 11, Ui.TEXT_SECONDARY, false);
+                tv.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
                 tv.setLineSpacing(Ui.dp(this, 2), 1f);
                 sv.addView(tv, new android.widget.FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -31802,6 +31791,7 @@ public class FreezeListActivity extends BaseActivity {
         card.addView(version);
 
         TextView developer = Ui.text(this, "酷安@大火", 12, Ui.TEXT_SECONDARY, false);
+        developer.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
         developer.setGravity(Gravity.CENTER);
         developer.setPadding(0, Ui.dp(this, 4), 0, 0);
         // 2026-12-08 用户要求：颜色不变，点击跳转酷安个人主页
@@ -31811,12 +31801,14 @@ public class FreezeListActivity extends BaseActivity {
         TextView intro = Ui.text(this,
                 "集百家之长，合凚之美\n做最人性化的应用管控工具",
                 13, Ui.TEXT_PRIMARY, true);
+        intro.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
         intro.setGravity(Gravity.CENTER);
         intro.setLineSpacing(Ui.dp(this, 4), 1f);
         intro.setPadding(0, Ui.dp(this, 4), 0, 0);
         card.addView(intro);
 
         TextView featureTitle = Ui.text(this, "【使用须知】", 12, Ui.TEXT_SECONDARY, true);
+        featureTitle.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
         featureTitle.setTextColor(Ui.wpPrimary(this));
         featureTitle.setPadding(0, Ui.dp(this, 16), 0, 0);
         card.addView(featureTitle);
@@ -31886,6 +31878,7 @@ public class FreezeListActivity extends BaseActivity {
                     gm.start(), gm.end(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         TextView features = Ui.text(this, feats, 12, Ui.TEXT_SECONDARY, false);
+        features.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
         features.setLineSpacing(Ui.dp(this, 5), 1f);
         features.setPadding(0, Ui.dp(this, 8), 0, 0);
         card.addView(features);
@@ -31941,6 +31934,7 @@ public class FreezeListActivity extends BaseActivity {
                     versions.start(), versions.end(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         TextView content = Ui.text(this, log, 12, Ui.TEXT_SECONDARY, false);
+        content.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
         content.setLineSpacing(Ui.dp(this, 5), 1f);
         content.setPadding(0, Ui.dp(this, 12), 0, 0);
         card.addView(content);
@@ -32201,6 +32195,7 @@ public class FreezeListActivity extends BaseActivity {
         card.addView(title);
 
         TextView subtitle = Ui.text(this, "愿你每一天都如你所愿", 12, Ui.TEXT_SECONDARY, false);
+        subtitle.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
         subtitle.setGravity(Gravity.CENTER);
         subtitle.setPadding(0, Ui.dp(this, 6), 0, 0);
         card.addView(subtitle);
@@ -32281,6 +32276,7 @@ public class FreezeListActivity extends BaseActivity {
     /** 致谢卡片里的小节：小节标题 + 浅底药丸行（左侧名单，右侧可带金额）。 */
     private void addThanksSection(LinearLayout card, String heading, String[][] rows) {
         TextView h = Ui.text(this, heading, 12, Ui.TEXT_SECONDARY, true);
+        h.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
         h.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 8));
         card.addView(h);
         for (String[] row : rows) {
@@ -32297,10 +32293,12 @@ public class FreezeListActivity extends BaseActivity {
             line.setBackground(bg);
 
             TextView name = Ui.text(this, row[0], 13, Ui.TEXT_PRIMARY, false);
+            name.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
             line.addView(name, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             if (row.length > 1 && row[1] != null) {
                 TextView amount = Ui.text(this, row[1], 12, Ui.primary(this), true);
+                amount.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
                 line.addView(amount);
             }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -35221,28 +35219,31 @@ public class FreezeListActivity extends BaseActivity {
                 enforceDialogBottomLimit(layoutDialog, bottomBarTopPx(), layoutShadowPad));
     }
 
-    /** 未展开高度（px）：半屏用本次调短的值（默认最大值）；全屏按记忆值，未存过 520dp。 */
+    /** 未展开高度（px）：半屏本次调短值优先，其次读取记忆值；全屏按记忆值，未存过 520dp。 */
     private int openDialogHeightPx() {
         int maxDp = openSliderMaxDp();
-        if (panelMode) {
-            int dp = panelOpenHeightDp >= 0 ? panelOpenHeightDp : maxDp;
-            dp = clampInt(dp, 0, maxDp);
-            return clampInt(Ui.dp(this, dp), Ui.dp(this, 170), Ui.dp(this, maxDp));
-        }
-        // -1 表示从未调过；0 是合法值（高度按下限 170dp 落地）
         int saved = prefs().getInt(lk(KEY_LAYOUT_OPEN_H), -1);
-        int dp = clampInt(saved >= 0 ? saved : LAYOUT_OPEN_MAX_DP, 0, maxDp);
+        int dp;
+        if (panelMode) {
+            dp = panelOpenHeightDp >= 0 ? panelOpenHeightDp : (saved >= 0 ? saved : maxDp);
+        } else {
+            dp = saved >= 0 ? saved : LAYOUT_OPEN_MAX_DP;
+        }
+        dp = clampInt(dp, 0, maxDp);
         return clampInt(Ui.dp(this, dp), Ui.dp(this, 170), Ui.dp(this, maxDp));
     }
 
-    /** 未展开范围滑块当前值（dp）：半屏本次调短过的值，否则最大值；全屏按记忆值。 */
+    /** 未展开范围滑块当前值（dp）：半屏本次调短值优先，其次读取记忆值；全屏按记忆值。 */
     private int openSliderDp() {
-        if (panelMode) {
-            int maxDp = openSliderMaxDp();
-            return panelOpenHeightDp >= 0 ? clampInt(panelOpenHeightDp, 0, maxDp) : maxDp;
-        }
+        int maxDp = openSliderMaxDp();
         int saved = prefs().getInt(lk(KEY_LAYOUT_OPEN_H), -1);
-        return clampInt(saved >= 0 ? saved : openSliderMaxDp(), 0, openSliderMaxDp());
+        int dp;
+        if (panelMode && panelOpenHeightDp >= 0) {
+            dp = panelOpenHeightDp;
+        } else {
+            dp = saved >= 0 ? saved : maxDp;
+        }
+        return clampInt(dp, 0, maxDp);
     }
 
     /** 未展开范围滑块最大值（dp）：半屏以「不侵入半屏」的可用高度为上限，全屏 520dp。 */
@@ -37883,7 +37884,11 @@ public class FreezeListActivity extends BaseActivity {
     private void bindPrivilegeTitle(TextView view) {
         final Runnable[] refresh = new Runnable[1];
         refresh[0] = () -> {
-            view.setText("（当前权限：" + privilegeValue() + "）");
+            if (com.jin.freeze.core.LangManager.isEnglish(this)) {
+                view.setText(" (Permission: " + privilegeValueEn() + ")");
+            } else {
+                view.setText("（当前权限：" + privilegeValue() + "）");
+            }
             // 权限刷新时同步刷新「默认」风格副标题后缀（Root / Shizuku / Dhizuku）
             updateDianzangSubtitle();
         };
@@ -37948,6 +37953,22 @@ public class FreezeListActivity extends BaseActivity {
             return "Dhizuku";
         }
         return "未激活";
+    }
+
+    private String privilegeValueEn() {
+        String raw = privilegeValue();
+        if ("检测中".equals(raw)) {
+            return "Checking";
+        }
+        if ("未激活".equals(raw)) {
+            return "Inactive";
+        }
+        if ("LSPosed，仍需Root权限".equals(raw)) {
+            return "LSPosed (Root required)";
+        }
+        raw = raw.replace("（未授权）", " (not authorized)");
+        raw = raw.replace("自选·", "").replace("、", " + ");
+        return raw;
     }
 
     /** 执行模式里的当前授权：只显示真正在用的权限，不把 LSPosed 拼进值里；顶部权限段仍走 {@link #privilegeValue()}。 */

@@ -133,8 +133,16 @@ public final class SuspendCli {
             } else if (type == boolean.class) {
                 call[i] = suspended;
             } else if (type == int.class) {
-                // 9 参：…, flags(0), suspender, suspendingUserId, targetUserId
-                call[i] = types.length >= 9 && i == 5 ? 0 : userId;
+                if (types.length >= 9) {
+                    // 9 参：flags=0；suspendingUserId 是暂停方所在用户（shell 恒为 0）
+                    if (i == 5 || i == 7) {
+                        call[i] = 0;
+                    } else {
+                        call[i] = userId;
+                    }
+                } else {
+                    call[i] = userId;
+                }
             } else if (SUSPEND_DIALOG_INFO.equals(type.getName())) {
                 call[i] = info;
             } else if (type == String.class) {
@@ -143,7 +151,29 @@ public final class SuspendCli {
                 call[i] = null;
             }
         }
-        method.invoke(pm, call);
+        Object result = method.invoke(pm, call);
+        if (result instanceof String[] && ((String[]) result).length > 0) {
+            throw new IllegalStateException("rejected:" + ((String[]) result)[0]);
+        }
+        // 撤销暂停时，suspender 不一致系统不会抛异常也不会放进 rejected，
+        // 必须查真值；否则 CLI 会误报 OK，调用方以为解冻成功却仍被系统拦下。
+        if (!suspended) {
+            Boolean still = isStillSuspended(pm, pkg, userId);
+            if (Boolean.TRUE.equals(still)) {
+                throw new IllegalStateException("still suspended");
+            }
+        }
+    }
+
+    private static Boolean isStillSuspended(Object pm, String pkg, int userId) {
+        try {
+            Method m = Class.forName("android.content.pm.IPackageManager")
+                    .getMethod("isPackageSuspendedForUser", String.class, int.class);
+            Object r = m.invoke(pm, pkg, userId);
+            return r instanceof Boolean ? (Boolean) r : null;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static void fail(String why) {

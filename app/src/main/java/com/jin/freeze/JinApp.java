@@ -3,6 +3,7 @@ package com.jin.freeze;
 import android.app.Activity;
 import android.app.Application;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Bundle;
 
 import com.jin.freeze.core.AuthMode;
@@ -45,6 +46,7 @@ public class JinApp extends Application {
         super.onCreate();
         // 「主题模式」先于任何界面创建下发，避免冷启动先按系统深浅画一帧再跳色
         ThemeMode.apply(this);
+        com.jin.freeze.core.LangManager.init(this);
         LiquidClock.init(this);
         AuthMode.init(this);
         PrivShell.init(this);
@@ -52,6 +54,18 @@ public class JinApp extends Application {
         // 否则 authorized() 会因 appCtx==null 误判未授权，Shizuku 通道直接退化。
         ShizukuGate.installed(this);
         RelayConfig.sync(this);
+        // ACTION_PACKAGE_REPLACED 是隐式广播：进程活着时用动态接收器接，进程被杀后靠周期 Job 巡检
+        try {
+            IntentFilter pkgFilter = new IntentFilter(Intent.ACTION_PACKAGE_REPLACED);
+            pkgFilter.addDataScheme("package");
+            androidx.core.content.ContextCompat.registerReceiver(this,
+                    new com.jin.freeze.core.PackageUpdateReceiver(), pkgFilter,
+                    androidx.core.content.ContextCompat.RECEIVER_EXPORTED);
+            if (com.jin.freeze.core.PackageUpdateReceiver.isEnabled(this)) {
+                com.jin.freeze.core.PackageUpdateReceiver.scheduleJob(this);
+            }
+        } catch (Throwable ignored) {
+        }
         ShortcutSync.publish(this);
         // 旧版自身快捷方式记的是「显式指向落地壳」的 Intent，桌面会按应用打开动画播一遍。
         // 这里在后台把它们就地换成隐式 Intent（位置、图标、名字都不动），用户不用重建图标。

@@ -126,7 +126,7 @@
             android:paddingStart="12dp">
 
             <TextView
-                android:id="@+id/filter_user"
+                android:id="@+id/filter_all"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_btn_blue_soft"
@@ -134,8 +134,23 @@
                 android:paddingTop="7dp"
                 android:paddingRight="16dp"
                 android:paddingBottom="7dp"
-                android:text="用户应用"
+                android:text="全部应用"
                 android:textColor="@color/tab_selected_text"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/filter_user"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_btn_white"
+                android:paddingLeft="16dp"
+                android:paddingTop="7dp"
+                android:paddingRight="16dp"
+                android:paddingBottom="7dp"
+                android:text="用户应用"
+                android:textColor="@color/blue"
                 android:textSize="13sp"
                 android:textStyle="bold" />
 

@@ -124,6 +124,7 @@ public class AppFreezeActivity extends BaseActivity {
 
     private LinearLayout grid;
     private EditText search;
+    private TextView filterAll;
     private TextView filterUser;
     private TextView filterSystem;
     private TextView stateAll;
@@ -153,7 +154,8 @@ public class AppFreezeActivity extends BaseActivity {
     private TextView freezeBtn;
     private TextView unfreezeBtn;
 
-    private boolean showSystem;
+    /** 当前应用筛选：0=全部应用、1=用户应用、2=系统应用。 */
+    private int filterMode = 1;
     private boolean root;
     private boolean loaded;
     private boolean loading;
@@ -222,6 +224,7 @@ public class AppFreezeActivity extends BaseActivity {
         search = findViewById(R.id.search);
         // 光标只在键盘弹出时显示
         bindCursorToIme(search);
+        filterAll = findViewById(R.id.filter_all);
         filterUser = findViewById(R.id.filter_user);
         filterSystem = findViewById(R.id.filter_system);
         stateAll = findViewById(R.id.state_all);
@@ -253,10 +256,11 @@ public class AppFreezeActivity extends BaseActivity {
         freezeBtn = findViewById(R.id.btn_freeze);
         unfreezeBtn = findViewById(R.id.btn_unfreeze);
 
-        filterUser.setOnClickListener(v -> switchFilter(false));
-        filterSystem.setOnClickListener(v -> switchFilter(true));
-        // 选择页跟着发起时的标签走：从「系统应用」点添加就停在系统应用
-        switchFilter(pickMode && getIntent().getBooleanExtra(EXTRA_PICK_SYSTEM, false));
+        filterAll.setOnClickListener(v -> switchFilter(0));
+        filterUser.setOnClickListener(v -> switchFilter(1));
+        filterSystem.setOnClickListener(v -> switchFilter(2));
+        // 选择应用页默认进入「全部应用」（不再是用户应用/系统应用二分）
+        switchFilter(pickMode ? 0 : 1);
         stateAll.setOnClickListener(v -> switchStateFilter(0));
         stateFrozen.setOnClickListener(v -> switchStateFilter(1));
         stateUnfrozen.setOnClickListener(v -> switchStateFilter(2));
@@ -1125,13 +1129,19 @@ public class AppFreezeActivity extends BaseActivity {
         return PillStyle.glassBg(this, selected, Math.round(radiusPx));
     }
 
-    private void switchFilter(boolean system) {
-        showSystem = system;
-        filterUser.setBackground(filterPillBg(!system));
-        filterUser.setTextColor(pillTextColor(!system));
-        filterSystem.setBackground(filterPillBg(system));
-        filterSystem.setTextColor(pillTextColor(system));
-        sysHintRow.setVisibility(system && !prefs().getBoolean(KEY_SYS_HINT_HIDDEN, false)
+    private void switchFilter(int mode) {
+        filterMode = mode;
+        TextView[] views = {filterAll, filterUser, filterSystem};
+        for (int i = 0; i < views.length; i++) {
+            if (views[i] == null) {
+                continue;
+            }
+            boolean on = i == filterMode;
+            views[i].setBackground(filterPillBg(on));
+            views[i].setTextColor(pillTextColor(on));
+        }
+        sysHintRow.setVisibility(filterMode == 2
+                && !prefs().getBoolean(KEY_SYS_HINT_HIDDEN, false)
                 ? View.VISIBLE : View.GONE);
         // 只切换标签 + 重绘：冻结状态不会因为换标签而变，没必要再跑一次 pm 真值查询
         //（之前这里每次都 refreshFrozen → 一次 shell 查询 + 二次重绘，切标签明显卡顿）
@@ -1142,7 +1152,8 @@ public class AppFreezeActivity extends BaseActivity {
         if (sysHintRow == null) {
             return;
         }
-        sysHintRow.setVisibility(showSystem && !prefs().getBoolean(KEY_SYS_HINT_HIDDEN, false)
+        sysHintRow.setVisibility(filterMode == 2
+                && !prefs().getBoolean(KEY_SYS_HINT_HIDDEN, false)
                 ? View.VISIBLE : View.GONE);
     }
 
@@ -1236,7 +1247,10 @@ public class AppFreezeActivity extends BaseActivity {
         String q = query.toLowerCase(Locale.ROOT);
         List<App> shown = new ArrayList<>();
         for (App a : all) {
-            if (a.system != showSystem) {
+            if (filterMode == 1 && a.system) {
+                continue;
+            }
+            if (filterMode == 2 && !a.system) {
                 continue;
             }
             // 冻结状态筛选与当前标签叠加：全部=当前标签下的全部，不跨标签合并
@@ -1271,7 +1285,7 @@ public class AppFreezeActivity extends BaseActivity {
             } else if (stateFilter == 4) {
                 grid.addView(emptyText("当前标签下没有未添加的应用"));
             } else {
-                grid.addView(emptyText(pickMode && !showSystem
+                grid.addView(emptyText(pickMode && filterMode == 1
                         ? "名单里的应用也会显示，长按可移除列表并解冻"
                         : "没有匹配的应用"));
             }
@@ -1412,6 +1426,7 @@ public class AppFreezeActivity extends BaseActivity {
 
         // 图标下方一行应用名：居中、单行、超长省略；雪花与名称同一行居中，短名称时也贴着文字
         TextView name = Ui.text(this, protectedLabel(a), 11, Ui.TEXT_PRIMARY, false);
+        name.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
         name.setGravity(Gravity.CENTER);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1491,6 +1506,7 @@ public class AppFreezeActivity extends BaseActivity {
         textsLp.leftMargin = Ui.dp(this, 12);
 
         TextView name = Ui.text(this, protectedLabel(a), 14, Ui.TEXT_PRIMARY, false);
+        name.setTag(com.jin.freeze.core.LangManager.SKIP_TAG);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(name, new LinearLayout.LayoutParams(

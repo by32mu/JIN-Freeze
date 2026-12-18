@@ -419,17 +419,47 @@ final class JinFreeze {
                 setState(pkg, userId, PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
             }
             // 保留桌面图标（suspend 冻结）时还要把挂起状态解除，否则启动仍会被系统拦下。
-            // 优先走 system_server 内部的 PackageManagerInternal（不受 suspender 包名限制），
-            // 拿不到再按可能的暂停方逐个走 binder（JinLite=shell、Shizuku=com.android.shell、CLI=root）。
-            if (!unfreezeViaInternal(pkg, userId)) {
-                for (String caller : new String[]{"root", "com.android.shell", SELF_PKG}) {
+            // 优先走 system_server 内部的 PackageManagerInternal，但它不会返回是否真的摘掉了暂停，
+            // 旧实现只看「没抛异常」就放行，结果暂停记录还在，首次点桌面图标仍被系统拦下，
+            // 后台任务晚点才撤掉，第二次点才好。这里按系统真值复核，没清掉就按候选 suspender
+            // （shell / 凚 / root）逐个用 binder 再撤，直到 isPackageSuspendedForUser 为 false。
+            unfreezeViaInternal(pkg, userId);
+            Boolean still = isSuspendedExact(pkg, userId);
+            if (still == null) {
+                still = isSuspendedNow(pkg, userId);
+            }
+            if (still) {
+                for (String caller : new String[]{"com.android.shell", SELF_PKG, "root"}) {
                     setSuspended(pkg, userId, false, caller);
+                    Boolean left = isSuspendedExact(pkg, userId);
+                    if (left == null) {
+                        left = isSuspendedNow(pkg, userId);
+                    }
+                    if (!left) {
+                        break;
+                    }
                 }
             }
             return true;
         } catch (Throwable t) {
             android.util.Log.w("JinSwipeFreeze", "DoL 解冻失败 " + pkg + ": " + t);
             return false;
+        }
+    }
+
+    /** 直接向系统查暂停真值；方法不存在或调用失败返回 null。 */
+    private static Boolean isSuspendedExact(String pkg, int userId) {
+        Object manager = packageManager();
+        if (manager == null) {
+            return null;
+        }
+        try {
+            Method m = manager.getClass().getMethod(
+                    "isPackageSuspendedForUser", String.class, int.class);
+            Object r = m.invoke(manager, pkg, userId);
+            return r instanceof Boolean ? (Boolean) r : null;
+        } catch (Throwable t) {
+            return null;
         }
     }
 

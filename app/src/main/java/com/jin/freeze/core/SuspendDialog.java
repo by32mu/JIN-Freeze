@@ -49,6 +49,8 @@ public final class SuspendDialog {
     private static final String METHOD = "setPackagesSuspendedAsUser";
     private static final String CLS_INFO = "android.content.pm.SuspendDialogInfo";
     private static final String CLS_BUILDER = CLS_INFO + "$Builder";
+    /** 暂停记录统一挂在 shell 名下：pm unsuspend / shell 身份的 Shizuku 都能撤销。 */
+    private static final String CALLER = "com.android.shell";
 
     /** 隐藏 API 豁免只做一次。 */
     private static volatile Boolean exempted;
@@ -110,8 +112,10 @@ public final class SuspendDialog {
                 return false;
             }
             int userId = Process.myUid() / 100000;
-            // 以 root 身份运行的 Shizuku 用本应用包名，shell 身份必须报 com.android.shell
-            String caller = Shizuku.getUid() == 0 ? c.getPackageName() : "com.android.shell";
+            // 不能因为 Shizuku 以 root 运行就改成凚的包名：
+            // 之后用 shell 身份的 pm unsuspend / Shizuku 撤不掉，点列表就报「本机不允许取消暂停」。
+            // root 调用方不受 suspender 包名校验限制，统一写 shell 即可。
+            String caller = CALLER;
             boolean newSignature = target.getParameterTypes().length >= 9;
             Object[] args = newSignature
                     // Android 15+：…, dialogInfo, flags, suspendingPackage, suspendingUserId, targetUserId
@@ -128,6 +132,82 @@ public final class SuspendDialog {
             Log.w("JinPm", "suspend with dialog failed: " + cause);
             return false;
         }
+    }
+
+    /**
+     * 通过 Shizuku binder 直接撤销暂停，并按系统真值复核。
+     * 兼容旧版本错误写在 com.jin.freeze / root 名下的暂停记录：
+     * 逐个候选 suspender 尝试，只有 isPackageSuspendedForUser 变成 false 才算成功。
+     */
+    public static boolean unsuspend(Context c, String pkg, int userId) {
+        if (c == null || pkg == null || !available()) {
+            return false;
+        }
+        try {
+            exemptHiddenApi();
+            IBinder service = SystemServiceHelper.getSystemService("package");
+            if (service == null) {
+                return false;
+            }
+            Object pm = Class.forName(STUB)
+                    .getMethod("asInterface", IBinder.class)
+                    .invoke(null, new ShizukuBinderWrapper(service));
+            Method target = null;
+            Method isSuspended = null;
+            for (Method m : Class.forName(DESC).getMethods()) {
+                if (METHOD.equals(m.getName())) {
+                    target = m;
+                } else if ("isPackageSuspendedForUser".equals(m.getName())
+                        && m.getParameterTypes().length == 2) {
+                    isSuspended = m;
+                }
+            }
+            if (target == null) {
+                return false;
+            }
+            Class<?>[] types = target.getParameterTypes();
+            String[] candidates = new String[]{CALLER, c.getPackageName(), "root"};
+            for (String caller : candidates) {
+                try {
+                    Object[] args = new Object[types.length];
+                    for (int i = 0; i < types.length; i++) {
+                        Class<?> type = types[i];
+                        if (type == String[].class) {
+                            args[i] = new String[]{pkg};
+                        } else if (type == boolean.class) {
+                            args[i] = Boolean.FALSE;
+                        } else if (type == int.class) {
+                            if (types.length >= 9) {
+                                // flags=0；suspendingUserId 是暂停方所在用户（shell 恒为 0）
+                                args[i] = i == 5 || i == 7 ? 0 : userId;
+                            } else {
+                                args[i] = userId;
+                            }
+                        } else if (type == String.class) {
+                            args[i] = caller;
+                        } else {
+                            args[i] = null;
+                        }
+                    }
+                    Object rejected = target.invoke(pm, args);
+                    if (rejected instanceof String[] && ((String[]) rejected).length > 0) {
+                        continue;
+                    }
+                    if (isSuspended == null) {
+                        return true;
+                    }
+                    Object still = isSuspended.invoke(pm, pkg, userId);
+                    if (Boolean.FALSE.equals(still)) {
+                        return true;
+                    }
+                } catch (Throwable ignored) {
+                    // 当前 caller 不被系统接受（如 shell 身份报凚包名会被 SecurityException 拒绝）
+                }
+            }
+        } catch (Throwable t) {
+            Log.w("JinPm", "unsuspend via dialog channel failed: " + t);
+        }
+        return false;
     }
 
     /** 出问题时能看出是「Shizuku 没连上」还是「权限没给」。 */

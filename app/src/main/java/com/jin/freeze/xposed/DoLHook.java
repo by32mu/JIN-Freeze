@@ -35,7 +35,7 @@ final class DoLHook {
      */
     private static final long ENABLE_SETTLE_MS = 50L;
     /** 清 suspend 标记后等后台解暂停收尾的最长时间；超时也放行，避免卡 system_server 主线程。 */
-    private static final long UNSUSPEND_WAIT_MS = 250L;
+    private static final long UNSUSPEND_WAIT_MS = 450L;
     /**
      * 启用后重解析的重试次数与间隔。真机实测：pm enable 之后立刻 resolve-activity
      * 常常仍然返回 No activity found，隔几十毫秒才恢复，所以一次失败不能直接放行。

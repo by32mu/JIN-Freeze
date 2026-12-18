@@ -1444,9 +1444,9 @@ public class JinLiteService extends IJinLite.Stub {
      * 9 参：…, info, flags, suspendingPackage, suspendingUserId, targetUserId）。
      */
     private void setSuspended(String pkg, int userId, boolean suspended) {
-        // 本服务以 shell(2000) 或 root(0) 运行；root 用本应用包名，shell 必须报 com.android.shell
-        String caller = android.os.Process.myUid() == 0 ? SELF_PKG : "com.android.shell";
-        setSuspendedAs(pkg, userId, suspended, caller);
+        // 统一记在 com.android.shell 名下：即使服务以 root(0) 运行，之后切回 Shizuku(shell)
+        // 或 pm unsuspend 也能直接撤销；写成凚包名会让 shell 通道无法解除暂停。
+        setSuspendedAs(pkg, userId, suspended, "com.android.shell");
     }
 
     private void setSuspendedAs(String pkg, int userId, boolean suspended, String caller) {

@@ -106,7 +106,11 @@ public final class JinToast {
         row.addView(logo, new LinearLayout.LayoutParams(side, side));
 
         TextView tv = new TextView(app);
-        tv.setText(text);
+        CharSequence shown = text;
+        if (com.jin.freeze.core.LangManager.isEnglish(app) && text != null) {
+            shown = com.jin.freeze.core.LangManager.tr(text.toString());
+        }
+        tv.setText(shown);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         tv.setTextColor(TipStyle.text(app));
         // 叠层显示时没有系统 Toast 那层宽度限制，这里自己限一下，避免长句顶到屏幕边

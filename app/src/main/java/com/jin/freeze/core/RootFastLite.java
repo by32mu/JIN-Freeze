@@ -30,6 +30,8 @@ public final class RootFastLite {
     private static final String KEY_SWIPE = "root_fast_swipe_enabled";
     private static final String KEY_LOCK = "root_fast_lock_enabled";
     private static final String KEY_BG = "root_fast_bg_enabled";
+    /** 列表页在前台时临时保活 Root 守护，保证点击暂停/冻结应用的极速解冻通道可用。 */
+    private static volatile boolean foregroundKeepAlive = false;
 
     private RootFastLite() {
     }
@@ -68,6 +70,30 @@ public final class RootFastLite {
         }
         sp.edit().putBoolean(key, legacyValue).apply();
         return legacyValue;
+    }
+
+    /**
+     * 列表在前台时临时保活 root 守护（退出列表后仍按原规则在没有后台功能时停下，避免常驻耗电）。
+     * RootFlash（手动或自动判定为 Root）才有意义。
+     */
+    public static void setForegroundKeepAlive(Context context, final boolean on) {
+        if (context == null) {
+            return;
+        }
+        final Context app = context.getApplicationContext();
+        if (on) {
+            String mode = AuthMode.get(app);
+            boolean useRootFast = AuthMode.ROOT_FAST.equals(mode)
+                    || (AuthMode.AUTO.equals(mode) && PrivShell.rootLike());
+            if (!useRootFast) {
+                return;
+            }
+            foregroundKeepAlive = true;
+            syncAsync(app);
+        } else if (foregroundKeepAlive) {
+            foregroundKeepAlive = false;
+            syncAsync(app);
+        }
     }
 
     /** 异步把当前计划/配置推给 root 守护并确保它在跑（可在主线程调用）。 */
@@ -142,7 +168,7 @@ public final class RootFastLite {
                     + " | base64 -d > " + CONFIG, 8);
             // 只要还有任一 RootFlash 功能开着（计划任务 / 划卡 / 锁屏 / 回后台 / 免解中转），守护就必须常驻：
             // 划卡、锁屏、回后台、免解中转不依赖计划任务，不能因为「没有启用的计划」就把守护停掉。
-            if (!rootPlans && !swipeOn && !lockOn && !bgOn && !relayOn) {
+            if (!rootPlans && !swipeOn && !lockOn && !bgOn && !relayOn && !foregroundKeepAlive) {
                 stopBlocking();
                 return true;
             }

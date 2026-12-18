@@ -479,6 +479,12 @@ public final class SuspendSupport {
         if (dhizukuOnly()) {
             return DhizukuGate.unsuspend(appCtx, pkg);
         }
+        // Shizuku 直接走 binder 撤销并核对真值，避免再 spawn pm 进程；
+        // 旧记录挂在 com.jin.freeze/root 名下时也会逐个候选 suspender 试。
+        if (PrivShell.mode() == PrivShell.Mode.SHIZUKU && appCtx != null
+                && SuspendDialog.unsuspend(appCtx, pkg, userId)) {
+            return new PrivShell.Result(0, "", false);
+        }
         PrivShell.Result r = PrivShell.exec("pm unsuspend --user 0 " + pkg, 20);
         if (r.out == null || !r.out.contains("new suspended state: true")) {
             return r;
@@ -507,8 +513,16 @@ public final class SuspendSupport {
                 return dr;
             }
         }
+        // Shizuku 模式优先直接 binder 撤销：毫秒级且带真值复核；
+        // 不能像 root 那样只跑一次 shell CLI 就信 JIN_SUSPEND_OK（suspender 不一致时实际没撤掉）。
         if (userId == 0 && !dhizukuOnly() && !AuthMode.isDhizuku(appCtx)
-                && PrivShell.rootLike() && appCtx != null) {
+                && PrivShell.mode() == PrivShell.Mode.SHIZUKU && appCtx != null
+                && SuspendDialog.unsuspend(appCtx, pkg, userId)) {
+            return new PrivShell.Result(0, "", false);
+        }
+        if (userId == 0 && !dhizukuOnly() && !AuthMode.isDhizuku(appCtx)
+                && PrivShell.mode() == PrivShell.Mode.ROOT && PrivShell.rootLike()
+                && appCtx != null) {
             PrivShell.Result r = PrivShell.exec(cliCommand(appCtx, pkg, "", "u",
                     "com.android.shell", userId), 20);
             if (r != null && r.code == 0 && r.out != null && r.out.contains("JIN_SUSPEND_OK")) {
@@ -527,7 +541,16 @@ public final class SuspendSupport {
     }
 
     public static boolean clearForeignSuspension(String pkg, int userId) {
-        if (appCtx == null || !PrivShell.rootLike()) {
+        if (appCtx == null) {
+            return false;
+        }
+        // Shizuku（包括 shell 身份）也能通过 binder 撤销自己或其他可撤销的暂停记录，
+        // 不再只有 root 模式才能兜底。
+        if (PrivShell.mode() == PrivShell.Mode.SHIZUKU
+                && SuspendDialog.unsuspend(appCtx, pkg, userId)) {
+            return true;
+        }
+        if (!PrivShell.rootLike()) {
             return false;
         }
         return rootUnsuspend(appCtx, pkg, userId);

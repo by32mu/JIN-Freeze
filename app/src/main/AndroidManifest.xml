@@ -372,6 +372,13 @@
             android:name=".ui.PinResultReceiver"
             android:exported="false" />
 
+        <!-- 应用更新后重新压制：Android 8+ 的 PACKAGE_REPLACED 是隐式广播，
+             清单接收不到，改由进程内动态接收器 + 周期 JobService + 打开时兜底检查 -->
+        <service
+            android:name=".core.RefreezeJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+
         <!-- 计划任务（App 通道 Root/Shizuku）：自家 AlarmManager 到点投递 -->
         <receiver
             android:name=".core.ScheduleReceiver"
