@@ -235,6 +235,28 @@ public final class ShortcutPin {
      * 仍会返回它（isEnabled=false），所以列表页据此区分「可以原地恢复」和
      * 「图标已被删掉、得重新添加」。
      */
+    /** 是否有一条仍然启用、当前就在桌面的快捷方式（停用置灰的不算，需重新发起固定）。 */
+    private static boolean hasEnabledPinned(Context c, String shortcutId) {
+        if (c == null || shortcutId == null || shortcutId.isEmpty()
+                || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return false;
+        }
+        try {
+            android.content.pm.ShortcutManager sm =
+                    c.getSystemService(android.content.pm.ShortcutManager.class);
+            if (sm == null) {
+                return false;
+            }
+            for (android.content.pm.ShortcutInfo si : sm.getPinnedShortcuts()) {
+                if (si != null && shortcutId.equals(si.getId()) && si.isEnabled()) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     public static boolean hasPinned(Context c, String shortcutId) {
         if (c == null || shortcutId == null || shortcutId.isEmpty()
                 || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -342,12 +364,24 @@ public final class ShortcutPin {
         Set<String> pinned = pinnedPackages(c);
         PackageManager pm = c.getPackageManager();
         for (String key : pkgs) {
-            if (key == null || key.isEmpty() || pinned.contains(key)) {
+            if (key == null || key.isEmpty()) {
                 continue;
             }
             try {
                 pm.getApplicationInfo(packagePart(key), PackageManager.MATCH_DISABLED_COMPONENTS);
             } catch (Exception e) {
+                continue;
+            }
+            String pkg = packagePart(key);
+            int userId = userIdPart(key);
+            String shortcutId = userId == 0 ? pkg : pkg + "_u" + userId;
+            if (pinned.contains(key) && hasEnabledPinned(c, shortcutId)) {
+                // 已在桌面的图标不重新弹固定确认，但要把列表里的重命名/新图标同步过去，
+                // 否则「重命名后添加到桌面」看到的仍是旧名字。
+                Intent intent = new Intent(ACTION_LAUNCH)
+                        .putExtra(KEY_PACKAGE, userId == 0 ? pkg : pkg + "@" + userId);
+                updatePinnedBitmap(c, shortcutId, resolveLabel(c, key, null),
+                        appIcon(c, pkg, null), intent);
                 continue;
             }
             if (!QUEUE.contains(key)) {
@@ -409,8 +443,18 @@ public final class ShortcutPin {
         final String launchKey = userId == 0 ? pkg : pkg + "@" + userId;
         Intent intent = new Intent(ACTION_LAUNCH).putExtra(KEY_PACKAGE, launchKey);
         Bitmap bmp = appIcon(ctx, pkg, icon);
-        CharSequence label = name == null || name.length() == 0
-                ? fallbackLabel(ctx, key) : name;
+        CharSequence label = resolveLabel(ctx, key, name);
+        // 这个应用已经固定在桌面：直接原地更新名称/图标，避免系统把旧图标当成已存在
+        // 不刷新文案。重命名后再点「添加到桌面」走这里，桌面图标立刻跟着改名。
+        if (hasEnabledPinned(ctx, shortcutId)
+                && updatePinnedBitmap(ctx, shortcutId, label, bmp, intent)) {
+            if (token != null) {
+                onPinResult(token);
+            } else {
+                JinToast.show(ctx, "已更新桌面快捷方式");
+            }
+            return;
+        }
         pinRaw(ctx, shortcutId, label, bmp, intent, token);
     }
 
@@ -540,6 +584,24 @@ public final class ShortcutPin {
     private static CharSequence fallbackLabel(Context c, String key) {
         String custom = customName(c, key);
         return custom.isEmpty() ? appLabel(c, packagePart(key)) : custom;
+    }
+
+    /**
+     * 快捷方式名称统一口径：列表里重命名过的永远优先，其次用调用方给的名称，
+     * 最后才回退系统应用名。分身沿用重命名后的原名，不额外拼「(双开)」。
+     */
+    private static CharSequence resolveLabel(Context c, String key, CharSequence name) {
+        String custom = customName(c, key);
+        if (custom.isEmpty()) {
+            custom = customName(c, packagePart(key));
+        }
+        if (!custom.isEmpty()) {
+            return custom;
+        }
+        if (name != null && name.length() > 0) {
+            return name;
+        }
+        return fallbackLabel(c, key);
     }
 
     /**

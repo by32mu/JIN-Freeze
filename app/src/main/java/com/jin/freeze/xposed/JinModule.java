@@ -20,7 +20,6 @@ public final class JinModule extends XposedModule {
             BackgroundFreezeHook.install(param.getClassLoader(), kit);
             // 计划任务（定时冻结/定时解冻）：system_server 侧系统闹钟调度
             ScheduleHook.install(param.getClassLoader(), kit);
-            PreStartupHook.install(param.getClassLoader(), kit);
             DoLHook.install(param.getClassLoader(), kit);
             WakeupThawHook.install(param.getClassLoader(), kit);
             // 在桌面显示：hook 桌面查询，把冻结中的列表应用从结果里滤掉（开关在配置里）

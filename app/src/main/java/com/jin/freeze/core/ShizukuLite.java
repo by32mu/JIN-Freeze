@@ -297,7 +297,16 @@ public final class ShizukuLite {
                 } catch (Throwable ignored) {
                 }
                 s.syncProtect(FreezeProtect.chargingEnabled(app),
-                        FreezeProtect.notifyEnabled(app));
+                        FreezeProtect.notifyEnabled(app),
+                        FreezeProtect.foregroundEnabled(app));
+                try {
+                    s.syncProtectExtra(FreezeProtect.extraJson(app));
+                } catch (Throwable ignored) {
+                }
+                try {
+                    s.syncPairs(CompanionPairs.json(app));
+                } catch (Throwable ignored) {
+                }
                 try {
                     s.syncJump(SwipeFreeze.relayJumpEnabled(app));
                 } catch (Throwable ignored) {
@@ -307,6 +316,11 @@ public final class ShizukuLite {
                             new String[0],
                             FreezeListStore.keys(app).toArray(new String[0]),
                             SwipeFreeze.relayRefreezeSeconds(app));
+                } catch (Throwable ignored) {
+                }
+                try {
+                    s.syncShortcut(SwipeFreeze.liteShortcutThawEnabled(app),
+                            SwipeFreeze.liteShortcutRefreezeSeconds(app));
                 } catch (Throwable ignored) {
                 }
                 lastError = "";
@@ -325,7 +339,9 @@ public final class ShizukuLite {
                 swipeOn, lockOn, bgOn, delay, bgDelay, suspend,
                 lockUnfreeze, lockUnfreezeDelay, unfreeze);
         boolean relayOn = RelayConfig.isEnabled(app);
-        boolean on = swipeOn || lockOn || bgOn || relayOn || PlanStore.hasEnabled(app);
+        boolean on = swipeOn || lockOn || bgOn || relayOn
+                || SwipeFreeze.liteShortcutThawEnabled(app)
+                || PlanStore.hasEnabled(app);
         if (!on) {
             stopDaemon();
             return;
@@ -366,9 +382,20 @@ public final class ShizukuLite {
             root.put("suspend", suspend);
             root.put("protectCharging", FreezeProtect.chargingEnabled(app));
             root.put("protectNotify", FreezeProtect.notifyEnabled(app));
+            root.put("protectForeground", FreezeProtect.foregroundEnabled(app));
+            try {
+                root.put("protectExtra", new org.json.JSONObject(FreezeProtect.extraJson(app)));
+            } catch (Throwable ignored) {
+            }
+            try {
+                root.put("pairs", new org.json.JSONObject(CompanionPairs.json(app)));
+            } catch (Throwable ignored) {
+            }
             root.put("relayOn", RelayConfig.isEnabled(app));
             root.put("jumpOn", SwipeFreeze.relayJumpEnabled(app));
             root.put("relayRefreeze", SwipeFreeze.relayRefreezeSeconds(app));
+            root.put("shortcutOn", SwipeFreeze.liteShortcutThawEnabled(app));
+            root.put("shortcutRefreeze", SwipeFreeze.liteShortcutRefreezeSeconds(app));
             root.put("relayExceptions", new org.json.JSONArray());
             root.put("frozen", new org.json.JSONArray(FreezeListStore.keys(app)));
             // 计划任务：到点由守护进程自己执行，不依赖凚 App 进程存活
@@ -507,6 +534,61 @@ public final class ShizukuLite {
         } catch (Throwable ignored) {
         }
         return false;
+    }
+
+    /**
+     * 向前台查询当前前台信息（JSON：cur/lastReal/visible）。
+     * 优先走 UserService binder；连不上时走 app_process 守护的请求文件通道。
+     */
+    public static String foregroundInfo(Context context) {
+        IJinLite s = service;
+        if (s != null) {
+            try {
+                String out = s.foregroundInfo();
+                if (out != null && !out.isEmpty()) {
+                    return out;
+                }
+            } catch (Throwable t) {
+                lastError = String.valueOf(t);
+                service = null;
+                binding = false;
+            }
+        }
+        if (context == null) {
+            return "";
+        }
+        try {
+            Context app = context.getApplicationContext();
+            java.io.File dir = app.getExternalFilesDir(null);
+            if (dir == null || !dir.exists()) {
+                return "";
+            }
+            java.io.File req = new java.io.File(dir, "jin_lite_req");
+            java.io.File ack = new java.io.File(dir, "jin_lite_ack");
+            String nonce = Long.toString(System.nanoTime());
+            java.io.FileOutputStream out = new java.io.FileOutputStream(req, false);
+            out.write(("q|" + nonce).getBytes("UTF-8"));
+            out.flush();
+            out.close();
+            long deadline = System.currentTimeMillis() + 160L;
+            byte[] buf = new byte[2048];
+            while (System.currentTimeMillis() < deadline) {
+                if (ack.exists() && ack.length() > 0) {
+                    java.io.FileInputStream in = new java.io.FileInputStream(ack);
+                    int n = in.read(buf);
+                    in.close();
+                    if (n > 0) {
+                        String str = new String(buf, 0, n, "UTF-8");
+                        if (str.startsWith(nonce + "|")) {
+                            return str.substring(nonce.length() + 1);
+                        }
+                    }
+                }
+                Thread.sleep(3L);
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
     }
 
     /** 读服务自检信息（在 IO 线程调用）。 */

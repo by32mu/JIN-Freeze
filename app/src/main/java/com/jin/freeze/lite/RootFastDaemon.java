@@ -168,7 +168,7 @@ public final class RootFastDaemon {
         }
     }
 
-    /** 处理凚写入的极速请求：u|nonce|pkg|userId → 回执 nonce|ok 或 nonce|err:... */
+    /** 处理凚写入的极速请求：u|nonce|pkg|userId → nonce|ok；q|nonce → nonce|前台 JSON。 */
     private static void handleFastRequest(JinLiteService core, File reqFile, File ackFile) {
         try {
             if (!reqFile.exists()) {
@@ -193,6 +193,16 @@ public final class RootFastDaemon {
             String text = new String(data, 0, off, "UTF-8").trim();
             reqFile.delete();
             String[] parts = text.split("\\|");
+            if (parts.length >= 2 && "q".equals(parts[0])) {
+                String nonce = parts[1];
+                String info = core.foregroundInfo();
+                byte[] ack = (nonce + "|" + (info == null ? "" : info)).getBytes("UTF-8");
+                FileOutputStream out = new FileOutputStream(ackFile);
+                out.write(ack);
+                out.flush();
+                out.close();
+                return;
+            }
             if (parts.length < 4 || !"u".equals(parts[0])) {
                 return;
             }
@@ -260,7 +270,12 @@ public final class RootFastDaemon {
                     root.optBoolean("lockUnfreeze", false),
                     root.optInt("lockUnfreezeDelay", 0), unfreeze);
             core.syncProtect(root.optBoolean("protectCharging", false),
-                    root.optBoolean("protectNotify", false));
+                    root.optBoolean("protectNotify", false),
+                    root.optBoolean("protectForeground", false));
+            JSONObject pe = root.optJSONObject("protectExtra");
+            core.syncProtectExtra(pe == null ? "{}" : pe.toString());
+            JSONObject pairs = root.optJSONObject("pairs");
+            core.syncPairs(pairs == null ? "{}" : pairs.toString());
             JSONArray plans = root.optJSONArray("plans");
             core.syncPlans(plans == null ? "[]" : plans.toString());
             core.syncJump(root.optBoolean("jumpOn", true));
@@ -268,6 +283,9 @@ public final class RootFastDaemon {
                     readArray(root, "relayExceptions"),
                     readArray(root, "frozen"),
                     root.has("relayRefreeze") ? root.optInt("relayRefreeze", 2) : 2);
+            core.syncShortcut(root.optBoolean("shortcutOn", false),
+                    root.has("shortcutRefreeze")
+                            ? root.optInt("shortcutRefreeze", 0) : 0);
         } catch (Throwable t) {
             android.util.Log.w("JinFast", "root daemon 读配置失败: " + t);
         }

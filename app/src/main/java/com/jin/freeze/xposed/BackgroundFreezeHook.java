@@ -37,6 +37,9 @@ final class BackgroundFreezeHook {
     private static String topSource = "";
 
     private static final Map<Integer, String[]> TASK_PKGS = new HashMap<>();
+    /** 系统因崩溃 / finish 移除任务时先打标，TaskStackListener 回调里据此跳过「划卡」冻结。 */
+    private static final Map<Integer, Long> SYSTEM_REMOVED = new HashMap<>();
+    private static final long SYSTEM_REMOVED_TTL_MS = 10000L;
     /** 当前处于前台的实例键（只保留栈顶那一个）。 */
     private static final Set<String> FOREGROUND = new HashSet<>();
     private static final Map<String, Runnable> PENDING = new HashMap<>();
@@ -278,8 +281,34 @@ final class BackgroundFreezeHook {
      * 任务被划掉（最近任务里清掉、或一键清理）：
      * 后台定时名单内的应用立即处理，不依赖划卡冻结开关。
      */
+    /** 系统移除任务（崩溃、Activity finish、清栈等非用户划卡）：标记后跳过一次划卡冻结。 */
+    static void markSystemRemoved(int taskId) {
+        if (taskId <= 0) {
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        synchronized (SYSTEM_REMOVED) {
+            if (SYSTEM_REMOVED.size() > 32) {
+                SYSTEM_REMOVED.entrySet().removeIf(e -> now - e.getValue() > SYSTEM_REMOVED_TTL_MS);
+            }
+            SYSTEM_REMOVED.put(taskId, now);
+        }
+    }
+
+    private static boolean consumeSystemRemoved(int taskId) {
+        Long at;
+        synchronized (SYSTEM_REMOVED) {
+            at = SYSTEM_REMOVED.remove(taskId);
+        }
+        return at != null && android.os.SystemClock.elapsedRealtime() - at <= SYSTEM_REMOVED_TTL_MS;
+    }
+
     private static void onTaskSwiped(int taskId, String hintPkg, int hintUser) {
         if (inactive()) {
+            return;
+        }
+        if (consumeSystemRemoved(taskId)) {
+            TASK_PKGS.remove(taskId);
             return;
         }
         String[] entry = TASK_PKGS.remove(taskId);
@@ -543,6 +572,11 @@ final class BackgroundFreezeHook {
     static String foregroundPkg() {
         String key = currentTopKey();
         return key == null ? null : pkgOf(key);
+    }
+
+    /** 当前栈顶实例键（pkg 或 pkg@user）；供计划冻结跳过前台应用。 */
+    static String foregroundKey() {
+        return currentTopKey();
     }
 
     private static int userOf(String key) {

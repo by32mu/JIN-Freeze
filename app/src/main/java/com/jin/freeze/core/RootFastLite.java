@@ -151,6 +151,15 @@ public final class RootFastLite {
             root.put("suspend", suspend);
             root.put("protectCharging", FreezeProtect.chargingEnabled(app));
             root.put("protectNotify", FreezeProtect.notifyEnabled(app));
+            root.put("protectForeground", FreezeProtect.foregroundEnabled(app));
+            try {
+                root.put("protectExtra", new JSONObject(FreezeProtect.extraJson(app)));
+            } catch (Throwable ignored) {
+            }
+            try {
+                root.put("pairs", new JSONObject(CompanionPairs.json(app)));
+            } catch (Throwable ignored) {
+            }
             // 免解中转：常驻进程侧按前台任务预解冻显式跳转目标（拼多多 → 支付宝支付页）
             boolean relayOn = RelayConfig.isEnabled(app);
             Set<String> relayExceptions = java.util.Collections.emptySet();
@@ -158,6 +167,8 @@ public final class RootFastLite {
             root.put("relayOn", relayOn);
             root.put("jumpOn", SwipeFreeze.relayJumpEnabled(app));
             root.put("relayRefreeze", SwipeFreeze.relayRefreezeSeconds(app));
+            root.put("shortcutOn", SwipeFreeze.liteShortcutThawEnabled(app));
+            root.put("shortcutRefreeze", SwipeFreeze.liteShortcutRefreezeSeconds(app));
             root.put("relayExceptions", new JSONArray(relayExceptions));
             root.put("frozen", new JSONArray(frozen));
             // 定时任务互斥：LSPosed 模块在线且带计划调度时，计划由 LSPosed 执行，
@@ -176,7 +187,8 @@ public final class RootFastLite {
                     root.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
             // 只要还有任一 RootFlash 功能开着（计划任务 / 划卡 / 锁屏 / 回后台 / 免解中转），守护就必须常驻：
             // 划卡、锁屏、回后台、免解中转不依赖计划任务，不能因为「没有启用的计划」就把守护停掉。
-            boolean needDaemon = rootPlans || swipeOn || lockOn || bgOn || relayOn || foregroundKeepAlive;
+            boolean needDaemon = rootPlans || swipeOn || lockOn || bgOn || relayOn
+                    || SwipeFreeze.liteShortcutThawEnabled(app) || foregroundKeepAlive;
             if (!needDaemon) {
                 if (!sDaemonStopped) {
                     stopBlocking();
@@ -374,6 +386,50 @@ public final class RootFastLite {
             return ShizukuLite.fastUnfreeze(context, pkg, userId);
         }
         return false;
+    }
+
+    /**
+     * 向前台查询当前前台信息（JSON：cur/lastReal/visible）。
+     * RootFlash 走 root 守护的文件请求（q|nonce），不需要额外 su；失败返回空串。
+     */
+    public static String requestForegroundInfo(Context context) {
+        if (context == null) {
+            return "";
+        }
+        try {
+            String mode = AuthMode.get(context);
+            if (AuthMode.SHIZUKU.equals(mode) || AuthMode.DHIZUKU.equals(mode)
+                    || AuthMode.ROOT.equals(mode)) {
+                return "";
+            }
+            java.io.File dir = context.getApplicationContext().getFilesDir();
+            java.io.File req = new java.io.File(dir, "jin_fast_req");
+            java.io.File ack = new java.io.File(dir, "jin_fast_ack");
+            String nonce = Long.toString(System.nanoTime());
+            byte[] payload = ("q|" + nonce).getBytes("UTF-8");
+            java.io.FileOutputStream out = new java.io.FileOutputStream(req);
+            out.write(payload);
+            out.flush();
+            out.close();
+            long deadline = System.currentTimeMillis() + 180L;
+            byte[] buf = new byte[2048];
+            while (System.currentTimeMillis() < deadline) {
+                if (ack.exists() && ack.length() > 0) {
+                    java.io.FileInputStream in = new java.io.FileInputStream(ack);
+                    int n = in.read(buf);
+                    in.close();
+                    if (n > 0) {
+                        String s = new String(buf, 0, n, "UTF-8");
+                        if (s.startsWith(nonce + "|")) {
+                            return s.substring(nonce.length() + 1);
+                        }
+                    }
+                }
+                Thread.sleep(4L);
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
     }
 
     private static android.content.SharedPreferences prefs(Context c) {

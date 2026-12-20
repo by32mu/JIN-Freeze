@@ -51,9 +51,7 @@ public final class SwipeFreeze {
     public static final String KEY_BG_DELAY = "bg_freeze_delay_seconds";
     /** 应用回后台定时冻结自己的标签过滤。 */
     public static final String KEY_BG_TAGS = "bg_freeze_tags";
-    /** 消除启动白底（HyperOS 4 专属，默认关）：模块把系统预启动动画的白/黑底板透明化。 */
-    public static final String KEY_NO_LAUNCH_BG = "no_launch_bg";
-    /** 静默打开置灰图标：真正取消暂停后静默打开，回后台也不再自动暂停，默认关。 */
+        /** 静默打开置灰图标：真正取消暂停后静默打开，回后台也不再自动暂停，默认关。 */
     public static final String KEY_SILENT_OPEN = "silent_open_enabled";
     /** 网页免解链启动：网页/链接等任意来源启动冻结应用时自动解冻放行（DoL 全局开关）。 */
     public static final String KEY_LINK_THAW = "link_thaw_enabled";
@@ -74,6 +72,10 @@ public final class SwipeFreeze {
      */
     public static final String KEY_SHORTCUT_REFREEZE = "shortcut_refreeze_seconds";
     public static final int SHORTCUT_REFREEZE_DEFAULT = 0;
+    /** RootFlash / Shizuku 的快捷方式免解打开（仅凚创建的中转快捷方式 / 磁贴）。 */
+    public static final String KEY_LITE_SHORTCUT_THAW = "lite_shortcut_thaw_enabled";
+    /** RootFlash / Shizuku 快捷方式打开后的自动回冻延时：-1 / 0 / 1-300 秒。 */
+    public static final String KEY_LITE_SHORTCUT_REFREEZE = "lite_shortcut_refreeze_seconds";
     /** 冻结方式：保留桌面图标（转暂停）。划卡/锁屏也必须跟着用 suspend，否则直接停用会让图标消失。 */
     public static final String KEY_KEEP_ICON = "keep_launcher_icon";
     /** 在桌面显示：关闭后冻结中的列表应用从桌面查询里滤掉（LSPosed hook 桌面）。 */
@@ -98,8 +100,6 @@ public final class SwipeFreeze {
     /** 设置页探测 LSPosed 模块是否在线：发 ping，模块在 system_server 回 pong */
     public static final String ACTION_STATUS_PING = "com.jin.freeze.action.STATUS_PING";
     public static final String ACTION_STATUS_PONG = "com.jin.freeze.action.STATUS_PONG";
-    /** pong 里的附加项：模块已把系统预启动动画的白/黑底板透明化，页面不用再套冷启动遮罩。 */
-    public static final String EXTRA_PRESTARTUP_FIXED = "prestartup_fixed";
     /** ping 里的附加项：请求模块清掉该应用的解冻计数（「忽略且重新测算」）。 */
     public static final String EXTRA_THAW_CLEAR_KEY = "thaw_clear_key";
     public static final String KEY_PKGS = "pkgs";
@@ -233,15 +233,6 @@ public final class SwipeFreeze {
         prefs(context).edit().putStringSet(KEY_BG_TAGS, new HashSet<>(ids)).apply();
     }
 
-    /** 消除启动白底：默认关，关闭时完全按系统默认的启动动画走。 */
-    public static boolean noLaunchBg(Context context) {
-        return prefs(context).getBoolean(KEY_NO_LAUNCH_BG, false);
-    }
-
-    public static void setNoLaunchBg(Context context, boolean on) {
-        prefs(context).edit().putBoolean(KEY_NO_LAUNCH_BG, on).apply();
-    }
-
     /** 静默打开置灰图标：默认关。 */
     public static boolean silentOpenEnabled(Context context) {
         return prefs(context).getBoolean(KEY_SILENT_OPEN, false);
@@ -291,10 +282,7 @@ public final class SwipeFreeze {
             if (jumpThawEnabled(context)) {
                 backup.put(KEY_JUMP_THAW, true);
             }
-            if (noLaunchBg(context)) {
-                backup.put(KEY_NO_LAUNCH_BG, true);
-            }
-            if (ShizukuLite.enabled(context)) {
+                        if (ShizukuLite.enabled(context)) {
                 backup.put(ShizukuLite.KEY_SWIPE, true);
             }
             if (ShizukuLite.lockEnabled(context)) {
@@ -318,7 +306,6 @@ public final class SwipeFreeze {
                 .putBoolean(KEY_SILENT_OPEN, false)
                 .putBoolean(KEY_LINK_THAW, false)
                 .putBoolean(KEY_JUMP_THAW, false)
-                .putBoolean(KEY_NO_LAUNCH_BG, false)
                 .apply();
         ShizukuLite.setEnabled(context, false);
         ShizukuLite.setLockEnabled(context, false);
@@ -360,10 +347,7 @@ public final class SwipeFreeze {
             if (backup.has(KEY_JUMP_THAW)) {
                 ed.putBoolean(KEY_JUMP_THAW, backup.getBoolean(KEY_JUMP_THAW));
             }
-            if (backup.has(KEY_NO_LAUNCH_BG)) {
-                ed.putBoolean(KEY_NO_LAUNCH_BG, backup.getBoolean(KEY_NO_LAUNCH_BG));
-            }
-            if (backup.has(ShizukuLite.KEY_SWIPE)) {
+                        if (backup.has(ShizukuLite.KEY_SWIPE)) {
                 ShizukuLite.setEnabled(context, backup.getBoolean(ShizukuLite.KEY_SWIPE));
                 szChanged = true;
             }
@@ -460,6 +444,43 @@ public final class SwipeFreeze {
 
     public static void setShortcutRefreezeSeconds(Context context, int seconds) {
         prefs(context).edit().putInt(KEY_SHORTCUT_REFREEZE, clampRefreeze(seconds)).apply();
+    }
+
+    /** RootFlash / Shizuku 快捷方式免解打开：仅凚创建的快捷方式 / 磁贴，默认关。 */
+    public static boolean liteShortcutThawEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_LITE_SHORTCUT_THAW, false);
+    }
+
+    public static void setLiteShortcutThawEnabled(Context context, boolean on) {
+        prefs(context).edit().putBoolean(KEY_LITE_SHORTCUT_THAW, on).apply();
+    }
+
+    /** RootFlash / Shizuku 快捷方式回冻延时：默认立即（0），-1 不回冻，1-300 秒。 */
+    public static int liteShortcutRefreezeSeconds(Context context) {
+        return clampRefreeze(prefs(context).getInt(
+                KEY_LITE_SHORTCUT_REFREEZE, SHORTCUT_REFREEZE_DEFAULT));
+    }
+
+    public static void setLiteShortcutRefreezeSeconds(Context context, int seconds) {
+        prefs(context).edit().putInt(KEY_LITE_SHORTCUT_REFREEZE, clampRefreeze(seconds)).apply();
+    }
+
+    /**
+     * 通知 RootFlash / Shizuku 常驻进程：某个冻结应用刚由凚的快捷方式 / 磁贴中转解冻并启动，
+     * 交给它按「快捷方式回冻」延时托管；目标退到后台后再自动回冻。
+     */
+    public static void notifyShortcutThawed(Context context, String pkg) {
+        if (pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        String safe = pkg.replaceAll("[^A-Za-z0-9._@-]", "");
+        if (safe.isEmpty()) {
+            return;
+        }
+        // root 模式两条路径都能写；Shizuku 模式只能写 /data/local/tmp，写失败静默忽略。
+        PrivShell.exec("mkdir -p /data/system/jin_fast /data/local/tmp/jin_lite 2>/dev/null; "
+                + "(echo " + safe + " > /data/system/jin_fast/shortcut_req) 2>/dev/null; "
+                + "(echo " + safe + " > /data/local/tmp/jin_lite/shortcut_req) 2>/dev/null", 5);
     }
 
     /** 保留桌面图标（转暂停）：划卡/锁屏冻结也要走 suspend，与列表的冻结方式保持一致。 */
@@ -720,9 +741,7 @@ public final class SwipeFreeze {
             // 应用回后台定时冻结（测试）：退到后台后按秒数暂停
             root.put("bg_enabled", bgFreezeEnabled(context));
             root.put("bg_delay", bgDelaySeconds(context));
-            // 消除启动白底：hook 侧在图标启动时读，关掉就完全走系统默认
-            root.put("no_launch_bg", noLaunchBg(context));
-            // 活体解冻：hook 侧拦截 startActivity，点图标先把冻结应用解冻再放行
+                        // 活体解冻：hook 侧拦截 startActivity，点图标先把冻结应用解冻再放行
             // 静默打开置灰图标：真正取消暂停后静默打开
             root.put("silent_open", silentOpenEnabled(context));
             // 网页免解链启动：任意来源启动冻结应用先解冻再放行（DoL 全局开关）
@@ -747,6 +766,17 @@ public final class SwipeFreeze {
             // 冻结保护：充电中 / 有通知时不冻结，hook 侧在每次冻结前同步判断
             root.put("protect_charging", FreezeProtect.chargingEnabled(context));
             root.put("protect_notify", FreezeProtect.notifyEnabled(context));
+            root.put("protect_foreground", FreezeProtect.foregroundEnabled(context));
+            root.put("protect_visible", FreezeProtect.visibleEnabled(context));
+            root.put("protect_music", FreezeProtect.musicEnabled(context));
+            root.put("protect_call", FreezeProtect.callEnabled(context));
+            root.put("protect_ringtone", FreezeProtect.ringtoneEnabled(context));
+            root.put("protect_recording", FreezeProtect.recordingEnabled(context));
+            root.put("protect_camera", FreezeProtect.cameraEnabled(context));
+            root.put("protect_vpn", FreezeProtect.vpnEnabled(context));
+            root.put("protect_accessibility", FreezeProtect.accessibilityEnabled(context));
+            root.put("protect_ime", FreezeProtect.imeEnabled(context));
+            root.put("protect_autofill", FreezeProtect.autofillEnabled(context));
             // 在桌面显示：hook 侧据此把冻结中的列表应用从桌面查询里滤掉
             root.put("launcher_show", launcherShowEnabled(context));
             // 用户标记隐藏的实例键：划卡/锁屏遇到它们改走「隐藏」，不再做冻结。

@@ -4,6 +4,7 @@ import android.app.ActivityManager;
 import android.app.TaskStackListener;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.IBinder;
@@ -15,6 +16,7 @@ import java.io.File;
 import java.io.FileReader;
 import java.lang.reflect.Method;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -96,12 +98,27 @@ public class JinLiteService extends IJinLite.Stub {
     private final Map<String, Long> relayWakeStart =
             Collections.synchronizedMap(new LinkedHashMap<>());
     private volatile String relayForegroundPkg = "";
+    /** 快捷方式免解打开（RootFlash / Shizuku）：凚快捷方式 / 磁贴解冻后托管回冻。 */
+    private static final String SHORTCUT_REQ_TMP = "/data/local/tmp/jin_lite/shortcut_req";
+    private static final String SHORTCUT_REQ_ROOT = "/data/system/jin_fast/shortcut_req";
+    private volatile boolean shortcutEnabled;
+    private volatile int shortcutRefreezeSeconds = 0;
+    private final Set<String> shortcutThawed = Collections.synchronizedSet(new HashSet<>());
+    private final Set<String> shortcutSeenForeground =
+            Collections.synchronizedSet(new HashSet<>());
+    private final Map<String, Runnable> pendingShortcutRefreeze =
+            Collections.synchronizedMap(new LinkedHashMap<>());
+    private final Map<String, Long> shortcutWakeStart =
+            Collections.synchronizedMap(new LinkedHashMap<>());
+    private volatile String shortcutForegroundPkg = "";
     private final Runnable relayReqPoll = new Runnable() {
         @Override
         public void run() {
             try {
                 drainRelayRequest(new File(RELAY_REQ_TMP));
                 drainRelayRequest(new File(RELAY_REQ_ROOT));
+                drainShortcutRequest(new File(SHORTCUT_REQ_TMP));
+                drainShortcutRequest(new File(SHORTCUT_REQ_ROOT));
             } catch (Throwable ignored) {
             }
             handler.postDelayed(this, 500L);
@@ -109,11 +126,40 @@ public class JinLiteService extends IJinLite.Stub {
     };
     /** 用户标记为隐藏的实例键：划卡/锁屏不冻结它们（隐藏与冻结相互独立）。 */
     private volatile Set<String> hiddenPkgs = Collections.emptySet();
-    /** 冻结保护：充电中 / 有通知时跳过本次冻结。 */
+    /** 冻结保护：充电中 / 有通知 / 正在前台时跳过本次冻结。 */
     private volatile boolean protectCharging;
     private volatile boolean protectNotify;
+    private volatile boolean protectForeground;
+    private volatile boolean protectVisible;
+    private volatile boolean protectMusic;
+    private volatile boolean protectCall;
+    private volatile boolean protectRingtone;
+    private volatile boolean protectRecording;
+    private volatile boolean protectCamera;
+    private volatile boolean protectVpn;
+    private volatile boolean protectAccessibility;
+    private volatile boolean protectIme;
+    private volatile boolean protectAutofill;
+    private volatile long extraAt;
+    private volatile int extraMask;
+    private volatile Map<String, String> extraCache = Collections.emptyMap();
     private volatile long notifAt;
     private volatile Set<String> notifPkgs = Collections.emptySet();
+
+    /** 统一前台状态：当前焦点任务键、最后一个真实应用键（凚在前台时保留）、可见应用键。 */
+    private volatile String fgKey = "";
+    private volatile String lastRealKey = "";
+    private volatile String lastPairMainKey = "";
+    private final java.util.concurrent.atomic.AtomicInteger fgResolveGen =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private final ExecutorService fgIo = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "jin-lite-fg");
+        t.setDaemon(true);
+        return t;
+    });
+    /** 主副应用关联：主实例键 → 副实例键列表。 */
+    private volatile Map<String, java.util.List<String>> companionPairs = Collections.emptyMap();
+    private volatile Set<String> shellPkgCache;
 
     /** 退到后台的实例键 → 待执行的定时冻结（同一实例只排一个）。 */
     private final Map<String, Runnable> pendingBg =
@@ -400,6 +446,12 @@ public class JinLiteService extends IJinLite.Stub {
             return;
         }
         io.execute(() -> {
+            final Set<String> fgSkip = (p.freeze && protectForeground)
+                    ? foregroundSkipKeysNow() : Collections.emptySet();
+            final Set<String> visSkip = (p.freeze && protectVisible)
+                    ? visibleWindowKeysNow() : Collections.emptySet();
+            final Map<String, String> extraProtect = (p.freeze && anyExtraProtect())
+                    ? extraReasonsNow() : Collections.emptyMap();
             for (String key : targets) {
                 int userId = userId(key);
                 String pkg = packagePart(key);
@@ -411,6 +463,19 @@ public class JinLiteService extends IJinLite.Stub {
                     continue;
                 }
                 if (p.freeze) {
+                    if (isForegroundSkip(fgSkip, key, pkg)) {
+                        lastEvent = "保护:前台跳过 " + key;
+                        continue;
+                    }
+                    if (isForegroundSkip(visSkip, key, pkg)) {
+                        lastEvent = "保护:窗口可见跳过 " + key;
+                        continue;
+                    }
+                    String extraReason = extraProtect.get(pkg);
+                    if (extraReason != null) {
+                        lastEvent = "保护:" + extraReason + "跳过 " + key;
+                        continue;
+                    }
                     if (alreadyFrozen(pkg, userId)) {
                         lastEvent = "计划:已冻结跳过 " + key;
                         continue;
@@ -547,6 +612,15 @@ public class JinLiteService extends IJinLite.Stub {
                 : Math.min(300, refreezeSeconds);
         this.relayExceptions = toSet(relayExceptions);
         this.relayFrozen = toSet(frozenPkgs);
+        java.util.List<String> staleShortcut;
+        synchronized (shortcutThawed) {
+            staleShortcut = new java.util.ArrayList<>(shortcutThawed);
+        }
+        for (String p : staleShortcut) {
+            if (!shortcutTargetListed(p)) {
+                cleanupShortcutTarget(p);
+            }
+        }
         // 被移出冻结名单的目标不再托管
         synchronized (relayThawed) {
             java.util.Iterator<String> it = relayThawed.iterator();
@@ -650,6 +724,258 @@ public class JinLiteService extends IJinLite.Stub {
                 onRelayForeground(top);
             }
         });
+    }
+
+    // ---------------- 快捷方式免解打开（RootFlash / Shizuku） ----------------
+
+    @Override
+    public void syncShortcut(boolean enabled, int refreezeSeconds) {
+        int oldDelay = this.shortcutRefreezeSeconds;
+        this.shortcutEnabled = enabled;
+        this.shortcutRefreezeSeconds = refreezeSeconds < 0 ? -1
+                : Math.min(300, refreezeSeconds);
+        java.util.List<String> staleShortcut;
+        synchronized (shortcutThawed) {
+            staleShortcut = new java.util.ArrayList<>(shortcutThawed);
+        }
+        for (String p : staleShortcut) {
+            if (!shortcutTargetAllowed(p)) {
+                cleanupShortcutTarget(p);
+            }
+        }
+        if (!enabled) {
+            cancelAllShortcutRefreeze();
+            synchronized (shortcutThawed) {
+                shortcutThawed.clear();
+                shortcutSeenForeground.clear();
+                shortcutWakeStart.clear();
+            }
+            lastEvent = "shortcut:关闭托管";
+            return;
+        }
+        handler.post(() -> {
+            String top = currentTopPackage();
+            if (top != null && !top.isEmpty()) {
+                shortcutForegroundPkg = top;
+            }
+            java.util.List<String> snap;
+            synchronized (shortcutThawed) {
+                snap = new java.util.ArrayList<>(shortcutThawed);
+            }
+            for (String t : snap) {
+                if (shortcutKeepForeground(t, shortcutForegroundPkg)) {
+                    if (shortcutForegroundPkg.equals(t)) {
+                        shortcutSeenForeground.add(t);
+                    }
+                    cancelShortcutRefreeze(t);
+                } else if (oldDelay != shortcutRefreezeSeconds
+                        || !pendingShortcutRefreeze.containsKey(t)) {
+                    scheduleShortcutRefreeze(t);
+                }
+            }
+        });
+    }
+
+    private boolean shortcutTargetListed(String pkg) {
+        return relayFrozen.contains(pkg) || relayFrozen.contains(pkg + "@0");
+    }
+
+    private boolean shortcutTargetAllowed(String pkg) {
+        return shortcutEnabled && shortcutTargetListed(pkg)
+                && !whitelist.contains(pkg);
+    }
+
+    private boolean shortcutKeepForeground(String target, String front) {
+        return target != null && target.equals(front);
+    }
+
+    private void cancelShortcutRefreeze(String pkg) {
+        Runnable old = pendingShortcutRefreeze.remove(pkg);
+        if (old != null) {
+            handler.removeCallbacks(old);
+        }
+    }
+
+    private void cancelAllShortcutRefreeze() {
+        synchronized (pendingShortcutRefreeze) {
+            for (Runnable r : pendingShortcutRefreeze.values()) {
+                handler.removeCallbacks(r);
+            }
+            pendingShortcutRefreeze.clear();
+        }
+    }
+
+    private void markShortcutWake(String pkg) {
+        shortcutWakeStart.put(pkg, SystemClock.uptimeMillis());
+    }
+
+    private void onShortcutForeground(String pkg) {
+        if (!shortcutEnabled || pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        shortcutForegroundPkg = pkg;
+        java.util.List<String> snap;
+        synchronized (shortcutThawed) {
+            snap = new java.util.ArrayList<>(shortcutThawed);
+        }
+        for (String target : snap) {
+            if (!shortcutThawed.contains(target)) {
+                continue;
+            }
+            if (shortcutKeepForeground(target, pkg)) {
+                shortcutSeenForeground.add(target);
+                cancelShortcutRefreeze(target);
+            } else if (!pendingShortcutRefreeze.containsKey(target)) {
+                scheduleShortcutRefreeze(target);
+            }
+        }
+    }
+
+    private void drainShortcutRequest(File file) {
+        if (file == null || !file.exists()) {
+            return;
+        }
+        java.util.List<String> pkgs = new java.util.ArrayList<>();
+        try (BufferedReader br = new BufferedReader(new FileReader(file))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                line = line.trim();
+                if (!line.isEmpty()) {
+                    pkgs.add(line);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+        } catch (Throwable ignored) {
+        }
+        for (String p : pkgs) {
+            noteShortcutThawed(p);
+        }
+    }
+
+    private void noteShortcutThawed(final String pkg) {
+        if (pkg == null || pkg.isEmpty() || !shortcutEnabled
+                || !shortcutTargetAllowed(pkg)) {
+            return;
+        }
+        shortcutThawed.add(pkg);
+        markShortcutWake(pkg);
+        lastEvent = "shortcut:登记 " + pkg;
+        handler.post(() -> {
+            String top = currentTopPackage();
+            if (top != null && !top.isEmpty()) {
+                shortcutForegroundPkg = top;
+            }
+            if (shortcutKeepForeground(pkg, shortcutForegroundPkg)) {
+                shortcutSeenForeground.add(pkg);
+                cancelShortcutRefreeze(pkg);
+            } else if (!pendingShortcutRefreeze.containsKey(pkg)) {
+                scheduleShortcutRefreeze(pkg);
+            }
+        });
+    }
+
+    private void scheduleShortcutRefreeze(final String pkg, long overrideDelayMs) {
+        if (!shortcutThawed.contains(pkg)) {
+            return;
+        }
+        int delaySec = shortcutRefreezeSeconds;
+        if (delaySec < 0 && overrideDelayMs < 0) {
+            cancelShortcutRefreeze(pkg);
+            return;
+        }
+        cancelShortcutRefreeze(pkg);
+        final boolean immediate = delaySec == 0;
+        long waitMs = overrideDelayMs >= 0
+                ? overrideDelayMs
+                : (immediate ? RELAY_TIMER_POLL_MS : delaySec * 1000L);
+        final Runnable task = new Runnable() {
+            @Override
+            public void run() {
+                pendingShortcutRefreeze.remove(pkg);
+                if (!shortcutThawed.contains(pkg)) {
+                    return;
+                }
+                if (!shortcutEnabled) {
+                    cleanupShortcutTarget(pkg);
+                    return;
+                }
+                String front = shortcutForegroundPkg;
+                if (front == null || front.isEmpty()) {
+                    String top = currentTopPackage();
+                    if (top != null) {
+                        front = top;
+                        shortcutForegroundPkg = top;
+                    }
+                }
+                if (front == null || front.isEmpty()) {
+                    scheduleShortcutRefreeze(pkg, RELAY_UNKNOWN_RETRY_MS);
+                    return;
+                }
+                if (shortcutKeepForeground(pkg, front)) {
+                    shortcutSeenForeground.add(pkg);
+                    scheduleShortcutRefreeze(pkg,
+                            immediate ? RELAY_TIMER_POLL_MS : RELAY_FOREGROUND_RETRY_MS);
+                    return;
+                }
+                if (immediate && !shortcutSeenForeground.contains(pkg)) {
+                    Long start = shortcutWakeStart.get(pkg);
+                    long now = SystemClock.uptimeMillis();
+                    if (start != null && now - start < RELAY_LAUNCH_GRACE_MS) {
+                        scheduleShortcutRefreeze(pkg, RELAY_TIMER_POLL_MS);
+                        return;
+                    }
+                }
+                refreezeShortcutTarget(pkg);
+            }
+        };
+        pendingShortcutRefreeze.put(pkg, task);
+        handler.postDelayed(task, waitMs);
+    }
+
+    private void scheduleShortcutRefreeze(String pkg) {
+        scheduleShortcutRefreeze(pkg, -1L);
+    }
+
+    private void refreezeShortcutTarget(final String pkg) {
+        if (pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        io.execute(() -> {
+            try {
+                if (shortcutEnabled && shortcutKeepForeground(pkg, shortcutForegroundPkg)) {
+                    return;
+                }
+                if (alreadyFrozen(pkg, 0)) {
+                    cleanupShortcutTarget(pkg);
+                    return;
+                }
+                if (!shortcutTargetListed(pkg)) {
+                    cleanupShortcutTarget(pkg);
+                    return;
+                }
+                if (useSuspend) {
+                    setSuspended(pkg, 0, true);
+                } else {
+                    setEnabled(pkg, 0, false);
+                }
+                forceStop(pkg, 0);
+                cleanupShortcutTarget(pkg);
+                lastEvent = "shortcut:回冻 " + pkg;
+            } catch (Throwable t) {
+                lastEvent = "shortcut:回冻失败 " + t;
+            }
+        });
+    }
+
+    private void cleanupShortcutTarget(String pkg) {
+        shortcutThawed.remove(pkg);
+        shortcutSeenForeground.remove(pkg);
+        shortcutWakeStart.remove(pkg);
+        cancelShortcutRefreeze(pkg);
     }
 
     /** 当前这种情况下目标应保持解冻：目标自己在前台；支付宝由拼多多支付页拉起时也算。 */
@@ -944,13 +1270,204 @@ public class JinLiteService extends IJinLite.Stub {
                 + ";relay=" + relayEnabled + "/" + relayThawed.size()
                 + "/" + relayRefreezeSeconds
                 + ";delay=" + lockDelaySeconds + ";bgDelay=" + bgDelaySeconds
+                + ";fg=" + fgKey + ";lastReal=" + lastRealKey
+                + ";fgProtect=" + protectForeground
+                + ";pairs=" + companionPairs.size()
                 + ";last=" + lastEvent;
     }
 
     @Override
-    public void syncProtect(boolean blockCharging, boolean blockNotify) {
+    public void syncProtect(boolean blockCharging, boolean blockNotify, boolean blockForeground) {
         this.protectCharging = blockCharging;
         this.protectNotify = blockNotify;
+        this.protectForeground = blockForeground;
+    }
+
+    @Override
+    public void syncProtectExtra(String json) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(json == null ? "{}" : json);
+            this.protectVisible = o.optBoolean("protectVisible", false);
+            this.protectMusic = o.optBoolean("protectMusic", false);
+            this.protectCall = o.optBoolean("protectCall", false);
+            this.protectRingtone = o.optBoolean("protectRingtone", false);
+            this.protectRecording = o.optBoolean("protectRecording", false);
+            this.protectCamera = o.optBoolean("protectCamera", false);
+            this.protectVpn = o.optBoolean("protectVpn", false);
+            this.protectAccessibility = o.optBoolean("protectAccessibility", false);
+            this.protectIme = o.optBoolean("protectIme", false);
+            this.protectAutofill = o.optBoolean("protectAutofill", false);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private boolean anyExtraProtect() {
+        return protectVisible || protectMusic || protectCall || protectRingtone
+                || protectRecording || protectCamera || protectVpn
+                || protectAccessibility || protectIme || protectAutofill;
+    }
+
+    @Override
+    public void syncPairs(String pairsJson) {
+        Map<String, java.util.List<String>> map = new LinkedHashMap<>();
+        try {
+            if (pairsJson != null && !pairsJson.trim().isEmpty()) {
+                org.json.JSONObject root = new org.json.JSONObject(pairsJson);
+                java.util.Iterator<String> it = root.keys();
+                while (it.hasNext()) {
+                    String main = it.next();
+                    org.json.JSONArray arr = root.optJSONArray(main);
+                    if (main == null || main.isEmpty() || arr == null) {
+                        continue;
+                    }
+                    java.util.List<String> subs = new java.util.ArrayList<>();
+                    for (int i = 0; i < arr.length(); i++) {
+                        String sub = arr.optString(i, "").trim();
+                        if (!sub.isEmpty() && !subs.contains(sub)) {
+                            subs.add(sub);
+                        }
+                    }
+                    if (!subs.isEmpty()) {
+                        map.put(main, subs);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            lastEvent = "syncPairs 解析失败:" + t;
+        }
+        companionPairs = map;
+        if (lastPairMainKey != null && !lastPairMainKey.isEmpty()
+                && !map.containsKey(lastPairMainKey)) {
+            lastPairMainKey = "";
+        }
+    }
+
+    /** 守护启动晚于凚前台时 lastRealKey 还是空：按任务栈顺序找凚后面紧随的真实应用。 */
+    private String derivePreviousAppKey() {
+        try {
+            ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                java.util.List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(30);
+                if (tasks != null && !tasks.isEmpty()) {
+                    boolean sawSelf = false;
+                    boolean sawAnyPkg = false;
+                    for (ActivityManager.RunningTaskInfo info : tasks) {
+                        if (info == null) {
+                            continue;
+                        }
+                        String pkg = pkgOfTask(info);
+                        if (pkg == null) {
+                            pkg = taskPkgs.get(info.taskId);
+                        }
+                        if (pkg == null || pkg.isEmpty()) {
+                            continue;
+                        }
+                        sawAnyPkg = true;
+                        String key = keyOf(pkg, userOfTask(info));
+                        if (!sawSelf) {
+                            if (isOwnPackage(pkg)) {
+                                sawSelf = true;
+                            }
+                            continue;
+                        }
+                        if (isOwnPackage(pkg)) {
+                            continue;
+                        }
+                        if (isShellOnlyPackage(pkg)) {
+                            return "";
+                        }
+                        return key;
+                    }
+                    if (sawAnyPkg) {
+                        return "";
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // Shizuku shell 下任务组件被抹掉，解析 dumpsys 任务顺序
+        try {
+            Process p = new ProcessBuilder("sh", "-c", "dumpsys activity activities 2>/dev/null")
+                    .redirectErrorStream(true).start();
+            java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream(), "UTF-8"));
+            String line;
+            java.util.regex.Pattern pkgPat = java.util.regex.Pattern.compile(
+                    "(?:A=\\d+:|I=)([A-Za-z0-9_.]+)(?:/|[\\s}])");
+            java.util.regex.Pattern userPat = java.util.regex.Pattern.compile("\\bU=(\\d+)");
+            java.util.Set<String> seenIds = new HashSet<>();
+            boolean sawSelf = false;
+            while ((line = r.readLine()) != null) {
+                if (!line.contains("* Task{")) {
+                    continue;
+                }
+                String id = line;
+                java.util.regex.Matcher im = java.util.regex.Pattern.compile("#(\\d+)").matcher(line);
+                if (im.find()) {
+                    id = im.group(1);
+                }
+                if (!seenIds.add(id)) {
+                    continue;
+                }
+                java.util.regex.Matcher pm = pkgPat.matcher(line);
+                if (!pm.find()) {
+                    continue;
+                }
+                String pkg = pm.group(1);
+                int u = 0;
+                java.util.regex.Matcher um = userPat.matcher(line);
+                if (um.find()) {
+                    try {
+                        u = Integer.parseInt(um.group(1));
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (!sawSelf) {
+                    if (isOwnPackage(pkg)) {
+                        sawSelf = true;
+                    }
+                    continue;
+                }
+                if (isOwnPackage(pkg)) {
+                    continue;
+                }
+                r.close();
+                p.destroy();
+                if (isShellOnlyPackage(pkg)) {
+                    return "";
+                }
+                return keyOf(pkg, u);
+            }
+            r.close();
+            p.waitFor();
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    @Override
+    public String foregroundInfo() {
+        try {
+            org.json.JSONObject out = new org.json.JSONObject();
+            String cur = fgKey == null ? "" : fgKey;
+            String last = lastRealKey == null ? "" : lastRealKey;
+            if (last.isEmpty() && isOwnPackage(packagePart(cur))) {
+                last = derivePreviousAppKey();
+            }
+            out.put("cur", cur);
+            out.put("lastReal", last);
+            org.json.JSONArray vis = new org.json.JSONArray();
+            Set<String> seen = new HashSet<>();
+            for (String k : visibleTaskKeys()) {
+                if (k != null && !k.isEmpty() && seen.add(k)) {
+                    vis.put(k);
+                }
+            }
+            out.put("visible", vis);
+            return out.toString();
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     /** 当前是否充电：电池服务优先，读不到再退回 sysfs。 */
@@ -1010,6 +1527,479 @@ public class JinLiteService extends IJinLite.Stub {
         return out.contains(pkg);
     }
 
+    // ---------------- 前台跟踪 / 关联应用 / 忽略前台保护 ----------------
+
+    private Set<String> shellPkgs() {
+        Set<String> c = shellPkgCache;
+        if (c != null) {
+            return c;
+        }
+        Set<String> out = new HashSet<>();
+        out.add("com.android.systemui");
+        out.add("com.android.launcher");
+        out.add("com.android.launcher3");
+        out.add("com.miui.home");
+        out.add("com.android.settings");
+        out.add("com.android.permissioncontroller");
+        out.add("com.google.android.permissioncontroller");
+        out.add("com.android.packageinstaller");
+        out.add("com.google.android.packageinstaller");
+        out.add("com.android.intentresolver");
+        out.add("com.google.android.intentresolver");
+        out.add("com.android.documentsui");
+        out.add("com.android.phone");
+        out.add("com.android.server.telecom");
+        try {
+            if (context != null) {
+                out.addAll(com.jin.freeze.core.FreezeProtect.shellPackages(context));
+            }
+        } catch (Throwable ignored) {
+        }
+        out.remove(SELF_PKG);
+        shellPkgCache = out;
+        return out;
+    }
+
+    private boolean isOwnPackage(String pkg) {
+        return SELF_PKG.equals(pkg) || (context != null && pkg != null
+                && pkg.equals(context.getPackageName()));
+    }
+
+    private boolean isShellOnlyPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) {
+            return true;
+        }
+        if (isOwnPackage(pkg)) {
+            return false;
+        }
+        return shellPkgs().contains(pkg);
+    }
+
+    /** 统一更新前台状态；shell/桌面清空 lastRealKey，凚在前台时保留上一个真实应用。 */
+    private void updateForeground(String pkg, int userId) {
+        if (pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        String key = keyOf(pkg, userId);
+        if (isOwnPackage(pkg)) {
+            fgKey = key;
+            return;
+        }
+        if (isShellOnlyPackage(pkg)) {
+            fgKey = key;
+            // 锁屏时栈顶会先切到 SystemUI（keyguard）：保留上一个真实应用，
+            // 这样锁屏计划触发「忽略前台应用」时仍能跳过锁屏前正在用的应用。
+            // 回到桌面/其它壳页面才清空，避免把很早以前的应用当成前台。
+            if (!"com.android.systemui".equals(pkg)) {
+                lastRealKey = "";
+                lastPairMainKey = "";
+            }
+            return;
+        }
+        fgKey = key;
+        lastRealKey = key;
+        onCompanionMainForeground(key);
+    }
+
+    /** 主应用进入前台：把关联副应用里仍然冻结的实例顺手解冻。 */
+    private void onCompanionMainForeground(final String mainKey) {
+        Map<String, java.util.List<String>> pairs = companionPairs;
+        if (pairs == null || pairs.isEmpty()) {
+            lastPairMainKey = "";
+            return;
+        }
+        java.util.List<String> subs = pairs.get(mainKey);
+        if (subs == null || subs.isEmpty()) {
+            lastPairMainKey = "";
+            return;
+        }
+        if (mainKey.equals(lastPairMainKey)) {
+            return;
+        }
+        lastPairMainKey = mainKey;
+        final java.util.List<String> snap = new java.util.ArrayList<>(subs);
+        fgIo.execute(() -> {
+            for (String sub : snap) {
+                try {
+                    String pkg = packagePart(sub);
+                    int userId = userId(sub);
+                    if (pkg == null || pkg.isEmpty()) {
+                        continue;
+                    }
+                    if (!alreadyFrozen(pkg, userId)) {
+                        continue;
+                    }
+                    String r = fastUnfreeze(pkg, userId);
+                    lastEvent = "pair:解冻 " + sub + " " + r;
+                } catch (Throwable t) {
+                    lastEvent = "pair:解冻失败 " + sub + " " + t;
+                }
+            }
+        });
+    }
+
+    /** 异步兜底解析栈顶，避免在 TaskStackListener 回调里同步 fork dumpsys。 */
+    private void scheduleForegroundResolve() {
+        final int gen = fgResolveGen.incrementAndGet();
+        fgIo.execute(() -> {
+            try {
+                if (fgResolveGen.get() != gen) {
+                    return;
+                }
+                String top = currentTopPackage();
+                if (top != null && !top.isEmpty()) {
+                    String key = keyOf(top, 0);
+                    if (!isOwnPackage(top)) {
+                        lastRealKey = key;
+                    }
+                    fgKey = key;
+                    onShortcutForeground(top);
+                    if (!isOwnPackage(top) && !isShellOnlyPackage(top)) {
+                        onCompanionMainForeground(key);
+                    } else if (isShellOnlyPackage(top) && !isOwnPackage(top)
+                            && !"com.android.systemui".equals(top)) {
+                        lastRealKey = "";
+                        lastPairMainKey = "";
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    private static boolean isForegroundSkip(Set<String> fgSkip, String key, String pkg) {
+        if (fgSkip == null || fgSkip.isEmpty()) {
+            return false;
+        }
+        return fgSkip.contains(key) || (pkg != null && fgSkip.contains(pkg));
+    }
+
+    /** 当前前台保护要跳过的实例键（仅栈顶 / 最后一个真实应用）。 */
+    private Set<String> foregroundSkipKeysNow() {
+        Set<String> out = new HashSet<>();
+        String cur = fgKey == null ? "" : fgKey;
+        String curPkg = packagePart(cur);
+        if (!cur.isEmpty() && !isShellOnlyPackage(curPkg) && !isOwnPackage(curPkg)) {
+            out.add(cur);
+        } else {
+            // 凚在前台（从列表一键冻结）、或锁屏后 SystemUI/keyguard 顶到最前时，
+            // 都沿用最后一个真实应用作为「前台应用」。
+            String last = lastRealKey == null ? "" : lastRealKey;
+            if (!last.isEmpty() && !isShellOnlyPackage(packagePart(last))) {
+                out.add(last);
+            }
+        }
+        return out;
+    }
+
+    /** 当前有可见窗口的非前台任务（分屏/小窗/画中画），不含正在打开的前台应用。 */
+    private Set<String> visibleWindowKeysNow() {
+        Set<String> out = new HashSet<>();
+        Set<String> fg = foregroundSkipKeysNow();
+        for (String k : visibleTaskKeys()) {
+            if (k == null || k.isEmpty()) {
+                continue;
+            }
+            String p = packagePart(k);
+            if (isOwnPackage(p) || isShellOnlyPackage(p)) {
+                continue;
+            }
+            if (isForegroundSkip(fg, k, p)) {
+                continue;
+            }
+            out.add(k);
+        }
+        String cur = fgKey == null ? "" : fgKey;
+        String curPkg = packagePart(cur);
+        if (!cur.isEmpty() && !isShellOnlyPackage(curPkg) && !isOwnPackage(curPkg)
+                && !isForegroundSkip(fg, cur, curPkg)) {
+            out.add(cur);
+        }
+        return out;
+    }
+
+    private int extraMaskNow() {
+        int m = 0;
+        if (protectMusic) m |= 1;
+        if (protectRecording) m |= 8;
+        if (protectVpn) m |= 32;
+        if (protectAccessibility) m |= 64;
+        return m;
+    }
+
+    /** 播放音乐/通话/铃声/录音/相机/VPN/无障碍/输入法/自动填充 → 跳过原因（一次 shell，缓存 800ms）。 */
+    private Map<String, String> extraReasonsNow() {
+        int mask = extraMaskNow();
+        if (mask == 0) {
+            return Collections.emptyMap();
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        Map<String, String> cached = extraCache;
+        if (cached != null && extraMask == mask && now - extraAt < 800L) {
+            return cached;
+        }
+        Map<String, String> out = queryExtraNow(mask);
+        extraCache = out;
+        extraMask = mask;
+        extraAt = now;
+        return out;
+    }
+
+    private Map<String, String> queryExtraNow(int mask) {
+        Map<String, String> out = new LinkedHashMap<>();
+        boolean needAudio = (mask & (1 | 2 | 4 | 8)) != 0;
+        boolean needTelecom = (mask & (2 | 4)) != 0;
+        boolean needCamera = (mask & 16) != 0;
+        boolean needVpn = (mask & 32) != 0;
+        boolean needAcc = (mask & 64) != 0;
+        boolean needIme = (mask & 128) != 0;
+        boolean needAutofill = (mask & 256) != 0;
+        boolean needPs = needVpn || needAudio;
+        StringBuilder s = new StringBuilder();
+        if (needPs) {
+            s.append("echo @@PS@@; ps -A -o UID,PID,NAME 2>/dev/null; ");
+        }
+        if (needAudio) {
+            s.append("echo @@AUDIO@@; _a=$(dumpsys audio 2>/dev/null); ")
+                    .append("printf '%s\\n' \"$_a\" | sed -n '/^  players:/,/ducked players/p'; ")
+                    .append("printf '%s\\n' \"$_a\" | grep -E 'mode = MODE_|rec (start|update|stop)'; ");
+        }
+        if (needTelecom) {
+            s.append("echo @@TELECOM@@; dumpsys telecom 2>/dev/null | ")
+                    .append("sed -n '/^  mCalls:/,/^  mCallAudioManager:/p'; ");
+        }
+        if (needCamera) {
+            s.append("echo @@CAMERA@@; dumpsys media.camera 2>/dev/null | ")
+                    .append("sed -n '/Active Camera Clients:/,/Allowed user IDs/p'; ");
+        }
+        if (needVpn) {
+            s.append("echo @@VPN_ON@@; settings get secure always_on_vpn_app 2>/dev/null; ")
+                    .append("echo @@CONN@@; dumpsys connectivity 2>/dev/null | ")
+                    .append("sed -n '/Current Networks:/,/Current per-app/p'; ");
+        }
+        if (needAcc) {
+            s.append("echo @@ACC@@; dumpsys accessibility 2>/dev/null | ")
+                    .append("sed -n '/Bound services:/,/Client list info:/p'; ");
+        }
+        if (needIme) {
+            s.append("echo @@IME@@; dumpsys input_method 2>/dev/null | ")
+                    .append("grep -E 'mCurMethodId=|mCurId=|mEnabledInputMethodsStrCache='; ");
+        }
+        if (needAutofill) {
+            s.append("echo @@AUTOFILL@@; settings get secure autofill_service 2>/dev/null; ");
+        }
+        try {
+            Process p = new ProcessBuilder("sh", "-c", s.toString())
+                    .redirectErrorStream(true).start();
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream(), "UTF-8"));
+            Map<String, StringBuilder> sec = new HashMap<>();
+            String cur = "";
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.startsWith("@@") && line.endsWith("@@")) {
+                    cur = line;
+                    sec.computeIfAbsent(cur, k -> new StringBuilder());
+                    continue;
+                }
+                StringBuilder b = sec.get(cur);
+                if (b != null) {
+                    b.append(line).append('\n');
+                }
+            }
+            br.close();
+            p.waitFor();
+            com.jin.freeze.core.ProtectParse.UidLookup lookup = null;
+            if (needPs) {
+                lookup = com.jin.freeze.core.ProtectParse.mapLookup(
+                        com.jin.freeze.core.ProtectParse.parsePsUidMap(txt(sec, "@@PS@@")));
+            }
+            Set<String> phone = phonePackagesNow();
+            String audio = txt(sec, "@@AUDIO@@");
+            if ((mask & 1) != 0) {
+                for (String pk : com.jin.freeze.core.ProtectParse.musicPkgs(audio, lookup)) {
+                    out.putIfAbsent(pk, "music");
+                }
+            }
+            if ((mask & 2) != 0) {
+                for (String pk : com.jin.freeze.core.ProtectParse.callPkgs(
+                        txt(sec, "@@TELECOM@@"), audio, phone)) {
+                    out.putIfAbsent(pk, "call");
+                }
+            }
+            if ((mask & 4) != 0) {
+                for (String pk : com.jin.freeze.core.ProtectParse.ringtonePkgs(audio, lookup, phone)) {
+                    out.putIfAbsent(pk, "ringtone");
+                }
+            }
+            if ((mask & 8) != 0) {
+                for (String pk : com.jin.freeze.core.ProtectParse.recordingPkgs(audio)) {
+                    out.putIfAbsent(pk, "recording");
+                }
+            }
+            if ((mask & 16) != 0) {
+                for (String pk : com.jin.freeze.core.ProtectParse.cameraPkgs(txt(sec, "@@CAMERA@@"))) {
+                    out.putIfAbsent(pk, "camera");
+                }
+            }
+            if ((mask & 32) != 0) {
+                for (String pk : com.jin.freeze.core.ProtectParse.vpnPkgs(
+                        txt(sec, "@@CONN@@"), txt(sec, "@@VPN_ON@@"), lookup)) {
+                    out.putIfAbsent(pk, "vpn");
+                }
+            }
+            if ((mask & 64) != 0) {
+                for (String pk : com.jin.freeze.core.ProtectParse.accessibilityPkgs(txt(sec, "@@ACC@@"))) {
+                    out.putIfAbsent(pk, "accessibility");
+                }
+            }
+            if ((mask & 128) != 0) {
+                for (String pk : com.jin.freeze.core.ProtectParse.inputMethodPkgs(txt(sec, "@@IME@@"))) {
+                    out.putIfAbsent(pk, "ime");
+                }
+            }
+            if ((mask & 256) != 0) {
+                String pk = com.jin.freeze.core.ProtectParse.autofillPkg(txt(sec, "@@AUTOFILL@@"));
+                if (pk != null) {
+                    out.putIfAbsent(pk, "autofill");
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private static String txt(Map<String, StringBuilder> sec, String tag) {
+        StringBuilder b = sec.get(tag);
+        return b == null ? "" : b.toString();
+    }
+
+    private Set<String> phonePackagesNow() {
+        Set<String> out = new HashSet<>();
+        out.add("com.android.phone");
+        out.add("com.android.server.telecom");
+        try {
+            if (context != null) {
+                android.content.pm.ResolveInfo ri = context.getPackageManager().resolveActivity(
+                        new Intent(Intent.ACTION_DIAL),
+                        android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+                if (ri != null && ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                    out.add(ri.activityInfo.packageName);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private static Boolean readBool(Object obj, String name) {
+        if (obj == null) {
+            return null;
+        }
+        try {
+            java.lang.reflect.Field f = obj.getClass().getField(name);
+            return f.getBoolean(obj);
+        } catch (Throwable ignored) {
+        }
+        try {
+            java.lang.reflect.Field f = obj.getClass().getDeclaredField(name);
+            f.setAccessible(true);
+            return f.getBoolean(obj);
+        } catch (Throwable ignored) {
+        }
+        try {
+            String getter = "is" + Character.toUpperCase(name.charAt(0)) + name.substring(1);
+            Object v = obj.getClass().getMethod(getter).invoke(obj);
+            if (v instanceof Boolean) {
+                return (Boolean) v;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** 当前可见任务（分屏/小窗/画中画都算）；root 可用 RunningTaskInfo，shell 下退回 dumpsys 解析。 */
+    private Set<String> visibleTaskKeys() {
+        Set<String> out = new HashSet<>();
+        boolean fieldKnown = false;
+        try {
+            ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                java.util.List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(30);
+                if (tasks != null) {
+                    boolean first = true;
+                    for (ActivityManager.RunningTaskInfo info : tasks) {
+                        if (info == null) {
+                            continue;
+                        }
+                        String pkg = pkgOfTask(info);
+                        if (pkg == null) {
+                            pkg = taskPkgs.get(info.taskId);
+                        }
+                        if (pkg == null || pkg.isEmpty()) {
+                            first = false;
+                            continue;
+                        }
+                        Boolean vis = readBool(info, "isVisible");
+                        if (vis == null) {
+                            vis = first;
+                        } else {
+                            fieldKnown = true;
+                        }
+                        if (vis) {
+                            String k = keyOf(pkg, userOfTask(info));
+                            if (!isOwnPackage(pkg) && !isShellOnlyPackage(pkg)) {
+                                out.add(k);
+                            }
+                        }
+                        first = false;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (fieldKnown) {
+            return out;
+        }
+        // shell 身份下 RunningTaskInfo 的组件/isVisible 可能被抹掉，用 dumpsys 解析可见任务
+        try {
+            Process p = new ProcessBuilder("sh", "-c", "dumpsys activity activities 2>/dev/null")
+                    .redirectErrorStream(true).start();
+            java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream(), "UTF-8"));
+            String line;
+            java.util.regex.Pattern pkgPat = java.util.regex.Pattern.compile(
+                    "(?:A=\\d+:|I=)([A-Za-z0-9_.]+)(?:/|[\\s}])");
+            java.util.regex.Pattern userPat = java.util.regex.Pattern.compile("\\bU=(\\d+)");
+            while ((line = r.readLine()) != null) {
+                if (!line.contains("* Task{") || !line.contains("visible=true")) {
+                    continue;
+                }
+                java.util.regex.Matcher m = pkgPat.matcher(line);
+                if (!m.find()) {
+                    continue;
+                }
+                String pkg = m.group(1);
+                int u = 0;
+                java.util.regex.Matcher um = userPat.matcher(line);
+                if (um.find()) {
+                    try {
+                        u = Integer.parseInt(um.group(1));
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (pkg != null && !pkg.isEmpty()
+                        && !isOwnPackage(pkg) && !isShellOnlyPackage(pkg)) {
+                    out.add(keyOf(pkg, u));
+                }
+            }
+            r.close();
+            p.waitFor();
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
     // ---------------- 划卡冻结（照 Thanox） ----------------
 
     private void initTaskListener() {
@@ -1037,12 +2027,15 @@ public class JinLiteService extends IJinLite.Stub {
                     if (frontPkg == null && taskInfo != null) {
                         frontPkg = taskPkgs.get(taskInfo.taskId);
                     }
-                    // Shizuku（shell 身份）下 RunningTaskInfo 的组件字段可能被抹掉、
-                    // 任务映射也可能是空的；退回 shell 可读的 dumpsys 栈顶包名。
-                    if (frontPkg == null) {
-                        frontPkg = currentTopPackage();
+                    if (frontPkg != null) {
+                        int u = taskInfo != null ? userOfTask(taskInfo) : 0;
+                        updateForeground(frontPkg, u);
+                        onRelayForeground(frontPkg);
+                        onShortcutForeground(frontPkg);
+                    } else {
+                        // Shizuku（shell）下组件可能被抹掉：异步查栈顶，避免阻塞任务回调
+                        scheduleForegroundResolve();
                     }
-                    onRelayForeground(frontPkg);
                 }
 
                 @Override
@@ -1055,20 +2048,16 @@ public class JinLiteService extends IJinLite.Stub {
                 public void onTaskFocusChanged(int taskId, boolean focused) {
                     String pkg = taskPkgs.get(taskId);
                     int userId = taskUsers.containsKey(taskId) ? taskUsers.get(taskId) : 0;
-                    if (focused && pkg == null) {
-                        pkg = currentTopPackage();
+                    if (focused) {
                         if (pkg != null) {
-                            taskPkgs.put(taskId, pkg);
+                            updateForeground(pkg, userId);
+                            onRelayForeground(pkg);
+                            onShortcutForeground(pkg);
+                        } else {
+                            scheduleForegroundResolve();
                         }
                     }
-                    if (focused) {
-                        String pkg2 = pkg != null ? pkg : currentTopPackage();
-                        if (pkg2 != null) onRelayForeground(pkg2);
-                    }
-                    if (!bgEnabled) {
-                        return;
-                    }
-                    if (pkg == null) {
+                    if (!bgEnabled || pkg == null) {
                         return;
                     }
                     if (focused) {
@@ -1123,6 +2112,15 @@ public class JinLiteService extends IJinLite.Stub {
                     count++;
                 }
             }
+            if (!tasks.isEmpty()) {
+                android.app.ActivityManager.RunningTaskInfo top = tasks.get(0);
+                String pkg = top == null ? null : pkgOfTask(top);
+                if (pkg != null) {
+                    updateForeground(pkg, userOfTask(top));
+                } else {
+                    scheduleForegroundResolve();
+                }
+            }
         } catch (Throwable t) {
         }
     }
@@ -1141,9 +2139,20 @@ public class JinLiteService extends IJinLite.Stub {
     /** 划卡：taskId 已被系统移除，200ms 后按名单决定是否冻结（与 Thanox 一致）。 */
     private void handleTaskRemoved(int taskId) {
         String pkg = taskPkgs.remove(taskId);
-        taskUsers.remove(taskId);
+        Integer uBox = taskUsers.remove(taskId);
+        int u = uBox == null ? 0 : uBox;
         if (pkg == null || pkg.isEmpty()) {
             return;
+        }
+        String removedKey = keyOf(pkg, u);
+        if (removedKey.equals(lastRealKey)) {
+            lastRealKey = "";
+        }
+        if (removedKey.equals(fgKey)) {
+            fgKey = "";
+        }
+        if (removedKey.equals(lastPairMainKey)) {
+            lastPairMainKey = "";
         }
         cancelBgForPackage(pkg);
         final String target = pkg;
@@ -1158,7 +2167,8 @@ public class JinLiteService extends IJinLite.Stub {
                 return;
             }
             lastEvent = "task_removed:" + target;
-            freezePkgs(Collections.singleton(target), false);
+            // 划卡允许强制压制，不套用前台保护
+            freezePkgs(Collections.singleton(target), false, true);
         }, TASK_REMOVE_DELAY_MS);
     }
 
@@ -1448,6 +2458,13 @@ public class JinLiteService extends IJinLite.Stub {
     // ---------------- 冻结执行（直接 Binder，不 fork pm） ----------------
 
     private void freezePkgs(Set<String> keys, boolean recordLock) {
+        freezePkgs(keys, recordLock, false);
+    }
+
+    /**
+     * @param allowForeground true 时跳过前台保护（仅划卡等用户明确清任务时使用）
+     */
+    private void freezePkgs(Set<String> keys, boolean recordLock, boolean allowForeground) {
         final boolean suspend = useSuspend;
         final Set<String> targets = new HashSet<>(keys);
         targets.remove(SELF_PKG);
@@ -1456,8 +2473,14 @@ public class JinLiteService extends IJinLite.Stub {
             return;
         }
         io.execute(() -> {
-            // 冻结保护：充电中整批跳过；有通知的逐个跳过（只判断本次，不补冻）
+            // 压制保护：充电中整批跳过；其余条件逐个跳过（只判断本次，不补冻）
             final boolean chargingSkip = protectCharging && isChargingNow();
+            final Set<String> fgSkip = (protectForeground && !allowForeground)
+                    ? foregroundSkipKeysNow() : Collections.emptySet();
+            final Set<String> visSkip = (protectVisible && !allowForeground)
+                    ? visibleWindowKeysNow() : Collections.emptySet();
+            final Map<String, String> extraProtect = anyExtraProtect()
+                    ? extraReasonsNow() : Collections.emptyMap();
             for (String key : targets) {
                 int userId = userId(key);
                 String pkg = packagePart(key);
@@ -1467,6 +2490,19 @@ public class JinLiteService extends IJinLite.Stub {
                 }
                 if (protectNotify && hasNotificationNow(pkg)) {
                     lastEvent = "保护:有通知跳过 " + key;
+                    continue;
+                }
+                if (isForegroundSkip(fgSkip, key, pkg)) {
+                    lastEvent = "保护:前台跳过 " + key;
+                    continue;
+                }
+                if (isForegroundSkip(visSkip, key, pkg)) {
+                    lastEvent = "保护:窗口可见跳过 " + key;
+                    continue;
+                }
+                String extraReason = extraProtect.get(pkg);
+                if (extraReason != null) {
+                    lastEvent = "保护:" + extraReason + "跳过 " + key;
                     continue;
                 }
                 // 隐藏与冻结相互独立：用户标记隐藏的应用，划卡/锁屏不改它

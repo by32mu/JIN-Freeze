@@ -1,6 +1,7 @@
 package com.jin.freeze.ui;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
@@ -12,6 +13,7 @@ import com.jin.freeze.core.DhizukuGate;
 import com.jin.freeze.core.LaunchTarget;
 import com.jin.freeze.core.PrivShell;
 import com.jin.freeze.core.SuspendSupport;
+import com.jin.freeze.core.SwipeFreeze;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -254,6 +256,8 @@ public class QuickLaunchActivity extends Activity {
             return;
         }
         new Thread(() -> {
+            final boolean wasBlocked = !LaunchTarget.enabled(this, pkg)
+                    || LaunchTarget.blocked(this, pkg);
             if (!LaunchTarget.enabled(this, pkg)) {
                 thawMain(pkg);
                 for (int i = 0; i < 15 && !LaunchTarget.enabled(this, pkg); i++) {
@@ -270,6 +274,7 @@ public class QuickLaunchActivity extends Activity {
                     return;
                 }
                 startActivity(launch);
+                notifyLiteShortcut(pkg, wasBlocked);
                 finish();
             });
         }, "jin-launch-app").start();
@@ -329,14 +334,31 @@ public class QuickLaunchActivity extends Activity {
     }
 
     private void finishWith(LaunchTarget.Target t) {
+        finishWith(t, false);
+    }
+
+    private void finishWith(LaunchTarget.Target t, boolean wasBlocked) {
         int result = LaunchTarget.launch(this, t);
         if (result != LaunchTarget.OK) {
             toast(LaunchTarget.problemText(result));
         } else {
             // 主应用起来了，副应用在后台一起解冻（与凚列表里的联动一致）
             thawCompanions(t.pkg);
+            notifyLiteShortcut(t.pkg, wasBlocked);
         }
         finish();
+    }
+
+    /** RootFlash / Shizuku 快捷方式免解：启动前确实解冻过，就通知常驻进程按延时回冻。 */
+    private void notifyLiteShortcut(final String pkg, boolean wasBlocked) {
+        if (!wasBlocked || pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        if (!SwipeFreeze.liteShortcutThawEnabled(this)) {
+            return;
+        }
+        final Context app = getApplicationContext();
+        com.jin.freeze.JinApp.IO.execute(() -> SwipeFreeze.notifyShortcutThawed(app, pkg));
     }
 
     /** 与列表里的解冻一致：先撤暂停再补 enable，确认启用后再启动；全程不在主线程跑 su。 */
@@ -362,7 +384,7 @@ public class QuickLaunchActivity extends Activity {
             final boolean ok = ready;
             runOnUiThread(() -> {
                 if (ok) {
-                    finishWith(t);
+                    finishWith(t, true);
                 } else {
                     toast("解冻失败，无法打开");
                     finish();
@@ -628,21 +650,32 @@ public class QuickLaunchActivity extends Activity {
         return true;
     }
 
-    private static void countProtectSkip(int[] c, String reason) {
-        if (com.jin.freeze.core.FreezeProtect.REASON_CHARGING.equals(reason)) {
-            c[0]++;
-        } else {
-            c[1]++;
+    private static void countProtectSkip(java.util.Map<String, Integer> c, String reason) {
+        if (reason == null) {
+            return;
         }
+        Integer n = c.get(reason);
+        c.put(reason, n == null ? 1 : n + 1);
     }
 
-    private static String protectNoteText(int[] c) {
+    private static String protectNoteText(java.util.Map<String, Integer> c) {
         StringBuilder sb = new StringBuilder();
-        if (c[0] > 0) {
-            sb.append("（充电保护中，禁止压制）");
-        }
-        if (c[1] > 0) {
-            sb.append("（已跳过有通知的 ").append(c[1]).append(" 个）");
+        for (java.util.Map.Entry<String, Integer> e : c.entrySet()) {
+            int n = e.getValue() == null ? 0 : e.getValue();
+            if (n <= 0) {
+                continue;
+            }
+            String r = e.getKey();
+            if (com.jin.freeze.core.FreezeProtect.REASON_CHARGING.equals(r)) {
+                sb.append("（充电保护中，禁止压制）");
+                continue;
+            }
+            String word = com.jin.freeze.core.FreezeProtect.REASON_FOREGROUND.equals(r)
+                    ? "前台" : com.jin.freeze.core.FreezeProtect.reasonText(r);
+            if (word == null || word.isEmpty()) {
+                word = r;
+            }
+            sb.append("（已跳过").append(word).append("的 ").append(n).append(" 个）");
         }
         return sb.toString();
     }
@@ -797,9 +830,17 @@ public class QuickLaunchActivity extends Activity {
             }
         }
         if (freeze) {
-            int[] c = {0, 0, 0};
+            java.util.Map<String, Integer> c = new java.util.LinkedHashMap<>();
+            Set<String> fgSkip = com.jin.freeze.core.FreezeProtect.foregroundSkipKeys(this);
+            Set<String> visSkip = com.jin.freeze.core.FreezeProtect.visibleWindowKeys(this);
+            java.util.Map<String, String> extra = com.jin.freeze.core.FreezeProtect.extraProtectReasons(this);
             for (String p : new ArrayList<>(todo)) {
-                String r = com.jin.freeze.core.FreezeProtect.skipReason(this, p);
+                String r = com.jin.freeze.core.FreezeProtect.skipReason(this, p, extra);
+                if (r == null && !fgSkip.isEmpty() && fgSkip.contains(p)) {
+                    r = com.jin.freeze.core.FreezeProtect.REASON_FOREGROUND;
+                } else if (r == null && !visSkip.isEmpty() && visSkip.contains(p)) {
+                    r = com.jin.freeze.core.FreezeProtect.REASON_VISIBLE;
+                }
                 if (r == null) {
                     continue;
                 }
@@ -807,14 +848,22 @@ public class QuickLaunchActivity extends Activity {
                 countProtectSkip(c, r);
             }
             for (String k : new ArrayList<>(cloneRun)) {
-                String r = com.jin.freeze.core.FreezeProtect.skipReason(this, k);
+                String r = com.jin.freeze.core.FreezeProtect.skipReason(this, k, extra);
+                if (r == null && !fgSkip.isEmpty() && fgSkip.contains(k)) {
+                    r = com.jin.freeze.core.FreezeProtect.REASON_FOREGROUND;
+                } else if (r == null && !visSkip.isEmpty() && visSkip.contains(k)) {
+                    r = com.jin.freeze.core.FreezeProtect.REASON_VISIBLE;
+                }
                 if (r == null) {
                     continue;
                 }
                 cloneRun.remove(k);
                 countProtectSkip(c, r);
             }
-            protectNote = protectNoteText(c);
+            String pn = protectNoteText(c);
+            if (!pn.isEmpty()) {
+                protectNote = pn;
+            }
         }
         if (todo.isEmpty() && cloneRun.isEmpty()) {
             // 与 Hail 同语义：没有需要处理的应用 → i=0 → 提示「已冻结：0」

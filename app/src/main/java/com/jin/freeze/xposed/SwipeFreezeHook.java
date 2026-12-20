@@ -92,6 +92,12 @@ final class SwipeFreezeHook {
                 JinRecents.TaskInfo info = JinRecents.packageOfTask(task);
                 boolean home = JinRecents.isHomeTask(task);
                 String reason = removalReason();
+                int taskId = JinRecents.taskIdOfTask(task);
+                if (reason == null) {
+                    // 崩溃 / Activity finish 触发的系统移除，不是用户划卡；
+                    // 先打标，避免 TaskStackListener 的 onTaskSwiped 误判后再次冻结。
+                    BackgroundFreezeHook.markSystemRemoved(taskId);
+                }
                 Object result = proceed.run();
                 if (reason != null && !home && info != null) {
                     if (JinHookConfig.shouldFreeze(info.pkg, info.userId)) {
@@ -106,15 +112,37 @@ final class SwipeFreezeHook {
     private static void hookRemoveTask(HookKit kit, Method method) {
         kit.hook(method, (thisObj, args, proceed) -> {
             JinRecents.TaskInfo info = taskInfoFromArgs(thisObj, args);
+            int taskId = taskIdFromArgs(args);
+            String reason = removalReason();
+            if (reason == null) {
+                // ATMS.removeTask 也会被崩溃 / finish / 包状态变化触发的系统清理走到，
+                // 不能一律当划卡；先打标，让 TaskStackListener 回调跳过一次。
+                BackgroundFreezeHook.markSystemRemoved(taskId);
+            }
             Object result = proceed.run();
             boolean success = !(result instanceof Boolean) || (Boolean) result;
-            if (success && info != null) {
+            if (reason != null && success && info != null) {
                 if (JinHookConfig.shouldFreeze(info.pkg, info.userId)) {
-                    JinFreeze.freeze(info.pkg, "swipe", info.userId);
+                    JinFreeze.freeze(info.pkg, reason, info.userId);
                 }
             }
             return result;
         });
+    }
+
+    private static int taskIdFromArgs(Object[] args) {
+        if (args != null) {
+            for (Object arg : args) {
+                if (arg != null && arg.getClass().getName().endsWith(".Task")) {
+                    int id = JinRecents.taskIdOfTask(arg);
+                    if (id > 0) {
+                        return id;
+                    }
+                }
+            }
+        }
+        Integer id = JinRecents.taskIdOf(args);
+        return id != null ? id : -1;
     }
 
     private static void hookRemoveAll(HookKit kit, Method method) {
@@ -170,12 +198,8 @@ final class SwipeFreezeHook {
                 return "clear-all";
             }
         }
-        for (StackTraceElement e : stack) {
-            if (e.getClassName().endsWith("ActivityTaskManagerService")
-                    && e.getMethodName().startsWith("removeTask")) {
-                return "swipe";
-            }
-        }
+        // 不能再按 ActivityTaskManagerService.removeTask* 兜底判成 swipe：
+        // 应用崩溃后 ActivityRecord.finish-app-request 也会走 removeTask，会被误判为划卡。
         return null;
     }
 

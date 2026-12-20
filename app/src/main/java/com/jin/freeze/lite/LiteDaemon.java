@@ -122,7 +122,12 @@ public final class LiteDaemon {
                     root.optBoolean("lockUnfreeze", false),
                     root.optInt("lockUnfreezeDelay", 0), unfreeze);
             core.syncProtect(root.optBoolean("protectCharging", false),
-                    root.optBoolean("protectNotify", false));
+                    root.optBoolean("protectNotify", false),
+                    root.optBoolean("protectForeground", false));
+            JSONObject pe = root.optJSONObject("protectExtra");
+            core.syncProtectExtra(pe == null ? "{}" : pe.toString());
+            JSONObject pairs = root.optJSONObject("pairs");
+            core.syncPairs(pairs == null ? "{}" : pairs.toString());
             JSONArray plans = root.optJSONArray("plans");
             core.syncPlans(plans == null ? "[]" : plans.toString());
             core.syncJump(root.optBoolean("jumpOn", true));
@@ -130,6 +135,9 @@ public final class LiteDaemon {
                     readArray(root, "relayExceptions"),
                     readArray(root, "frozen"),
                     root.has("relayRefreeze") ? root.optInt("relayRefreeze", 2) : 2);
+            core.syncShortcut(root.optBoolean("shortcutOn", false),
+                    root.has("shortcutRefreeze")
+                            ? root.optInt("shortcutRefreeze", 0) : 0);
         } catch (Throwable t) {
             android.util.Log.w("JinLite", "daemon 读配置失败: " + t);
         }
@@ -166,6 +174,13 @@ public final class LiteDaemon {
             //noinspection ResultOfMethodCallIgnored
             req.delete();
             String[] parts = new String(data, 0, off, "UTF-8").trim().split("\\|", -1);
+            if (parts.length >= 2 && "q".equals(parts[0])) {
+                String nonce = parts[1];
+                String info = core.foregroundInfo();
+                byte[] outBytes = (nonce + "|" + (info == null ? "" : info)).getBytes("UTF-8");
+                writeAck(ack, outBytes);
+                return;
+            }
             if (parts.length < 4 || !"u".equals(parts[0])) {
                 return;
             }
@@ -179,19 +194,23 @@ public final class LiteDaemon {
             }
             String res = core.fastUnfreeze(pkg, userId);
             byte[] outBytes = (nonce + "|" + res).getBytes("UTF-8");
-            File tmp = new File(ack.getParentFile(), FAST_ACK + ".tmp");
-            FileOutputStream out = new FileOutputStream(tmp, false);
-            out.write(outBytes);
-            out.close();
-            if (!tmp.renameTo(ack)) {
-                FileOutputStream direct = new FileOutputStream(ack, false);
-                direct.write(outBytes);
-                direct.close();
-                //noinspection ResultOfMethodCallIgnored
-                tmp.delete();
-            }
+            writeAck(ack, outBytes);
         } catch (Throwable t) {
             android.util.Log.w("JinLite", "fast request failed: " + t);
+        }
+    }
+
+    private static void writeAck(File ack, byte[] outBytes) throws Exception {
+        File tmp = new File(ack.getParentFile(), FAST_ACK + ".tmp");
+        FileOutputStream out = new FileOutputStream(tmp, false);
+        out.write(outBytes);
+        out.close();
+        if (!tmp.renameTo(ack)) {
+            FileOutputStream direct = new FileOutputStream(ack, false);
+            direct.write(outBytes);
+            direct.close();
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
         }
     }
 

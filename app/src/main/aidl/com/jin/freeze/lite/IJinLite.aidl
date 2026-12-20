@@ -17,8 +17,8 @@ interface IJinLite {
     /** 服务自检：监听器注册情况、三套名单条数、最近一次事件。 */
     String status() = 2;
 
-    /** 冻结保护：充电中 / 有通知时跳过本次冻结。 */
-    void syncProtect(boolean blockCharging, boolean blockNotify) = 3;
+    /** 冻结保护：充电中 / 有通知 / 正在前台时跳过本次冻结。 */
+    void syncProtect(boolean blockCharging, boolean blockNotify, boolean blockForeground) = 3;
 
     /**
      * 计划任务（定时冻结 / 定时解冻）。
@@ -42,4 +42,19 @@ interface IJinLite {
 
     /** 列表点击极速解冻：在常驻服务进程内直接 Binder 调 IPackageManager 撤暂停+启用。 */
     String fastUnfreeze(in String pkg, int userId) = 7;
+
+    /** 主副应用关联：pairsJson 为 {"主键":["副键"...]}，主应用到前台时自动解冻副应用。 */
+    void syncPairs(in String pairsJson) = 8;
+
+    /** 当前前台信息（JSON）：cur / lastReal / visible，供「忽略前台应用」判断。 */
+    String foregroundInfo() = 9;
+
+    /** 扩展压制保护开关（JSON）：窗口可见/音乐/通话/铃声/录音/相机/VPN/无障碍/输入法/自动填充。 */
+    void syncProtectExtra(in String json) = 10;
+
+    /**
+     * 快捷方式免解打开（RootFlash / Shizuku）：凚创建的快捷方式 / 磁贴解冻并启动目标后，
+     * 按 refreezeSeconds（-1 不回冻 / 0 立即 / 1-300 秒）在目标退后台时自动回冻。
+     */
+    void syncShortcut(boolean enabled, int refreezeSeconds) = 11;
 }

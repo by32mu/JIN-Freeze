@@ -74,13 +74,14 @@ final class JinFreeze {
             int done = 0;
             int skipped = 0;
             List<String> failed = new ArrayList<>();
+            ProtectGate.Prep prep = ProtectGate.prepare(reason);
             for (JinHookConfig.Instance instance : list) {
                 if (instance == null || instance.pkg == null || instance.pkg.isEmpty()
                         || SELF_PKG.equals(instance.pkg) || "android".equals(instance.pkg)) {
                     continue;
                 }
-                // 冻结保护：充电中 / 有通知时跳过本次冻结（不补冻）
-                if (ProtectGate.skipReason(instance.pkg) != null) {
+                // 压制保护：充电中 / 有通知 / 正在前台 / 窗口可见 / 正在使用等时跳过本次冻结（划卡仅豁免前台）
+                if (ProtectGate.skipReason(instance.pkg, instance.userId, prep) != null) {
                     skipped++;
                     continue;
                 }
@@ -155,7 +156,8 @@ final class JinFreeze {
             return;
         }
         EXECUTOR.execute(() -> {
-            String protect = ProtectGate.skipReason(pkg);
+            ProtectGate.Prep prep = ProtectGate.prepare(reason);
+            String protect = ProtectGate.skipReason(pkg, userId, prep);
             if (protect != null) {
                 IN_FLIGHT.remove(key);
                 appendOps(reason + "（保护跳过：" + protect + "）", 1, 0, null);
@@ -196,8 +198,9 @@ final class JinFreeze {
             return;
         }
         EXECUTOR.execute(() -> {
-            // 冻结保护：充电中 / 有通知时跳过本次冻结（不补冻）
-            String protect = ProtectGate.skipReason(pkg);
+            // 压制保护：充电中 / 有通知 / 正在前台 / 窗口可见 / 正在使用等时跳过本次冻结（划卡仅豁免前台）
+            ProtectGate.Prep prep = ProtectGate.prepare(reason);
+            String protect = ProtectGate.skipReason(pkg, userId, prep);
             if (protect != null) {
                 IN_FLIGHT.remove(key);
                 appendOps(reason + "（保护跳过：" + protect + "）", 1, 0, null);
@@ -363,6 +366,26 @@ final class JinFreeze {
                     manager, pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES, userId);
         } catch (Throwable t) {
             return null;
+        }
+    }
+
+    /**
+     * DoL 桌面启动路径专用：一进来先把 disable-user 切成 ENABLED。
+     *
+     * HyperOS 点图标会并发预启动进程；如果等隐藏/暂停清理都做完再启用，预启动进程可能
+     * 已经在禁用态下创建完毕（ContentProvider 列表为空，酷安会缺 WorkManager 初始化）。
+     * 先把包状态改回启用，再让后续预启动/系统进程按正常状态安装 ContentProvider。
+     */
+    static void enableForLaunch(String pkg, int userId) {
+        if (pkg == null || pkg.isEmpty() || SELF_PKG.equals(pkg) || "android".equals(pkg)) {
+            return;
+        }
+        try {
+            // 调用方已确认当前是停用态，直接写 ENABLED，少一次 binder 往返，
+            // 尽量抢在 HyperOS 预启动进程创建前生效。
+            setState(pkg, userId, PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
+        } catch (Throwable t) {
+            android.util.Log.w("JinSwipeFreeze", "DoL 提前启用失败 " + pkg + ": " + t);
         }
     }
 

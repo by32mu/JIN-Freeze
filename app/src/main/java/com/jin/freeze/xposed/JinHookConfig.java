@@ -49,10 +49,7 @@ public final class JinHookConfig {
         final Set<String> lockSelected;
         /** 解锁后解禁自己的标签勾选；未设置时 App 侧已同步为锁屏标签，null = 全选 */
         final Set<String> lockUnfreezeSelected;
-        /** 消除启动白底：关掉时完全按系统默认的启动动画走。 */
-        final boolean noLaunchBg;
-        /** 静默打开置灰图标：真正取消暂停后静默打开，回后台不再自动暂停。 */
-        final boolean silentOpen;
+                final boolean silentOpen;
         /** 网页免解链启动：任意来源启动冻结应用先解冻再放行。 */
         final boolean linkThaw;
         /** 网页免解链启动后的回冻延时：-1 不回冻 / 0 立即 / 1-300 秒。 */
@@ -89,6 +86,10 @@ public final class JinHookConfig {
         final boolean protectCharging;
         /** 冻结保护：有通知的应用跳过本次冻结。 */
         final boolean protectNotify;
+        /** 冻结保护：正在前台的应用跳过本次计划冻结。 */
+        final boolean protectForeground;
+        /** 扩展压制保护位图：1 窗口可见 / 2 音乐 / 4 通话 / 8 铃声 / 16 录音 / 32 相机 / 64 VPN / 128 无障碍 / 256 输入法 / 512 自动填充。 */
+        final int protectExtraMask;
         /** 在桌面显示：false = 冻结中的列表应用从桌面查询里滤掉（默认，与冻结管家口径一致）。 */
         final boolean launcherShow;
         /** 主副应用关联：主键 → 副键。启动主应用时副应用一起解冻。 */
@@ -170,13 +171,15 @@ public final class JinHookConfig {
                  Set<String> packages, Map<String, Set<String>> tags,
                  Map<String, String> labels, Set<String> selected, Set<String> lockSelected,
                  Set<String> lockUnfreezeSelected,
-                 boolean noLaunchBg, boolean silentOpen, boolean linkThaw, int linkRefreeze,
+                 boolean silentOpen, boolean linkThaw, int linkRefreeze,
                  boolean jumpThaw, int jumpRefreeze, boolean suspend,
                  Set<String> hiddenIntent, java.util.Map<String, String> freezeStyle,
                  boolean bgEnabled, int bgDelaySeconds,
                  Set<String> bgSelected, Set<String> tombSelected, Set<String> tombExempt,
                  Set<String> tombSystem, String tombMode,
-                 boolean protectCharging, boolean protectNotify, boolean launcherShow,
+                 boolean protectCharging, boolean protectNotify, boolean protectForeground,
+                 int protectExtraMask,
+                 boolean launcherShow,
                  Map<String, List<String>> pairs,
                  boolean shortcutThaw, int shortcutRefreeze,
                  List<PlanSched> plans,
@@ -196,7 +199,6 @@ public final class JinHookConfig {
             this.selected = selected;
             this.lockSelected = lockSelected;
             this.lockUnfreezeSelected = lockUnfreezeSelected;
-            this.noLaunchBg = noLaunchBg;
             this.silentOpen = silentOpen;
             this.linkThaw = linkThaw;
             this.linkRefreeze = linkRefreeze;
@@ -216,6 +218,8 @@ public final class JinHookConfig {
             this.tombMode = tombMode;
             this.protectCharging = protectCharging;
             this.protectNotify = protectNotify;
+            this.protectForeground = protectForeground;
+            this.protectExtraMask = protectExtraMask;
             this.launcherShow = launcherShow;
             this.pairs = pairs;
         }
@@ -383,6 +387,67 @@ public final class JinHookConfig {
     public static boolean protectNotify() {
         Snapshot snap = snapshot();
         return snap != null && snap.protectNotify;
+    }
+
+    /** 冻结保护：正在前台的应用跳过本次计划冻结。 */
+    public static boolean protectForeground() {
+        Snapshot snap = snapshot();
+        return snap != null && snap.protectForeground;
+    }
+
+    public static boolean protectVisible() {
+        Snapshot snap = snapshot();
+        return snap != null && (snap.protectExtraMask & 1) != 0;
+    }
+
+    public static boolean protectMusic() {
+        Snapshot snap = snapshot();
+        return snap != null && (snap.protectExtraMask & 2) != 0;
+    }
+
+    public static boolean protectCall() {
+        Snapshot snap = snapshot();
+        return snap != null && (snap.protectExtraMask & 4) != 0;
+    }
+
+    public static boolean protectRingtone() {
+        Snapshot snap = snapshot();
+        return snap != null && (snap.protectExtraMask & 8) != 0;
+    }
+
+    public static boolean protectRecording() {
+        Snapshot snap = snapshot();
+        return snap != null && (snap.protectExtraMask & 16) != 0;
+    }
+
+    public static boolean protectCamera() {
+        Snapshot snap = snapshot();
+        return snap != null && (snap.protectExtraMask & 32) != 0;
+    }
+
+    public static boolean protectVpn() {
+        Snapshot snap = snapshot();
+        return snap != null && (snap.protectExtraMask & 64) != 0;
+    }
+
+    public static boolean protectAccessibility() {
+        Snapshot snap = snapshot();
+        return snap != null && (snap.protectExtraMask & 128) != 0;
+    }
+
+    public static boolean protectIme() {
+        Snapshot snap = snapshot();
+        return snap != null && (snap.protectExtraMask & 256) != 0;
+    }
+
+    public static boolean protectAutofill() {
+        Snapshot snap = snapshot();
+        return snap != null && (snap.protectExtraMask & 512) != 0;
+    }
+
+    public static boolean anyExtraProtect() {
+        Snapshot snap = snapshot();
+        return snap != null && snap.protectExtraMask != 0;
     }
 
     /** 在桌面显示：false = 冻结中的列表应用从桌面查询结果里滤掉（App 设置页开关）。 */
@@ -610,7 +675,6 @@ public final class JinHookConfig {
         Set<String> tombSelected = readIds(root, "tomb_tags");
         Set<String> tombExempt = readIds(root, "tomb_exempt");
         Set<String> tombSystem = readIds(root, "tomb_sys");
-        boolean noLaunchBg = root.optBoolean("no_launch_bg", false);
         boolean silentOpen = root.optBoolean("silent_open", false);
         boolean linkThaw = root.optBoolean("link_thaw", false);
         int linkRefreeze = clampRefreeze(root.optInt("link_refreeze", -1));
@@ -720,6 +784,17 @@ public final class JinHookConfig {
                 plans.add(ps);
             }
         }
+        int protectExtraMask = 0;
+        if (root.optBoolean("protect_visible", false)) protectExtraMask |= 1;
+        if (root.optBoolean("protect_music", false)) protectExtraMask |= 2;
+        if (root.optBoolean("protect_call", false)) protectExtraMask |= 4;
+        if (root.optBoolean("protect_ringtone", false)) protectExtraMask |= 8;
+        if (root.optBoolean("protect_recording", false)) protectExtraMask |= 16;
+        if (root.optBoolean("protect_camera", false)) protectExtraMask |= 32;
+        if (root.optBoolean("protect_vpn", false)) protectExtraMask |= 64;
+        if (root.optBoolean("protect_accessibility", false)) protectExtraMask |= 128;
+        if (root.optBoolean("protect_ime", false)) protectExtraMask |= 256;
+        if (root.optBoolean("protect_autofill", false)) protectExtraMask |= 512;
         boolean relayEnabled = root.optBoolean("relay_enabled", false);
         Set<String> relayExceptions = readIds(root, "relay_exceptions");
         if (relayExceptions == null) {
@@ -729,7 +804,7 @@ public final class JinHookConfig {
                 lockUnfreeze, lockUnfreezeDelaySeconds,
                 Collections.unmodifiableSet(packages),
                 Collections.unmodifiableMap(tags), Collections.unmodifiableMap(labels),
-                selected, lockSelected, lockUnfreezeSelected, noLaunchBg, silentOpen, linkThaw, linkRefreeze,
+                selected, lockSelected, lockUnfreezeSelected, silentOpen, linkThaw, linkRefreeze,
                 jumpThaw, jumpRefreeze, suspend,
                 Collections.unmodifiableSet(hiddenIntent),
                 Collections.unmodifiableMap(freezeStyle),
@@ -737,6 +812,8 @@ public final class JinHookConfig {
                 tombMode,
                 root.optBoolean("protect_charging", false),
                 root.optBoolean("protect_notify", false),
+                root.optBoolean("protect_foreground", false),
+                protectExtraMask,
                 root.optBoolean("launcher_show", false),
                 Collections.unmodifiableMap(pairs), shortcutThaw, shortcutRefreeze,
                 plans, relayEnabled, Collections.unmodifiableSet(relayExceptions));
@@ -781,12 +858,6 @@ public final class JinHookConfig {
             }
         }
         return out;
-    }
-
-    /** 消除启动白底开关：配置里显式打开才生效，默认关、完全走系统默认。 */
-    public static boolean noLaunchBg() {
-        Snapshot snap = snapshot();
-        return snap != null && snap.noLaunchBg;
     }
 
     /** 静默打开置灰图标总开关。 */

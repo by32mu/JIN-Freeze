@@ -60,7 +60,7 @@ final class JinRecents {
             Object tasks = field(container, "mTasks");
             if (tasks instanceof List) {
                 for (Object candidate : (List<?>) tasks) {
-                    Integer id = taskIdOfTask(candidate);
+                    Integer id = taskIdOfTaskInternal(candidate);
                     if (id != null && id == taskId) {
                         return candidate;
                     }
@@ -70,7 +70,7 @@ final class JinRecents {
         Object list = invoke(supervisor, "getTasks");
         if (list instanceof List) {
             for (Object candidate : (List<?>) list) {
-                Integer id = taskIdOfTask(candidate);
+                Integer id = taskIdOfTaskInternal(candidate);
                 if (id != null && id == taskId) {
                     return candidate;
                 }
@@ -220,7 +220,13 @@ final class JinRecents {
         }
     }
 
-    private static Integer taskIdOfTask(Object task) {
+    /** 取任务号：给移除原因同步用，取不到返回 -1。 */
+    static int taskIdOfTask(Object task) {
+        Integer id = taskIdOfTaskInternal(task);
+        return id != null ? id : -1;
+    }
+
+    private static Integer taskIdOfTaskInternal(Object task) {
         if (task == null) {
             return null;
         }

@@ -747,14 +747,28 @@ public final class AppActionSheet {
                                     int bgAlphaPct, java.util.List<TextItem> items,
                                     boolean showLayoutToggle, int cols,
                                     final Runnable onBack, int bottomDp) {
+        showTextMenu(c, title, wallpaperMode, bgAlphaPct, items, showLayoutToggle, cols,
+                onBack, bottomDp, null);
+    }
+
+    /**
+     * 带标题栏右上角动作图标的文字菜单：动作按钮排在宫格/列表切换按钮左边，按传入顺序从左到右。
+     * 长按标签页菜单用：新建标签、重命名 → 列表和宫格。
+     */
+    public static void showTextMenu(Context c, String title, int wallpaperMode,
+                                    int bgAlphaPct, java.util.List<TextItem> items,
+                                    boolean showLayoutToggle, int cols,
+                                    final Runnable onBack, int bottomDp,
+                                    java.util.List<TextItem> headerActions) {
         showTextMenuImpl(c, title, wallpaperMode, bgAlphaPct, items, showLayoutToggle, cols,
-                onBack, bottomDp);
+                onBack, bottomDp, headerActions);
     }
 
     private static void showTextMenuImpl(Context c, String title, int wallpaperMode,
                                          int bgAlphaPct, java.util.List<TextItem> items,
                                          boolean showLayoutToggle, int cols,
-                                         final Runnable onBack, int bottomDp) {
+                                         final Runnable onBack, int bottomDp,
+                                         java.util.List<TextItem> headerActions) {
         // 二级菜单（应用管理）：返回键/返回手势先回上一级，而不是直接把整个浮层关掉。
         // 只覆盖 onBackPressed 拦不住（新系统的预测性返回绕过了它），必须从按键分发这一层拦，
         // Dialog.setOnKeyListener 在 dispatchKeyEvent 里优先于窗口与 decor 的处理
@@ -889,10 +903,30 @@ public final class AppActionSheet {
         if (showLayoutToggle) {
             // 与下方最后一列方块同心（列数可能是 4 或 5，按同一套列宽算）
             alignToggleToLastColumn(c, header, cols, Ui.dp(c, 12), Ui.dp(c, 8), content);
+            // 右上角动作按钮排在切换按钮左边，顺序按传入列表从左到右
+            if (headerActions != null) {
+                for (TextItem ha : headerActions) {
+                    if (ha == null) {
+                        continue;
+                    }
+                    ImageButton act = headerIconButton(c, ha.iconRes, ha.text, iconFg);
+                    LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                            Ui.dp(c, 28), Ui.dp(c, 28));
+                    alp.leftMargin = Ui.dp(c, 2);
+                    header.addView(act, alp);
+                    act.setOnClickListener(v -> {
+                        sheet.dismiss();
+                        if (ha.action != null) {
+                            ha.action.run();
+                        }
+                    });
+                }
+            }
             final ImageButton toggle = gridToggle(c, iconFg);
             LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
                     Ui.dp(c, 28), Ui.dp(c, 28));
-            toggleLp.leftMargin = Ui.dp(c, 6);
+            // 与长按图标菜单右上角（重命名 / 添加到桌面 / 切换）同款间距：统一 2dp
+            toggleLp.leftMargin = Ui.dp(c, 2);
             header.addView(toggle, toggleLp);
             content.addView(header);
             divider(c, content, 18, lineColor);

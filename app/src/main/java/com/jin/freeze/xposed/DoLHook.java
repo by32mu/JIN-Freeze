@@ -1,5 +1,6 @@
 package com.jin.freeze.xposed;
 
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
@@ -76,7 +77,69 @@ final class DoLHook {
             }
             return proceed.run();
         });
+        hookPrestart(classLoader, kit);
         kit.log("DoL Hook: executeRequest");
+    }
+
+    /**
+     * HyperOS 点桌面图标时会在 ActivityStarter 之前先触发预启动进程。
+     * 如果等 executeRequest 里再启用，预启动进程已经按禁用态创建，ContentProvider 没装上，
+     * WorkManager 等初始化缺失，酷安这类应用首次启动会直接崩掉（第二次点才正常）。
+     * 在 PreStartingManager 收到图标按下的最早入口先把包切回 ENABLED，保证预启动进程按启用态启动。
+     */
+    private static void hookPrestart(ClassLoader classLoader, HookKit kit) {
+        try {
+            Class<?> cls = findClass("com.android.server.wm.PreStartingManager", classLoader);
+            if (cls == null) {
+                kit.log("DoL 预启动：找不到 PreStartingManager");
+                return;
+            }
+            Method target = null;
+            for (Method m : cls.getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if ("loadBitmapIfNeeded".equals(m.getName())
+                        && p.length == 3 && p[0] == String.class
+                        && p[1] == int.class && p[2] == boolean.class) {
+                    target = m;
+                    break;
+                }
+            }
+            if (target == null) {
+                kit.log("DoL 预启动：找不到 loadBitmapIfNeeded(String,int,boolean)");
+                return;
+            }
+            kit.hook(target, (thisObj, args, proceed) -> {
+                try {
+                    prestartEnable(args, kit);
+                } catch (Throwable t) {
+                    kit.log("DoL 预启动异常: " + t);
+                }
+                return proceed.run();
+            });
+            kit.log("DoL Hook: PreStartingManager.loadBitmapIfNeeded");
+        } catch (Throwable t) {
+            kit.log("DoL 预启动 Hook 失败: " + t);
+        }
+    }
+
+    private static void prestartEnable(Object[] args, HookKit kit) {
+        if (args == null || args.length == 0 || !(args[0] instanceof String)) {
+            return;
+        }
+        String pkg = (String) args[0];
+        if (pkg.isEmpty()) {
+            return;
+        }
+        List<Integer> users = JinHookConfig.listedUsers(pkg);
+        if (users.isEmpty()) {
+            return;
+        }
+        int userId = users.contains(0) ? 0 : users.get(0);
+        if (JinFreeze.isEnabledNow(pkg, userId)) {
+            return;
+        }
+        JinFreeze.enableForLaunch(pkg, userId);
+        kit.log("DoL 预启动提前启用: " + pkg + " user=" + userId);
     }
 
     private static void handle(Object starterObj, Object[] args, HookKit kit) throws Exception {
@@ -186,12 +249,17 @@ final class DoLHook {
                 thawSubs(pkg, targetUser, kit);
                 return;
             }
-            // 系统里仍是停用：真启用（凚列表才跟着变），但沿用已有的 activityInfo。
+            // 系统里仍是停用：真启用（凚列表才跟着变）。
+            // 先第一时间把包状态改成 ENABLED，抢在 HyperOS 预启动进程创建之前，
+            // 避免预启动进程按禁用态启动、ContentProvider/WorkManager 没初始化。
+            JinFreeze.enableForLaunch(pkg, targetUser);
             kit.log("DoL 启用并沿用已有 activityInfo: " + pkg + " user=" + targetUser
                     + " fromLauncher=" + launcherStart);
+            waitEnabled(pkg, targetUser);
             JinFreeze.unfreezeNow(pkg, targetUser);
             waitEnabled(pkg, targetUser);
             makeLaunchable(activityInfo);
+            refreshActivityInfo(request, intent, activityInfo, targetUser, kit);
             scheduleRefreeze(pkg, targetUser, appJump, shortcutStart, jinSelfOpen);
             thawSubs(pkg, targetUser, kit);
             return;
@@ -231,6 +299,31 @@ final class DoLHook {
         }
         scheduleRefreeze(pkg, targetUser, appJump, shortcutStart, jinSelfOpen);
         thawSubs(pkg, targetUser, kit);
+    }
+
+    /**
+     * 启用并清掉预启动残留进程后，向 PMS 重新取一份真实启用态的 ActivityInfo 覆盖请求。
+     * 不调用 Request.resolveActivity（它解析失败会把 activityInfo 写成 null），只在直取成功时替换；
+     * 失败则继续用已经 makeLaunchable 过的旧对象兜底。
+     */
+    private static void refreshActivityInfo(Object request, Intent intent, ActivityInfo old,
+                                            int userId, HookKit kit) {
+        ComponentName cn = intent != null ? intent.getComponent() : null;
+        if (cn == null && old != null
+                && old.packageName != null && old.name != null) {
+            cn = new ComponentName(old.packageName, old.name);
+        }
+        if (cn == null) {
+            return;
+        }
+        ActivityInfo fresh = JinFreeze.resolveComponent(cn, userId);
+        if (fresh == null) {
+            kit.log("DoL 启用后刷新 activityInfo 失败，沿用旧对象: " + cn.getPackageName());
+            return;
+        }
+        makeLaunchable(fresh);
+        setField(request, "activityInfo", fresh);
+        kit.log("DoL 启用后刷新 activityInfo: " + cn.getPackageName());
     }
 
     /** 等 enable 生效：先轮询真值，再留一点缓冲让 PMS 把新状态同步到解析缓存。 */

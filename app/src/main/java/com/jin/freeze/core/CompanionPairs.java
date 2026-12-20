@@ -73,4 +73,17 @@ public final class CompanionPairs {
         List<String> subs = active(c).get(mainKey);
         return subs == null ? new ArrayList<>() : new ArrayList<>(subs);
     }
+
+    /** 给 Shizuku / RootFlash 守护同步的 JSON：{"主键":["副键"...]}。 */
+    public static String json(Context c) {
+        try {
+            org.json.JSONObject out = new org.json.JSONObject();
+            for (Map.Entry<String, List<String>> e : active(c).entrySet()) {
+                out.put(e.getKey(), new org.json.JSONArray(e.getValue()));
+            }
+            return out.toString();
+        } catch (Throwable t) {
+            return "{}";
+        }
+    }
 }

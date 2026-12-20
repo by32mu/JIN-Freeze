@@ -194,9 +194,14 @@ final class ScheduleHook {
             return;
         }
         boolean freeze = p.isFreeze();
+        String fgKey = (freeze && JinHookConfig.protectForeground())
+                ? BackgroundFreezeHook.foregroundKey() : null;
         for (JinHookConfig.Instance inst : targets) {
             try {
                 if (freeze) {
+                    if (fgKey != null && !fgKey.isEmpty() && fgKey.equals(inst.key())) {
+                        continue;
+                    }
                     JinFreeze.freeze(inst.pkg, "plan", inst.userId);
                 } else {
                     JinFreeze.unfreezeNow(inst.pkg, inst.userId);
