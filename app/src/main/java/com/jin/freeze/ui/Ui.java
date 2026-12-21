@@ -66,12 +66,20 @@ public final class Ui {
         if (w == null) {
             return;
         }
+        Activity a = unwrapActivity(w.getContext());
+        // 半屏浮层页、以及全屏自定义壁纸：图标深浅由页面按壁纸亮度自己算，
+        // 弹窗自己的窗口和宿主窗口一起交给页面重设，不能按主题直接刷。
+        if (a != null && restorePanelBars(a, w)) {
+            if (a.getWindow() != null && a.getWindow() != w) {
+                restorePanelBars(a, a.getWindow());
+            }
+            return;
+        }
         applyBarIcons(w);
         // Dialog 一般不持焦点（实测 mCurrentFocus 仍是宿主 Activity），状态栏图标由 Activity
         // 那一扇窗口的 appearance 决定，只改 Dialog 不生效——设置页/快面板压暗后图标发白就是
         // 这个原因（2026-12-10 用户反馈「设置页、快面板没处理状态栏反色」）。这里连宿主的
         // Activity 窗口一起压，弹窗关掉后 Activity 那边本来也是同一套深浅色口径，不用恢复。
-        Activity a = unwrapActivity(w.getContext());
         if (a != null && a.getWindow() != w) {
             applyBarIcons(a.getWindow());
         }
@@ -232,8 +240,11 @@ public final class Ui {
      * 把这口气改回来，否则深色壁纸上就是黑图标、看不见（长按图标操作单就是这样）。
      */
     public interface PanelBarRestorer {
-        /** @param target 需要重设外观的窗口：弹窗自己的窗口、以及宿主 Activity 的窗口 */
-        void restore(Window target);
+        /**
+         * @param target 需要重设外观的窗口：弹窗自己的窗口、以及宿主 Activity 的窗口
+         * @return true 表示已按页面背景接管（半屏 / 全屏自定义壁纸），false 表示沿用默认主题口径
+         */
+        boolean restore(Window target);
     }
 
     private static final java.util.WeakHashMap<Activity, PanelBarRestorer> PANEL_BAR_RESTORERS =
@@ -257,10 +268,10 @@ public final class Ui {
         }
     }
 
-    private static void restorePanelBars(Context c, Window target) {
+    private static boolean restorePanelBars(Context c, Window target) {
         Activity a = unwrapActivity(c);
         if (a == null || target == null) {
-            return;
+            return false;
         }
         PanelBarRestorer r;
         synchronized (SCRIM_LOCK) {
@@ -268,11 +279,12 @@ public final class Ui {
         }
         if (r != null) {
             try {
-                r.restore(target);
+                return r.restore(target);
             } catch (Throwable ignored) {
                 // 页面正在销毁，忽略
             }
         }
+        return false;
     }
 
     /**

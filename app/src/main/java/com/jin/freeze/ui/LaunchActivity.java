@@ -36,16 +36,12 @@ public class LaunchActivity extends androidx.appcompat.app.AppCompatActivity {
         // 隐私模式的验证/锁罩已挪到目标页面（BaseActivity），这里不再弹验证框。
         android.content.SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         boolean fullscreen = sp.getBoolean(KEY_FULLSCREEN_OPEN, true);
-        boolean hideRecents = sp.getBoolean(KEY_HIDE_RECENTS, false);
-        // 借鉴冰箱：半屏实例还活着时直接把旧窗口拉到前台，不重建任务、不走欢迎页、不清栈；
-        // 窗口内容始终停在退出时的标签，系统打开动画也不会拿到旧任务快照。
-        if (!fullscreen) {
-            Class<?> panelClass = hideRecents
-                    ? FreezePanelHiddenActivity.class : FreezePanelActivity.class;
-            if (FreezePanelActivity.isAliveFor(panelClass)) {
-                enter();
-                return;
-            }
+        // 半屏/全屏/隐藏后台已经合成同一个单任务主界面：只要主界面实例还活着，
+        // 直接把旧窗口拉到前台，不重建任务、不走欢迎页、不清栈；形态不一致会在
+        // onNewIntent 里原位切换，任务里始终只有同一条 Activity 记录。
+        if (FreezeListActivity.isAliveFor(FreezeListActivity.class)) {
+            enter();
+            return;
         }
         boolean donghuaPanel = DonghuaConfig.ENABLED && !fullscreen;
         if (donghuaPanel) {
@@ -60,10 +56,7 @@ public class LaunchActivity extends androidx.appcompat.app.AppCompatActivity {
     }
 
     private void startDonghuaSplash() {
-        boolean hideRecents = getSharedPreferences(PREFS, MODE_PRIVATE)
-                .getBoolean(KEY_HIDE_RECENTS, false);
         Intent target = new Intent(this, DonghuaSplashActivity.class);
-        target.putExtra(DonghuaSplashActivity.EXTRA_HIDE_RECENTS, hideRecents);
         target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         startActivity(target);
         overridePendingTransition(0, 0);
@@ -129,16 +122,21 @@ public class LaunchActivity extends androidx.appcompat.app.AppCompatActivity {
                 .getBoolean(KEY_FULLSCREEN_OPEN, true);
         boolean hideRecents = getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getBoolean(KEY_HIDE_RECENTS, false);
-        Intent target = new Intent(this, fullscreen
-                ? (hideRecents ? FreezeListHiddenActivity.class : FreezeListActivity.class)
-                : (hideRecents ? FreezePanelHiddenActivity.class : FreezePanelActivity.class));
-        target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent target = new Intent(this, FreezeListActivity.class);
+        // 复用已有任务时不播系统转场，避免 vivo 等 ROM 在这段转场里先展示旧标签那一帧
+        target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        if (hideRecents) {
+            // 隐藏后台合并到同一主界面后，用 Intent 标记让任务从创建起就不进最近任务，
+            // 和原来隐藏入口 Manifest 的 excludeFromRecents 效果一致。
+            target.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+        }
         target.putExtra(FreezeListActivity.EXTRA_CHECK_PRIV, true);
         if (!fullscreen) {
-            // 冰箱式单实例复用：不再 CLEAR_TASK 重建任务，已有面板由 singleTask 直接
+            // 冰箱式单实例复用：不再 CLEAR_TASK 重建任务，已有主界面由 singleTask 直接
             // onNewIntent 拉到前台；只有冷启动时才是新任务。
             target.putExtra(FreezeListActivity.EXTRA_PLAY_INTRO, true);
         }
+        target.putExtra(FreezeListActivity.EXTRA_FORCE_PANEL, !fullscreen);
         startActivity(target);
         leaveAndForget(!fullscreen && DonghuaConfig.ENABLED);
     }

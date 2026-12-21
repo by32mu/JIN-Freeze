@@ -18,8 +18,6 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.WindowCompat;
 
 import com.jin.freeze.ui.FreezeListActivity;
-import com.jin.freeze.ui.FreezePanelActivity;
-import com.jin.freeze.ui.FreezePanelHiddenActivity;
 
 /**
  * 2.10.63-donghua：冰箱式欢迎 Splash（对应 IceBox 的 SplashScreen2Activity）。
@@ -130,15 +128,6 @@ public class DonghuaSplashActivity extends AppCompatActivity implements DonghuaL
         WindowCompat.getInsetsController(w, decor).setAppearanceLightNavigationBars(false);
     }
 
-    private boolean shouldHideRecents() {
-        Intent it = getIntent();
-        if (it != null && it.hasExtra(EXTRA_HIDE_RECENTS)) {
-            return it.getBooleanExtra(EXTRA_HIDE_RECENTS, false);
-        }
-        return getSharedPreferences("freeze_list", MODE_PRIVATE)
-                .getBoolean("hide_recents", false);
-    }
-
     private void startPanel() {
         if (panelStarted || isFinishing()) {
             return;
@@ -148,13 +137,15 @@ public class DonghuaSplashActivity extends AppCompatActivity implements DonghuaL
             splash.removeCallbacks(startPanelRunnable);
             splash.postDelayed(forceFadeRunnable, DonghuaConfig.SPLASH_WAIT_PANEL_FALLBACK_MS);
         }
-        Class<?> target = shouldHideRecents()
-                ? FreezePanelHiddenActivity.class
-                : FreezePanelActivity.class;
-        Intent intent = new Intent(this, target);
-        // 与 LaunchActivity.enter() 保持同一组参数：权限探测 + 面板冷启动标记
+        Intent intent = new Intent(this, FreezeListActivity.class);
+        // 与 LaunchActivity.enter() 保持同一组参数：权限探测 + 面板冷启动标记 + 强制半屏
         intent.putExtra(FreezeListActivity.EXTRA_CHECK_PRIV, true);
         intent.putExtra(FreezeListActivity.EXTRA_PLAY_INTRO, true);
+        intent.putExtra(FreezeListActivity.EXTRA_FORCE_PANEL, true);
+        if (getSharedPreferences("freeze_list", MODE_PRIVATE)
+                .getBoolean("hide_recents", false)) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+        }
         startActivity(intent);
         // 禁止系统默认切页动画，面板透明窗口直接叠在蓝色 Splash 上
         overridePendingTransition(0, 0);

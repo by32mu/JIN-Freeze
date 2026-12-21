@@ -113,12 +113,20 @@ public final class Skin {
      * 「变成另一个颜色」、深色换好的深灰又跳回老深蓝。现在固定返回 TREASURE，
      * 与设置页皮肤列表第一项「默认」一致；手动选过皮肤的用户仍走下面的存档分支。
      */
-    public static int get(Context c) {
+    public static int stored(Context c) {
         SharedPreferences p = prefs(c);
         if (!p.contains(KEY)) {
             return TREASURE;
         }
         return valid(p.getInt(KEY, TREASURE));
+    }
+
+    public static int get(Context c) {
+        int v = stored(c);
+        if (v != DEFAULT && WallpaperSource.hasWallpaperCurrent(c)) {
+            return DEFAULT;
+        }
+        return v;
     }
 
     public static boolean liquid(Context c) {

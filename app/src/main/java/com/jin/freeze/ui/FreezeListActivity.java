@@ -124,6 +124,18 @@ import java.util.zip.ZipOutputStream;
  */
 public class FreezeListActivity extends BaseActivity {
 
+    /** 当前存活的主界面弱引用：桌面入口复用旧窗口、跳过欢迎页用。 */
+    private static volatile java.lang.ref.WeakReference<FreezeListActivity> sAlive;
+    /** recreate() 原位切形态时的跨实例交接：目标是否半屏 + 新 Intent。 */
+    private static volatile Boolean sRecreatePanelMode;
+    private static volatile Intent sRecreateIntent;
+
+    public static boolean isAliveFor(Class<?> target) {
+        FreezeListActivity a = sAlive == null ? null : sAlive.get();
+        return a != null && !a.isFinishing() && !a.isDestroyed()
+                && (target == null || target.isInstance(a));
+    }
+
     private static final String PREFS = "freeze_list";
     private static final String KEY_PKGS = "pkgs";
     /** 最近几次批量迁移的批次结论（诊断用，环形保留 {@link #MAX_MIGRATE_KEEP} 条）。 */
@@ -204,6 +216,9 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_RECENT_ICONS = "recent_icons_on";
     /** 个性设置-已解冻最近任务：底部浮条显示最近打开且仍未冻结的应用，上滑冻结。 */
     private static final String KEY_UNFROZEN_RECENTS_ON = "unfrozen_recents_on";
+    /** 悬浮最近按钮（贴边收起小半胶囊）底板档位：100 = 不透明，0 = 全透明。 */
+    private static final String KEY_DOCK_BALL_SURFACE = "dock_ball_surface";
+    private static final int DOCK_BALL_SURFACE_DEFAULT = 100;
     private static final String KEY_UNFROZEN_RECENTS_ORDER = "unfrozen_recents_order";
     private static final String KEY_UNFROZEN_RECENTS_COLLAPSED = "unfrozen_recents_collapsed";
     private static final String KEY_UNFROZEN_RECENTS_DOCK_X = "unfrozen_recents_dock_x";
@@ -505,8 +520,11 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_PANEL_RADIUS_SEEDED = "panel_radius_seeded";
     /** 底部雪花按钮底板档位：与面板同一套语义，单独记忆。 */
     private static final String KEY_FAB_SURFACE = "fab_surface";
-    /** 自定义壁纸下底部冻结按钮的模糊度：0 = 不模糊且完全透明，100 = 最模糊且不透明。 */
+    /** 自定义壁纸下底部冻结按钮的模糊度：0 = 不模糊（清晰壁纸块），100 = 最模糊；不透明度由「透明度」单独控制。 */
     private static final String KEY_FAB_WP_BLUR = "fab_wp_blur";
+    /** 自定义壁纸下底部按钮底板档位：与无壁纸的档位彻底分开，默认「透明度 50%」。 */
+    private static final String KEY_FAB_WP_SURFACE = "fab_wp_surface";
+    private static final int FAB_WP_SURFACE_DEFAULT = 50;
     /** 全屏背景档位：0=完全透明、50=模糊、100=实心；与半屏的 panel_surface 各自记忆。 */
     private static final String KEY_FULL_SURFACE = "full_surface";
     /** 全屏「外部模糊」档位：0=不模糊（外面看得清）、100=最模糊；没设过时跟随全屏背景。 */
@@ -525,6 +543,10 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_CLASSIC_SEARCH_ALPHA = "classic_search_alpha";
     /** 启动时检查 root / Shizuku：入口带上这个标记，页面起来后探测一次。 */
     public static final String EXTRA_CHECK_PRIV = "check_priv";
+    /** 强制形态：带此 extra 时按其布尔值决定是否半屏（true=半屏、false=全屏）；不带则跟随 fullscreen_open。 */
+    public static final String EXTRA_FORCE_PANEL = "force_panel";
+    /** 悬浮快捷方式入口：要求把主界面窗口切成 TYPE_APPLICATION_OVERLAY。 */
+    public static final String EXTRA_FLOAT_PANEL = "float_panel";
     /** 默认实心：与装机现有观感一致，升级后不突然变样。 */
     private static final int SURFACE_SOLID = 100;
     /** 全屏悬浮冻结按钮底板默认档位：与半屏一致，「透明度」0%（100 = 不透明）。 */
@@ -547,6 +569,8 @@ public class FreezeListActivity extends BaseActivity {
     private LinearLayout dockShell;
     private HorizontalScrollView dockScroll;
     private LinearLayout dockRow;
+    private View dockAlphaLabelView;
+    private View dockAlphaBarView;
     private ImageButton dockToggle;
     private int dockToggleStyleState = -1;
     private int dockToggleArrowState = -1;
@@ -884,8 +908,12 @@ public class FreezeListActivity extends BaseActivity {
     private boolean editMode;
     /** 移除模式下点红标是否同时解冻（长按减号选「移除列表并解冻」时为 true）。 */
     private boolean editUnfreeze;
-    /** 半屏浮层承载形态（从快捷方式进入）；全屏页为 false。 */
+    /** 半屏/全屏统一由同一个 Activity 承载：true=半屏面板，false=全屏列表。 */
     private boolean panelMode;
+    /** 悬浮快捷方式入口：本次窗口需要切成悬浮窗类型，以及当前是否已经切过。 */
+    private boolean floatPanelRequested;
+    private boolean floatPanelApplied;
+    private int originalWindowType = -1;
     /**
      * 上次真正下发给窗口的模糊半径（-1 = 未知，需要重压一次）。
      * 每次 setAttributes 带模糊半径，系统都会重放一次模糊过渡（约 0.5s），
@@ -1547,17 +1575,9 @@ public class FreezeListActivity extends BaseActivity {
                         .putString(lk(KEY_WALLPAPER_URI), uri.toString())
                         .putInt(lk(KEY_WALLPAPER_BLUR), 0)
                         .apply();
-                // 铺底皮肤下自定义壁纸会被忽略：先记住用户原来的皮肤，再切到「经典」
-                // 皮肤让壁纸能显示；这样清除壁纸时可以恢复回用户选壁纸前用的那款皮肤
-                if (Skin.flowing(this)) {
-                    prefs().edit().putInt(KEY_WALLPAPER_PREV_SKIN, Skin.get(this)).apply();
-                    applySkin(Skin.DEFAULT, null);
-                }
                 mirrorWallpaperToOtherIfGlobal();
                 rebuildWallpaperDrawable();
-                applyWallpaperBackground();
-                refreshGlobalSurfaceBg();
-                applySkinRowForWallpaper();
+                refreshForEffectiveSkinChange();
                 if (layoutWpState != null) {
                     layoutWpState.setText("已设置（点击清除）");
                 }
@@ -1580,10 +1600,58 @@ public class FreezeListActivity extends BaseActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        Intent launchIntent = getIntent();
+        // 形态要在 super.onCreate 之前确定：BaseActivity 在 onCreate 里会读取 isPanelMode()
+        // 来决定系统栏留白与图标深浅，晚设会先按全屏跑一遍。
+        // 同 Activity recreate 切换形态时优先用静态交接结果（ActivityClientRecord 里可能还是旧 Intent）。
+        Boolean recreateMode = sRecreatePanelMode;
+        if (recreateMode != null) {
+            sRecreatePanelMode = null;
+            Intent pendingIntent = sRecreateIntent;
+            sRecreateIntent = null;
+            if (pendingIntent != null) {
+                launchIntent = pendingIntent;
+                setIntent(pendingIntent);
+            }
+            panelMode = recreateMode;
+        } else {
+            panelMode = resolvePanelMode(launchIntent);
+        }
+        boolean wantsFloat = launchIntent != null
+                && launchIntent.getBooleanExtra(EXTRA_FLOAT_PANEL, false);
+        floatPanelRequested = panelMode && wantsFloat;
+        if (floatPanelRequested) {
+            // 悬浮快捷方式入口：沿用原半屏悬浮页的做法，先关窗口动画并记住原始窗口类型，
+            // 等窗口 attach 后再切成 TYPE_APPLICATION_OVERLAY。
+            getWindow().setWindowAnimations(0);
+            originalWindowType = getWindow().getAttributes().type;
+        }
+        // 先同步当前形态，Skin.get 才能按本形态是否设了自定义壁纸解析皮肤
+        WallpaperSource.setUiMode(srcMode());
         super.onCreate(savedInstanceState);
+        // 老版本选自定义壁纸时会把全局皮肤改成 DEFAULT，先按记录的旧皮肤恢复；
+        // 现在由 Skin.get 按当前形态是否有壁纸临时解析为 DEFAULT，不再污染另一形态。
+        int wpPrevSkin = prefs().getInt(KEY_WALLPAPER_PREV_SKIN, -1);
+        if (wpPrevSkin >= 0) {
+            if (Skin.stored(this) == Skin.DEFAULT && wpPrevSkin != Skin.DEFAULT) {
+                Skin.set(this, wpPrevSkin);
+            }
+            prefs().edit().remove(KEY_WALLPAPER_PREV_SKIN).apply();
+        }
+        // 全局美化同步改为默认开启：老版本存过默认 false 的用户也一次性迁到开启，
+        // 之后用户手动关掉仍按他的选择保留。
+        if (!prefs().contains("global_theme_default_on_v1")) {
+            prefs().edit()
+                    .putBoolean(KEY_GLOBAL_THEME, true)
+                    .putBoolean("global_theme_default_on_v1", true)
+                    .apply();
+        }
         // 记下本实例的诞生时刻：比它晚的「任务完成」事件才需要补刷新
         createdStamp = android.os.SystemClock.uptimeMillis();
-        panelMode = isPanelMode();
+        sAlive = new java.lang.ref.WeakReference<>(this);
+        // 隐藏后台已合并到本 Activity，尽早按偏好同步任务属性，避免新任务在首帧前出现在最近任务里。
+        panelHideRecents = prefs().getBoolean(KEY_PANEL_HIDE_RECENTS, false);
+        syncRecentsExclusion();
         // 借鉴冰箱：在 setContentView 之前就把退出时所在的标签恢复好，保证首帧就是
         // 退出时的标签页，不会先画一帧默认的「用户应用」。
         loadTabs();
@@ -1592,9 +1660,6 @@ public class FreezeListActivity extends BaseActivity {
         // 图标按页面主题刷成深色（否则深壁纸上黑图标看不见）、也不会动状态栏底色。
         if (panelMode) {
             Ui.markPanelPage(this);
-            // 弹窗挂上来后系统会按弹窗主题把图标刷成深色，登记「按壁纸亮度重算」入口，
-            // 由 Ui 在弹窗 attach 后自动补一次，长按图标那种弹窗才不会留下黑图标。
-            Ui.registerPanelBarRestorer(this, this::applyPanelStatusIconsTo);
             // 刚从全屏切回半屏：等这一趟过渡稳定后，把那张「全屏列表」的快照删掉
             scheduleTaskSnapshotPurge();
             // 系统「预启动」那张整页预览图（pre_starting_bitmap）同理：内容是全屏列表时，
@@ -1602,8 +1667,11 @@ public class FreezeListActivity extends BaseActivity {
             schedulePreStartingPurge(1500);
         } else {
             Ui.unmarkPanelPage(this);
-            Ui.unregisterPanelBarRestorer(this);
         }
+        // 半屏按桌面壁纸、全屏自定义壁纸按自定义壁纸亮度，都由本页统一决定状态栏图标
+        // 深浅；设置页 / 快面板 / 二级弹窗的窗口挂上来时也必须走这里，否则系统会按
+        // 弹窗主题把图标刷成深色，在全屏深色自定义壁纸上就「不反色」。
+        Ui.registerPanelBarRestorer(this, this::applyPanelStatusIconsTo);
         // 始终按设置档位显示，不做冷启动遮罩。
         coldStartMask = false;
         // 先让 ShizukuGate 拿到 Context：权限探测要用它读「用户点过允许」的记录
@@ -2079,6 +2147,18 @@ public class FreezeListActivity extends BaseActivity {
             applyPanelFabPosition();
             applyPanelBarState();
             applyWallpaperBackground();
+            // 半屏首次 layout 完成、还没绘制前就把偏移落到位：否则按钮会先按 XML 的贴底位置
+            // 画一帧，再被 post 里的 translationY/translationX 推走，全屏切半屏时看起来就是抖一下。
+            View panelFabParent = (View) fabGroup.getParent();
+            if (panelFabParent != null && panelFabParent != fabLayoutParent) {
+                fabLayoutParent = panelFabParent;
+                panelFabParent.addOnLayoutChangeListener(
+                        (v, l, t, r, b, ol, ot, or, ob) -> {
+                            if (panelMode) {
+                                applyPanelFabPositionImmediate();
+                            }
+                        });
+            }
         } else {
             applyFullscreenSurface();
             applyFullscreenFabSurface();
@@ -2733,6 +2813,8 @@ public class FreezeListActivity extends BaseActivity {
         float[] radii = new float[]{r, r, r, r, 0, 0, 0, 0};
         if (d instanceof android.graphics.drawable.GradientDrawable) {
             ((android.graphics.drawable.GradientDrawable) d).setCornerRadii(radii);
+        } else if (d instanceof WallpaperDrawable) {
+            ((WallpaperDrawable) d).setTopRadius(r);
         } else if (d instanceof android.graphics.drawable.LayerDrawable) {
             android.graphics.drawable.LayerDrawable ld =
                     (android.graphics.drawable.LayerDrawable) d;
@@ -2752,10 +2834,34 @@ public class FreezeListActivity extends BaseActivity {
             applyFlowingFabBackdrop();
             return;
         }
-        int pct = prefs().getInt(lk(KEY_FAB_SURFACE),
-                panelMode ? PANEL_FAB_SURFACE_DEFAULT : FULL_FAB_SURFACE_DEFAULT);
+        int pct = fabSurfaceStored();
         applySurface(fabGroup, pct);
         applySurface(unfreezeFab, pct);
+    }
+
+    /** 当前底部按钮是否按自定义壁纸档位取值（与无壁纸时的透明度分开记忆）。 */
+    private boolean fabUsesWallpaperSurface() {
+        return wallpaperBitmap != null && !fabUsesGlass();
+    }
+
+    private String fabSurfaceKey() {
+        if (fabUsesWallpaperSurface()) {
+            return panelMode ? lk(KEY_FAB_WP_SURFACE) : KEY_FAB_WP_SURFACE;
+        }
+        return panelMode ? lk(KEY_FAB_SURFACE) : KEY_FULL_FAB_SURFACE;
+    }
+
+    private String fabOtherSurfaceKey() {
+        if (fabUsesWallpaperSurface()) {
+            return panelMode ? KEY_FAB_WP_SURFACE : "panel_" + KEY_FAB_WP_SURFACE;
+        }
+        return panelMode ? KEY_FULL_FAB_SURFACE : "panel_" + KEY_FAB_SURFACE;
+    }
+
+    private int fabSurfaceStored() {
+        int def = fabUsesWallpaperSurface() ? FAB_WP_SURFACE_DEFAULT
+                : (panelMode ? PANEL_FAB_SURFACE_DEFAULT : FULL_FAB_SURFACE_DEFAULT);
+        return Math.max(0, Math.min(100, prefs().getInt(fabSurfaceKey(), def)));
     }
 
     /** 底部冻结按钮是否走玻璃底：流光、玻璃家族（默认 / 深空灰 / 柔光四款）都走，
@@ -2782,7 +2888,7 @@ public class FreezeListActivity extends BaseActivity {
     /** 上一次生成磨砂底时的按钮几何，位置/尺寸没变就不重复生成，避免 layout 回调互相触发。 */
     private int fabPlateKey;
 
-    /** 自定义壁纸下底部冻结按钮的模糊度：0 = 不模糊且完全透明，100 = 最模糊且不透明。 */
+    /** 自定义壁纸下底部冻结按钮的模糊度：0 = 不模糊（清晰壁纸块），100 = 最模糊；不透明度由「透明度」单独控制。 */
     private int fabWpBlurPct() {
         return clampInt(prefs().getInt(lk(KEY_FAB_WP_BLUR), 60), 0, 100);
     }
@@ -2827,10 +2933,12 @@ public class FreezeListActivity extends BaseActivity {
         boolean glass = hidesTuningRows();
         boolean wp = wallpaperBitmap != null && !glass;
         if (fabBlurSection != null) {
-            fabBlurSection.setVisibility(wp ? View.VISIBLE : View.GONE);
+            // 自定义壁纸下按钮与贴边条同用全局壁纸底（走壁纸模糊度），不再保留独立的按钮模糊度
+            fabBlurSection.setVisibility(View.GONE);
         }
         if (fabAlphaSection != null) {
-            fabAlphaSection.setVisibility(wp || glass ? View.GONE : View.VISIBLE);
+            // 自定义壁纸下也保留「透明度」滑块：手动调底板不透明度，和上面的模糊度解耦
+            fabAlphaSection.setVisibility(glass ? View.GONE : View.VISIBLE);
         }
         // 明暗度 / 壁纸模糊度只对自定义壁纸有意义，没壁纸时收起
         if (wpDimSection != null) {
@@ -2874,7 +2982,7 @@ public class FreezeListActivity extends BaseActivity {
             applyFlowingFabBackdrop();
             return;
         }
-        if (wallpaperBitmap == null || fabBlurSource == null || fabBlurSource.isRecycled()) {
+        if (wallpaperBitmap == null || WallpaperSource.globalBitmap(this) == null) {
             // -1 表示已经恢复过主题底板，避免 layout 回调反复重设
             if (fabPlateKey != -1) {
                 // 冻结/解冻两颗都回主题圆底：之前解冻用的是 bg_fab_group（圆角矩形），
@@ -2909,8 +3017,9 @@ public class FreezeListActivity extends BaseActivity {
         if (unfreezeFab != null && unfreezePlate != null) {
             unfreezeFab.setBackground(unfreezePlate);
         }
-        // 壁纸下底板的不透明度直接用模糊度档位：0 = 完全透明，100 = 不透明
-        int alpha = Math.round(255f * fabWpBlurPct() / 100f);
+        // 自定义壁纸下使用独立档位，默认透明度 50%；清除壁纸后仍回原档位
+        int surfacePct = fabSurfaceStored();
+        int alpha = Math.round(255f * surfacePct / 100f);
         if (fabGroup.getBackground() != null) {
             fabGroup.getBackground().mutate().setAlpha(alpha);
         }
@@ -2920,59 +3029,29 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 把壁纸在按钮位置的那一块做成磨砂底：用降采样位图 + BitmapShader 的缩放矩阵对齐，
-     * 放大时自带平滑模糊；再叠一层很淡的白色和原来的 1dp 描边。
+     * 自定义壁纸下底部按钮的底板：复用贴边条同一套「全局壁纸底 + 壁纸明暗 + 1dp 边缘高光」，
+     * 不再在按钮局部单独取样加白膜/深色描边，浅色壁纸也不会发黑。
      */
     private android.graphics.drawable.Drawable frostedFabPlate(View v, boolean circle) {
-        if (v == null || wallpaperBitmap == null || fabBlurSource == null) {
+        if (v == null || v.getWidth() <= 0 || v.getHeight() <= 0) {
             return null;
         }
-        View holder = findViewById(panelMode ? R.id.panel : R.id.page_root);
-        if (holder == null || holder.getWidth() <= 0 || holder.getHeight() <= 0) {
-            return null;
-        }
-        int[] hp = new int[2];
-        int[] vp = new int[2];
-        holder.getLocationOnScreen(hp);
-        v.getLocationOnScreen(vp);
-        float scale = Math.max((float) holder.getWidth() / wallpaperBitmap.getWidth(),
-                (float) holder.getHeight() / wallpaperBitmap.getHeight());
-        float drawnLeft = (holder.getWidth() - wallpaperBitmap.getWidth() * scale) / 2f;
-        float drawnTop = (holder.getHeight() - wallpaperBitmap.getHeight() * scale) / 2f;
-        android.graphics.BitmapShader shader = new android.graphics.BitmapShader(fabBlurSource,
-                android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
-        android.graphics.Matrix matrix = new android.graphics.Matrix();
-        // 降采样图与原图的 1/fabBlurDiv 关系直接并进缩放里，屏幕坐标 → 位图坐标
-        matrix.setScale(scale / fabBlurDiv, scale / fabBlurDiv);
-        matrix.postTranslate(drawnLeft - (vp[0] - hp[0]), drawnTop - (vp[1] - hp[1]));
-        shader.setLocalMatrix(matrix);
-
-        android.graphics.drawable.ShapeDrawable plate =
-                new android.graphics.drawable.ShapeDrawable(circle
-                        ? new android.graphics.drawable.shapes.OvalShape()
-                        : new android.graphics.drawable.shapes.RoundRectShape(
-                        new float[]{Ui.dp(this, 26), Ui.dp(this, 26), Ui.dp(this, 26),
-                                Ui.dp(this, 26), Ui.dp(this, 26), Ui.dp(this, 26),
-                                Ui.dp(this, 26), Ui.dp(this, 26)}, null, null));
-        plate.getPaint().setShader(shader);
-        plate.getPaint().setAntiAlias(true);
-        plate.getPaint().setFilterBitmap(true);
-
-        // 很淡的白色磨砂 + 原描边，保证按钮边界还看得出来
-        android.graphics.drawable.GradientDrawable scrim =
+        // 自定义壁纸下按钮背景直接透底，只保留与面板同款的 1dp 边缘高光；
+        // 不再在按钮局部重新铺一层壁纸，避免与页面壁纸产生错位/色差。
+        android.graphics.drawable.GradientDrawable edge =
                 new android.graphics.drawable.GradientDrawable();
-        scrim.setShape(circle ? android.graphics.drawable.GradientDrawable.OVAL
+        edge.setShape(circle ? android.graphics.drawable.GradientDrawable.OVAL
                 : android.graphics.drawable.GradientDrawable.RECTANGLE);
         if (!circle) {
-            scrim.setCornerRadius(Ui.dp(this, 26));
+            edge.setCornerRadius(Ui.dp(this, 26));
         }
-        scrim.setColor(0x1FFFFFFF);
-        // 深色模式沿用原「深空灰」（现默认深色）那颗的描边色，不随资源反色
-        scrim.setStroke(Ui.dp(this, 1), Skin.night(this)
-                ? 0xFF2A2E35 : getColor(R.color.fab_circle_stroke));
-        return new android.graphics.drawable.LayerDrawable(
-                new android.graphics.drawable.Drawable[]{plate, scrim});
+        edge.setColor(0x00000000);
+        edge.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)),
+                Ui.panelEdgeStroke(this));
+        return edge;
     }
+
+
 
     // ---------------- 自定义壁纸 ----------------
 
@@ -3059,7 +3138,7 @@ public class FreezeListActivity extends BaseActivity {
 
     private void swapWallpaperBitmap(Bitmap bmp) {
         wallpaperBitmap = bmp;
-        wallpaperDrawable = new WallpaperDrawable(bmp, panelMode ? Ui.dp(this, 20) : 0);
+        wallpaperDrawable = new WallpaperDrawable(bmp, panelMode ? panelRadiusPx() : 0);
     }
 
     /** 按目标视图尺寸解码（屏幕宽高）：由 WallpaperSource 统一缓存，反复打开不再重复解码。 */
@@ -3175,18 +3254,38 @@ public class FreezeListActivity extends BaseActivity {
         // 窗口 dim 全部清掉，状态栏图标才能一起反色。
         if (surfaceAlpha != 1 && surfaceAlpha != 2) {
             dimDialogLikeSheet(dialog);
-            if (w != null) {
-                // dialog.show() 之前下发 appearance 会被窗口挂载覆盖，show 之后再补两次，
-                // 保证窗口属性最终是「深色图标」（夜间则相反）。
-                final android.view.Window fw = w;
-                android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-                h.postDelayed(() -> Ui.barIconsLikeSheet(fw), 120);
-                h.postDelayed(() -> Ui.barIconsLikeSheet(fw), 480);
+        }
+        if (w != null) {
+            // dialog.show() 之前下发 appearance 会被窗口挂载覆盖，show 之后再补几次，
+            // 保证窗口属性最终是页面口径（设置页/快面板也要补，否则系统会按弹窗主题
+            // 把图标刷成深色，全屏自定义壁纸下就与首页反色不一致）。
+            final android.view.Window fw = w;
+            android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+            if (surfaceAlpha == 1 || surfaceAlpha == 2) {
+                // 首帧前就同步下发一次，并在 decor 挂载时立刻再补：避免弹窗先按深色图标画一帧、
+                // 等 postDelayed 才变白造成的状态栏闪一下。
+                Ui.barIconsLikeSheet(fw);
+                View decor = fw.getDecorView();
+                if (decor != null) {
+                    decor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                        @Override
+                        public void onViewAttachedToWindow(View v) {
+                            Ui.barIconsLikeSheet(fw);
+                        }
+
+                        @Override
+                        public void onViewDetachedFromWindow(View v) {
+                        }
+                    });
+                }
+                h.postDelayed(() -> Ui.barIconsLikeSheet(fw), 0);
             }
+            h.postDelayed(() -> Ui.barIconsLikeSheet(fw), 120);
+            h.postDelayed(() -> Ui.barIconsLikeSheet(fw), 480);
         }
         // 设置页/快面板（surfaceAlpha 1、2）：不在这里压暗——本方法离 dialog.show() 还隔着
         // 一大段构建代码，提前挂 scrim 会「先黑一下再弹窗」。压暗在 show() 前一瞬由
-        // showPanelScrim() 挂上，几何里也已清掉窗口 dim，图标沿用宿主 Activity 的深色。
+        // showPanelScrim() 挂上，几何里也已清掉窗口 dim。
         if (!liquid) {
             return;
         }
@@ -3455,6 +3554,66 @@ public class FreezeListActivity extends BaseActivity {
         applyHeaderTone();
         // 全屏搜索框的文字/提示/放大镜也跟随壁纸明暗（壁纸变更后重刷）
         applyFullscreenTextColors();
+        applyEmptyStateWallpaperColors();
+    }
+
+    /** 列表为空时的空态图标、标题、提示与添加入口，同样跟随壁纸明暗反色。 */
+    private void applyEmptyStateWallpaperColors() {
+        View empty = findViewById(R.id.panel_empty);
+        if (empty == null) {
+            return;
+        }
+        int fg = wpPageFg(getColor(R.color.text_primary));
+        int fg2 = wpPageFgSecondary(getColor(R.color.text_secondary));
+        int accent = wpPageFg(getColor(R.color.blue));
+        if (empty instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) empty;
+            TextView title = g.findViewWithTag("empty_title");
+            TextView hint = g.findViewById(R.id.empty_hint);
+            TextView add = g.findViewById(R.id.empty_add);
+            if (title == null) {
+                // 半屏布局里标题没有 tag，按子项顺序找第一个 TextView
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    View c = g.getChildAt(i);
+                    if (c instanceof TextView && c.getId() != R.id.empty_hint
+                            && c.getId() != R.id.empty_add) {
+                        title = (TextView) c;
+                        break;
+                    }
+                }
+            }
+            if (title != null) {
+                title.setTextColor(fg);
+            }
+            if (hint != null) {
+                hint.setTextColor(fg2);
+            }
+            if (add != null) {
+                add.setTextColor(accent);
+            }
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View c = g.getChildAt(i);
+                if (c instanceof ImageView) {
+                    // 只有压着自定义壁纸时才按壁纸明暗给空态图案反色；
+                    // 默认皮肤恢复图案原本的着色（清除临时 tint），不要染成灰色
+                    ((ImageView) c).setImageTintList(pageOnWallpaper()
+                            ? ColorStateList.valueOf(fg) : null);
+                } else if (c instanceof TextView) {
+                    TextView tv = (TextView) c;
+                    if (tv == title) {
+                        continue;
+                    }
+                    if (tv.getId() == R.id.empty_hint) {
+                        tv.setTextColor(fg2);
+                    } else if (tv.getId() == R.id.empty_add) {
+                        tv.setTextColor(accent);
+                    } else {
+                        // 半屏空态里没有 id 的提示行
+                        tv.setTextColor(fg2);
+                    }
+                }
+            }
+        }
     }
 
     /** 全屏顶栏文字/图标色：有壁纸且横幅不是实心时按壁纸明暗取白/黑，否则用主题主色。 */
@@ -3655,11 +3814,7 @@ public class FreezeListActivity extends BaseActivity {
         setPageBackdropAlpha(alpha);
         // 外面糊到什么程度由「全屏外模糊」单独控制（0 = 外面看得清，100 = 最糊）
         applyWindowBlur(w, fullBlurPct());
-        boolean lightBars = fullBarIconsLight(coldStartMask);
-        androidx.core.view.WindowInsetsControllerCompat controller =
-                androidx.core.view.WindowCompat.getInsetsController(w, w.getDecorView());
-        controller.setAppearanceLightStatusBars(lightBars);
-        controller.setAppearanceLightNavigationBars(lightBars);
+        applyFullscreenBarIcons();
     }
 
     /**
@@ -3690,6 +3845,29 @@ public class FreezeListActivity extends BaseActivity {
         WindowInsetsControllerCompat controller = statusIconsController();
         controller.setAppearanceLightStatusBars(lightBars);
         controller.setAppearanceLightNavigationBars(lightBars);
+        // 半屏会写旧的 systemUiVisibility LIGHT 标志；来回切换后只走新版 controller 在部分
+        // HyperOS 机型上不会清掉旧标志，表现为全屏不反色。这里新旧两条一起按最终明暗覆盖。
+        android.view.Window w = getWindow();
+        if (w == null) {
+            return;
+        }
+        android.view.View dv = w.getDecorView();
+        if (dv != null) {
+            int vis = dv.getSystemUiVisibility();
+            int lightFlags = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            dv.setSystemUiVisibility(lightBars ? (vis | lightFlags) : (vis & ~lightFlags));
+        }
+        try {
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            if (w.getStatusBarColor() != android.graphics.Color.TRANSPARENT) {
+                w.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+            }
+            if (w.getNavigationBarColor() != android.graphics.Color.TRANSPARENT) {
+                w.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 只刷新 page_root 底色这一层：整页 alpha 始终只有这一个来源。 */
@@ -3752,11 +3930,6 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     private void clearCustomWallpaper() {
-        // 选壁纸时若从铺底皮肤临时切到了「经典」，清除后恢复回用户选壁纸前用的那款皮肤；
-        // 用户中途手动换过皮肤（不再是经典）时不覆盖，尊重其当前选择
-        int prevSkin = prefs().getInt(KEY_WALLPAPER_PREV_SKIN, -1);
-        boolean restoreSkin = prevSkin >= 0 && Skin.get(this) == Skin.DEFAULT
-                && prevSkin != Skin.DEFAULT;
         prefs().edit()
                 .remove(lk(KEY_WALLPAPER_URI))
                 .remove(lk(KEY_WALLPAPER_ZOOM))
@@ -3771,11 +3944,26 @@ public class FreezeListActivity extends BaseActivity {
         WallpaperSource.drop(srcMode());
         WallpaperSource.setLiveBlur(srcMode(), -1);
         mirrorWallpaperToOtherIfGlobal();
-        applyWallpaperBackground();
-        refreshGlobalSurfaceBg();
+        refreshForEffectiveSkinChange();
+        applySkin(Skin.get(this), null);
+    }
+
+    /** 自定义壁纸增删后，当前形态实际皮肤随之切换：刷新页面、底部按钮与设置页相关行，但不写回全局皮肤。 */
+    private void refreshForEffectiveSkinChange() {
         applySkinRowForWallpaper();
-        if (restoreSkin) {
-            applySkin(prevSkin, null);
+        applyLiquidWallpaperRows(hidesTuningRows());
+        applyLiquidOpacityRows(hidesTuningRows());
+        applyFullscreenSurface();
+        applyWallpaperBackground();
+        refreshFabWallpaperRows();
+        refreshGlobalSurfaceBg();
+        applySearchSurface();
+        if (settingsDialog != null && settingsDialog.isShowing()) {
+            if (Skin.flowing(this)) {
+                Ui.attachLiquidBg(settingsDialog);
+            } else {
+                Ui.detachLiquidBg(settingsDialog);
+            }
         }
     }
 
@@ -5238,8 +5426,7 @@ public class FreezeListActivity extends BaseActivity {
         if (panelMode) {
             return;
         }
-        int pct = Math.max(0, Math.min(100,
-                prefs().getInt(KEY_FULL_FAB_SURFACE, FULL_FAB_SURFACE_DEFAULT)));
+        int pct = fabSurfaceStored();
         applySurface(fabGroup, pct);
         applySurface(unfreezeFab, pct);
     }
@@ -5419,14 +5606,82 @@ public class FreezeListActivity extends BaseActivity {
         anim.start();
     }
 
-    /** 半屏形态由子类打开；全屏入口保持 false。 */
+    /** 当前承载形态：半屏/全屏已合并到同一个 Activity，按实例字段返回。 */
     protected boolean isPanelMode() {
-        return false;
+        return panelMode;
+    }
+
+    /**
+     * 解析本次启动的目标形态：
+     * - Intent 显式带 {@link #EXTRA_FORCE_PANEL}（桌面入口/快捷方式/悬浮入口）时按它；
+     * - 否则跟随「默认形态」偏好 fullscreen_open。
+     */
+    private boolean resolvePanelMode(Intent intent) {
+        if (intent != null && intent.hasExtra(EXTRA_FORCE_PANEL)) {
+            return intent.getBooleanExtra(EXTRA_FORCE_PANEL, false);
+        }
+        return !prefs().getBoolean(KEY_FULLSCREEN_OPEN, true);
+    }
+
+    /**
+     * 悬浮快捷方式入口：把当前 Activity 窗口切成 TYPE_APPLICATION_OVERLAY。
+     * 原来由 FreezePanelActivity 完成，合并主界面后保留同一套加固：
+     * 仅 EXTRA_FLOAT_PANEL=true 时切，失败保持普通半屏窗口；销毁时还原窗口类型。
+     */
+    private void applyFloatingWindowType() {
+        if (!floatPanelRequested || !panelMode) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            return;
+        }
+        try {
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.type = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+            lp.windowAnimations = 0;
+            lp.flags &= ~android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND;
+            // setAttributes 内部会同步到 decor 并调用 updateViewLayout，无需重复调用。
+            getWindow().setAttributes(lp);
+            floatPanelApplied = true;
+        } catch (Throwable ignored) {
+            // 个别 ROM 禁止 Activity 窗口换类型：保留原本 Activity 页面，不影响列表功能。
+            floatPanelApplied = false;
+        }
+    }
+
+    /** 同一任务记录内原位重建切换形态；静态交接保证新实例拿到目标形态与最新 Intent。 */
+    private void recreateInForm(boolean targetPanel, Intent nextIntent) {
+        sRecreatePanelMode = targetPanel;
+        sRecreateIntent = nextIntent == null ? null : new Intent(nextIntent);
+        if (nextIntent != null) {
+            setIntent(nextIntent);
+        }
+        recreate();
+        overridePendingTransition(0, 0);
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (intent != null) {
+            // singleTask 默认不把新 Intent 回写给 Activity，这里同步过来，后续形态判断与重建都用它。
+            setIntent(intent);
+            boolean targetPanel = resolvePanelMode(intent);
+            if (targetPanel != panelMode) {
+                // 同一个 Activity 内原位重建切换半屏/全屏，任务记录不变，不再启新的形态 Activity。
+                recreateInForm(targetPanel, intent);
+                return;
+            }
+            if (intent.getBooleanExtra(EXTRA_FLOAT_PANEL, false) && panelMode) {
+                floatPanelRequested = true;
+                if (!floatPanelApplied) {
+                    getWindow().getDecorView().post(this::applyFloatingWindowType);
+                }
+            }
+        }
         // singleTask 复用时窗口不重建：这里补播过渡，保证第 N 次拉起和第 1 次是同一条节奏
         if (panelMode && intent != null && intent.getBooleanExtra(EXTRA_PLAY_INTRO, false)) {
             intent.removeExtra(EXTRA_PLAY_INTRO);
@@ -5446,6 +5701,10 @@ public class FreezeListActivity extends BaseActivity {
         // 但从最近图标点开后返回时，标签与滚动位置都要保持原样
         if (pendingAnchorPkg == null) {
             resetToDefaultTab();
+        }
+        // 旧半屏子类 onNewIntent 会在最后重读一遍名单，合并后保留这一行为。
+        if (panelMode) {
+            reload();
         }
     }
 
@@ -5743,24 +6002,55 @@ public class FreezeListActivity extends BaseActivity {
      * 同上，但可以指定窗口：弹窗自己那扇窗口也要设——系统按最上层窗口的 appearance 决定
      * 状态栏图标深浅，只改宿主 Activity 时，长按图标这类弹窗一挂上来图标又变深色（看不到）。
      */
-    private void applyPanelStatusIconsTo(android.view.Window win) {
-        if (win == null || !panelMode || statusBarHidden) {
-            return;
+    private boolean applyPanelStatusIconsTo(android.view.Window win) {
+        if (win == null) {
+            return false;
         }
-        // 拉起过渡期间由 syncIntroIcons 统一控制（黑条过半时强制白色）
-        if (introPlaying) {
-            return;
+        if (panelMode) {
+            // 隐藏状态栏 / 拉起过渡期间由其它流程接管，但这里仍返回 true，防止 Ui 按主题刷深色
+            if (statusBarHidden || introPlaying) {
+                return true;
+            }
+            introIconsLight = false;
+            boolean light = !darkBackdrop();
+            androidx.core.view.WindowInsetsControllerCompat ic =
+                    androidx.core.view.WindowCompat.getInsetsController(win, win.getDecorView());
+            ic.setAppearanceLightStatusBars(light);
+            // HyperOS 对 Dialog/浮层窗口只认旧的 systemUiVisibility flag，两条一起设
+            android.view.View dv = win.getDecorView();
+            int vis = dv.getSystemUiVisibility();
+            int lightFlag = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            dv.setSystemUiVisibility(light ? (vis | lightFlag) : (vis & ~lightFlag));
+            return true;
         }
-        introIconsLight = false;
-        boolean light = !darkBackdrop();
-        androidx.core.view.WindowInsetsControllerCompat ic =
-                androidx.core.view.WindowCompat.getInsetsController(win, win.getDecorView());
-        ic.setAppearanceLightStatusBars(light);
-        // HyperOS 对 Dialog/浮层窗口只认旧的 systemUiVisibility flag，两条一起设
+        // 全屏自定义壁纸：状态栏压在壁纸上，弹窗（设置页/快面板/二级弹窗）窗口也要按
+        // 壁纸明暗反色，不能沿用主题口径；没有自定义壁纸时交回 Ui 默认处理。
+        if (!pageOnWallpaper()) {
+            return false;
+        }
+        boolean light = fullBarIconsLight(false);
         android.view.View dv = win.getDecorView();
+        if (dv == null) {
+            return false;
+        }
+        androidx.core.view.WindowInsetsControllerCompat ic =
+                androidx.core.view.WindowCompat.getInsetsController(win, dv);
+        ic.setAppearanceLightStatusBars(light);
+        ic.setAppearanceLightNavigationBars(light);
+        // HyperOS 对 Dialog/浮层窗口只认旧的 systemUiVisibility flag，两条一起设；
+        // 旧的 flag 还要求窗口自己绘制系统栏背景，状态栏色保持透明。
         int vis = dv.getSystemUiVisibility();
-        int lightFlag = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        dv.setSystemUiVisibility(light ? (vis | lightFlag) : (vis & ~lightFlag));
+        int lightFlags = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        dv.setSystemUiVisibility(light ? (vis | lightFlags) : (vis & ~lightFlags));
+        try {
+            win.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            if (win.getStatusBarColor() != android.graphics.Color.TRANSPARENT) {
+                win.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+            }
+        } catch (Throwable ignored) {
+        }
+        return true;
     }
 
     /**
@@ -5844,8 +6134,10 @@ public class FreezeListActivity extends BaseActivity {
         if (panelMode) {
             schedulePanelStatusTone();
         } else {
-            // 从半屏切回全屏：半屏那套状态栏明暗会残留，这里按全屏壁纸重新反色
+            // 从半屏切回全屏：半屏那套状态栏明暗会残留，这里按全屏壁纸重新反色，
+            // 并在首帧布局稳定后再补一次，避免 recreate 后被系统补帧冲掉。
             applyFullscreenBarIcons();
+            getWindow().getDecorView().postDelayed(this::applyFullscreenBarIcons, 260);
         }
     }
 
@@ -5913,11 +6205,16 @@ public class FreezeListActivity extends BaseActivity {
     @Override
     protected void onPostResume() {
         super.onPostResume();
+        if (floatPanelRequested && !floatPanelApplied) {
+            // 原来由 FreezePanelActivity 承载：等 decor 挂到 WindowManager 后再切悬浮窗类型。
+            getWindow().getDecorView().post(this::applyFloatingWindowType);
+        }
         // 快捷方式入口经入口壳中转，回来时系统可能重置过外观，这条路径也补齐
         if (panelMode) {
             schedulePanelStatusTone();
         } else {
             applyFullscreenBarIcons();
+            getWindow().getDecorView().postDelayed(this::applyFullscreenBarIcons, 260);
         }
     }
 
@@ -6287,9 +6584,13 @@ public class FreezeListActivity extends BaseActivity {
 
     /**
      * 全屏 / 半屏自由切换：设置里的形态开关与长按空白后的上下滑共用。
-     * 目标形态开着「隐藏后台」时走对应隐藏入口，保证新任务从创建起就不进最近任务。
+     * 半屏、全屏、隐藏后台已经合并为同一个 singleTask 主界面，这里只改同一任务内
+     * 的形态并原地 recreate，不再启第二个 Activity、也不会换任务记录。
      */
     private void switchForm(boolean toFull) {
+        if (toFull == !panelMode) {
+            return;
+        }
         prefs().edit().putBoolean(KEY_FULLSCREEN_OPEN, toFull).apply();
         // 从全屏切回半屏：本次任务的那张「全屏列表」快照已经作废，打个标记，
         // 等面板起来后把它删掉（见 purgeTaskSnapshotAfterFormSwitch）。
@@ -6308,15 +6609,15 @@ public class FreezeListActivity extends BaseActivity {
             settingsDialog.dismiss();
         }
         settingsDialog = null;
-        boolean hideTarget = prefs().getBoolean(KEY_PANEL_HIDE_RECENTS, false);
-        Class<?> next = toFull
-                ? (hideTarget ? FreezeListHiddenActivity.class : FreezeListActivity.class)
-                : (hideTarget ? FreezePanelHiddenActivity.class : FreezePanelActivity.class);
-        Intent intent = new Intent(this, next);
-        // 与 2.9.99 一致：瞬时切换（无过渡动画），两条路径（开关开/关）速度相同
-        intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
-        startActivity(intent);
-        finish();
+        // 去掉入口带的一次性形态/悬浮标记：重建后跟随刚写入的 fullscreen_open，
+        // 同时避免悬浮窗快捷方式的 Intent 在切到全屏后又被重新应用。
+        Intent cur = getIntent();
+        Intent clean = cur == null ? new Intent() : new Intent(cur);
+        clean.removeExtra(EXTRA_FORCE_PANEL);
+        clean.removeExtra(EXTRA_FLOAT_PANEL);
+        clean.removeExtra(EXTRA_PLAY_INTRO);
+        // 同一任务记录内原位重建，瞬时切换无过渡动画；targetPanel = !toFull。
+        recreateInForm(!toFull, clean);
     }
 
     /**
@@ -7166,8 +7467,56 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
+    /**
+     * 离开应用前把窗口画面同步到“下次启动将要显示的标签”。
+     *
+     * <p>vivo / iQOO 的启动动画会直接复用应用窗口的最后一帧。设了默认标签时，
+     * 离场前切回默认标签；没设默认标签时，下次启动沿用上次停留的标签，
+     * 这里至少强制重绘一遍当前页，确保最后一帧与下次启动页一致，
+     * 不会在 onNewIntent 再切标签时先闪一帧旧「用户应用」列表。
+     * 形态切换、重建和从应用内最近图标跳出时不动标签。
+     */
+    private void syncDefaultTabBeforeLeave() {
+        if (isFinishing() || isDestroyed() || isChangingConfigurations()) {
+            return;
+        }
+        if (sRecreatePanelMode != null || pendingAnchorPkg != null) {
+            return;
+        }
+        String target = defaultTabId();
+        if (target == null || target.isEmpty()) {
+            return;
+        }
+        boolean changed = !target.equals(currentTabId);
+        if (changed) {
+            currentTabId = target;
+            prefs().edit().putString(KEY_CURRENT_TAB, target).apply();
+            setSysHintVisible();
+            renderTabBar();
+            render();
+            scrollToTop();
+        } else {
+            // 没设默认标签时 defaultTabId() 就是“上次停留的标签”。虽然标签没变，
+            // 离开前仍强制重绘一次，把最新一帧刷进窗口缓冲，避免系统启动动画拿到旧标签帧。
+            renderTabBar();
+            render();
+        }
+        if (grid != null) {
+            grid.invalidate();
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        // 按 Home 时 onUserLeaveHint 早于 onPause：提前把标签切回进入目标并重绘，
+        // 争取在 OriginOS 拍离场帧之前就把正确画面刷进窗口缓冲。
+        syncDefaultTabBeforeLeave();
+        super.onUserLeaveHint();
+    }
+
     @Override
     protected void onPause() {
+        syncDefaultTabBeforeLeave();
         // 离开前先同步清掉预启动整页预览图（半屏默认模式还连带清旧快照）。
         // 必须赶在 onStop 之前做：用户按完最近任务 200ms 内就划掉卡片时，onStop 可能还没跑到进程就被杀了。
         purgeLaunchPreviewCachesSync(getTaskId(),
@@ -7213,9 +7562,11 @@ public class FreezeListActivity extends BaseActivity {
                 // 所以卡片里留着的永远是上一次的列表截图；再从最近任务切回来时，
                 // 系统一拍到验证页（它带 FLAG_SECURE）就失败，退回上一张 —— 卡片上就是列表。
                 // 用户 2026-12-11 报的「认证时回到最近任务卡片能看见列表」走的就是这条路。
-                boolean allowShot = !panelHideRecents
-                        && (panelMode || prefs().getBoolean(KEY_FULLSCREEN_OPEN, true))
-                        && !PrivacyGate.enabled(this);
+                // 即使开启了「隐藏最近任务」、或者当前是全屏/半屏切换态，也要让系统继续
+                // 更新本任务的离场快照；任务本身已经由 excludeFromRecents 藏起来，
+                // 关闭截图只会让系统一直沿用很早以前那张旧标签快照，
+                // 下一次 OriginOS 启动动画就会先闪出旧标签。只有隐私模式必须关闭。
+                boolean allowShot = !PrivacyGate.enabled(this);
                 setRecentsScreenshotEnabled(allowShot);
             }
             android.app.ActivityManager am =
@@ -11358,6 +11709,7 @@ public class FreezeListActivity extends BaseActivity {
         dockPillBg = buildDockPillBg(leftSide);
         updateDockShellOutline(leftSide);
         dockToggleStyleState = -1;
+        applyDockArrowTint();
         applyDockToggleStyle(leftSide);
         if (!dockCollapsed && dockHost != null && dockHost.getVisibility() == View.VISIBLE) {
             dockShell.setBackground(dockPillBg);
@@ -11409,7 +11761,15 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 浮条胶囊底：按当前皮肤取与列表/设置卡片同源的底色，贴边侧平边并带 1dp 边缘高光。 */
     private android.graphics.drawable.Drawable buildDockPillBg(boolean leftSide) {
-        int radius = Ui.dp(this, 29);
+        return buildDockPillBg(leftSide, Ui.dp(this, 29), true);
+    }
+
+    private android.graphics.drawable.Drawable buildDockPillBg(boolean leftSide, int radius) {
+        return buildDockPillBg(leftSide, radius, false);
+    }
+
+    private android.graphics.drawable.Drawable buildDockPillBg(boolean leftSide, int radius,
+            boolean openEdgeSide) {
         boolean night = Skin.night(this);
         android.graphics.drawable.Drawable base;
         if (Skin.liquid(this)) {
@@ -11426,26 +11786,109 @@ public class FreezeListActivity extends BaseActivity {
                 int fill = ClassicBg.panelFill(night);
                 base = buildDockRoundFill(radius, leftSide, fill, fill);
             } else {
-                android.graphics.drawable.Drawable wp = Ui.globalWallpaperBg(this);
-                if (wp != null) {
-                    base = wp;
-                } else {
-                    int page = getColor(R.color.page_bg);
-                    base = buildDockRoundFill(radius, leftSide, page, page);
-                }
+                // 自定义壁纸：不铺局部壁纸底，直接透出页面壁纸，只保留描边
+                int page = getColor(R.color.page_bg);
+                base = buildDockRoundFill(radius, leftSide, page, page);
+                base = new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT);
             }
         }
-        // 与设置页/快面板同一圈 1dp 边缘高光，贴边一侧保持平边
-        android.graphics.drawable.GradientDrawable edge =
-                new android.graphics.drawable.GradientDrawable();
-        edge.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        edge.setCornerRadii(dockCornerRadii(leftSide, radius));
-        edge.setColor(0x00000000);
-        edge.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)),
-                Ui.panelEdgeStroke(this));
+        // 与设置页/快面板同一圈 1dp 边缘高光，贴边一侧保持平边；
+        // 自定义壁纸的贴边收起态不画屏幕边缘那条竖线，让底板直接融合进屏幕边缘。
+        int stroke = Math.max(1, Math.round(getResources().getDisplayMetrics().density));
+        Drawable edge;
+        if (openEdgeSide) {
+            edge = buildDockOpenEdgeStroke(leftSide, radius, stroke, Ui.panelEdgeStroke(this));
+        } else {
+            android.graphics.drawable.GradientDrawable g =
+                    new android.graphics.drawable.GradientDrawable();
+            g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            g.setCornerRadii(dockCornerRadii(leftSide, radius));
+            g.setColor(0x00000000);
+            g.setStroke(stroke, Ui.panelEdgeStroke(this));
+            edge = g;
+        }
         return new android.graphics.drawable.LayerDrawable(
                 new android.graphics.drawable.Drawable[]{base, edge});
     }
+
+    /** 贴边收起态描边：完整胶囊轮廓，但靠屏幕边缘一侧用渐变淡出，
+     *  既不留一条生硬的竖线，也不会像断开的「C」形显得线条不完整。 */
+    /** 贴边收起态描边：完整画出朝向屏幕内侧的椭圆弧与上下边，靠屏幕边的竖线不画，直接融入屏幕边缘。 */
+    private android.graphics.drawable.Drawable buildDockOpenEdgeStroke(
+            final boolean leftSide, final float radius, final int strokeWidth, final int color) {
+        return new android.graphics.drawable.Drawable() {
+            private final android.graphics.Paint paint = new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG);
+            private final android.graphics.Path path = new android.graphics.Path();
+            private final android.graphics.RectF rect = new android.graphics.RectF();
+            private final android.graphics.RectF arc = new android.graphics.RectF();
+            private int alpha = 255;
+
+            {
+                paint.setStyle(android.graphics.Paint.Style.STROKE);
+                paint.setStrokeWidth(strokeWidth);
+                paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+                paint.setStrokeCap(android.graphics.Paint.Cap.BUTT);
+                paint.setColor(color);
+            }
+
+            @Override
+            public void draw(android.graphics.Canvas canvas) {
+                android.graphics.Rect b = getBounds();
+                if (b.isEmpty()) {
+                    return;
+                }
+                float inset = strokeWidth / 2f;
+                rect.set(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
+                float r = Math.min(radius, Math.min(rect.height() / 2f, rect.width()));
+                path.reset();
+                if (leftSide) {
+                    path.moveTo(rect.left, rect.top);
+                    path.lineTo(rect.right - r, rect.top);
+                    arc.set(rect.right - 2f * r, rect.top, rect.right, rect.top + 2f * r);
+                    path.arcTo(arc, 270f, 90f);
+                    path.lineTo(rect.right, rect.bottom - r);
+                    arc.set(rect.right - 2f * r, rect.bottom - 2f * r, rect.right, rect.bottom);
+                    path.arcTo(arc, 0f, 90f);
+                    path.lineTo(rect.left, rect.bottom);
+                } else {
+                    path.moveTo(rect.right + inset, rect.top);
+                    path.lineTo(rect.left + r, rect.top);
+                    arc.set(rect.left, rect.top, rect.left + 2f * r, rect.top + 2f * r);
+                    path.arcTo(arc, 270f, -90f);
+                    path.lineTo(rect.left, rect.bottom - r);
+                    arc.set(rect.left, rect.bottom - 2f * r, rect.left + 2f * r, rect.bottom);
+                    path.arcTo(arc, 180f, -90f);
+                    path.lineTo(rect.right + inset, rect.bottom);
+                }
+                paint.setAlpha(alpha);
+                canvas.drawPath(path, paint);
+            }
+
+            @Override
+            public void setAlpha(int a) {
+                alpha = a;
+                invalidateSelf();
+            }
+
+            @Override
+            public int getAlpha() {
+                return alpha;
+            }
+
+            @Override
+            public void setColorFilter(android.graphics.ColorFilter cf) {
+                paint.setColorFilter(cf);
+                invalidateSelf();
+            }
+
+            @Override
+            public int getOpacity() {
+                return android.graphics.PixelFormat.TRANSLUCENT;
+            }
+        };
+    }
+
 
     private void applyDockGradient(android.graphics.drawable.GradientDrawable g, int top, int bottom) {
         if (top == bottom) {
@@ -11456,9 +11899,15 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
-    /** 标识圈/半胶囊底：填充跟随皮肤，保留与设置页同款的 1dp 边缘高光。 */
-    private android.graphics.drawable.GradientDrawable buildDockToggleBg(
+    /** 标识圈/半胶囊底：填充跟随皮肤，自定义壁纸下与展开胶囊同用壁纸底色；
+     *  保留与设置页同款的 1dp 边缘高光。 */
+    private android.graphics.drawable.Drawable buildDockToggleBg(
             boolean collapsed, boolean leftSide) {
+        // 自定义壁纸（黑白皮肤下壁纸生效）：贴边收起的小半胶囊也用同一张壁纸底，
+        // 不再是一块与页面无关的 soft_bg 纯色。
+        if (dockUsesWallpaperBg()) {
+            return buildDockPillBg(leftSide, Ui.dp(this, 25), collapsed);
+        }
         boolean night = Skin.night(this);
         int density = Math.max(1, Math.round(getResources().getDisplayMetrics().density));
         android.graphics.drawable.GradientDrawable bg =
@@ -11493,6 +11942,20 @@ public class FreezeListActivity extends BaseActivity {
             bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         }
         return bg;
+    }
+
+    /** 当前页面是否用自定义壁纸做底（仅黑白皮肤、且设了壁纸时生效）。 */
+    private boolean dockUsesWallpaperBg() {
+        return Skin.get(this) == Skin.DEFAULT && Ui.globalWallpaperBg(this) != null;
+    }
+
+    /** 悬浮条箭头：壁纸底上按明暗黑白反色（暗底白箭头、亮底黑箭头），无壁纸保持蓝色。 */
+    private void applyDockArrowTint() {
+        if (dockToggle == null) {
+            return;
+        }
+        // 悬浮最近按钮的箭头（收起 / 展开）都使用原本蓝色，不按壁纸明暗反色
+        dockToggle.setImageTintList(ColorStateList.valueOf(getColor(R.color.blue)));
     }
 
     /** 拖动预览：被临时隐藏的兄弟视图，松手逐个复原。 */
@@ -11954,7 +12417,7 @@ public class FreezeListActivity extends BaseActivity {
         if (panelMode) {
             return "隐藏半屏标签文字";
         }
-        if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
             return "隐藏标签文字";
         }
         return "隐藏全屏标签文字";
@@ -11963,7 +12426,7 @@ public class FreezeListActivity extends BaseActivity {
     /** 隐藏标签文字落盘：全局美化打开时两个形态一起写，否则只写当前形态。 */
     private void setHideTabRowPref(boolean on) {
         SharedPreferences.Editor e = prefs().edit().putBoolean(lk(KEY_HIDE_TAB_ROW), on);
-        if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
             e.putBoolean(otherKey(KEY_HIDE_TAB_ROW), on);
         }
         e.apply();
@@ -11972,7 +12435,7 @@ public class FreezeListActivity extends BaseActivity {
     /** 显示应用名称落盘：全局美化打开时两个形态一起写，否则只写当前形态。 */
     private void setShowNamePref(boolean on) {
         SharedPreferences.Editor e = prefs().edit().putBoolean(lk(KEY_SHOW_NAME), on);
-        if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
             e.putBoolean(otherKey(KEY_SHOW_NAME), on);
         }
         e.apply();
@@ -12031,7 +12494,7 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 全局美化打开时，壁纸的选图 / 清除 / 模糊度改动同样写到另一形态。 */
     private void mirrorWallpaperToOtherIfGlobal() {
-        if (!prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+        if (!prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
             return;
         }
         SharedPreferences.Editor e = prefs().edit();
@@ -13977,7 +14440,9 @@ public class FreezeListActivity extends BaseActivity {
         // 右侧圆形悬浮标识：展开态显示「收起」箭头，点击收起最近打开；收起后显示「展开」箭头，再点展开
         dockToggle = new ImageButton(this);
         dockToggle.setImageResource(R.drawable.ic_chevron_down);
+        // 悬浮最近按钮的箭头（收起 / 展开）都使用原本蓝色，不按壁纸明暗反色
         dockToggle.setImageTintList(ColorStateList.valueOf(getColor(R.color.blue)));
+        applyDockArrowTint();
         dockToggle.setScaleType(ImageView.ScaleType.FIT_CENTER);
         dockToggle.setPadding(Ui.dp(this, 12), Ui.dp(this, 12),
                 Ui.dp(this, 12), Ui.dp(this, 12));
@@ -14043,6 +14508,7 @@ public class FreezeListActivity extends BaseActivity {
         dockHost.addView(dockShell, shellLp);
         root.addView(dockHost);
         dockHost.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            updateDockBottomMargin();
             if (dockCollapsed) {
                 applyDockBallOffset();
             } else {
@@ -14053,13 +14519,38 @@ public class FreezeListActivity extends BaseActivity {
         });
     }
 
+    /**
+     * 悬浮已解冻条的默认底部边距：以底栏最上沿为基准，浮条贴在底栏上沿上方 4dp。
+     * 半屏面板和全屏内容区高度不同，但都换算成「底栏上沿到页面底」再留 4dp，
+     * 这样展开态默认位置永远落在底栏最上沿上面，不随形态或底栏样式跑偏。
+     */
+    private int dockDefaultBottomMarginPx() {
+        int fallback = Ui.dp(this, 58) + (panelMode ? 0 : navBottomInsetPx);
+        if (dockHost == null) {
+            return fallback;
+        }
+        View parent = dockHost.getParent() instanceof View ? (View) dockHost.getParent() : null;
+        int barTop = bottomBarTopPx();
+        if (parent == null || barTop <= 0 || parent.getHeight() <= 0) {
+            return fallback;
+        }
+        int[] loc = new int[2];
+        parent.getLocationOnScreen(loc);
+        int barTopRel = barTop - loc[1];
+        if (barTopRel <= 0 || barTopRel >= parent.getHeight()) {
+            return fallback;
+        }
+        int desired = parent.getHeight() - barTopRel + Ui.dp(this, 4);
+        return desired > 0 ? desired : fallback;
+    }
+
     private void updateDockBottomMargin() {
         if (dockHost == null || !(dockHost.getLayoutParams() instanceof FrameLayout.LayoutParams)) {
             return;
         }
         FrameLayout.LayoutParams lp =
                 (FrameLayout.LayoutParams) dockHost.getLayoutParams();
-        int margin = Ui.dp(this, 58) + (panelMode ? 0 : navBottomInsetPx);
+        int margin = dockDefaultBottomMarginPx();
         if (lp.bottomMargin != margin) {
             lp.bottomMargin = margin;
             dockHost.setLayoutParams(lp);
@@ -14134,7 +14625,41 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /** 按当前设置与未冻结状态刷新底部浮条；没有内容时整条隐藏。 */
+    private int dockBallSurfacePct() {
+        int def = dockUsesWallpaperBg() ? 50 : DOCK_BALL_SURFACE_DEFAULT;
+        return Math.max(0, Math.min(100, prefs().getInt(KEY_DOCK_BALL_SURFACE, def)));
+    }
+
+    /** 悬浮最近按钮底色透明度：收起贴边半胶囊与展开胶囊共用同一档位，箭头不受影响。 */
+    private void applyDockBallSurfaceAlpha() {
+        int alpha = Math.round(255f * dockBallSurfacePct() / 100f);
+        if (dockToggle != null) {
+            Drawable toggleBg = dockToggle.getBackground();
+            if (toggleBg != null) {
+                toggleBg.mutate().setAlpha(alpha);
+            }
+        }
+        if (dockShell != null) {
+            Drawable shellBg = dockShell.getBackground();
+            if (shellBg != null) {
+                shellBg.mutate().setAlpha(alpha);
+            }
+        }
+    }
+
+
+    private void refreshDockAlphaRowVisibility() {
+        boolean show = showUnfrozenRecents;
+        if (dockAlphaLabelView != null) {
+            dockAlphaLabelView.setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+        if (dockAlphaBarView != null) {
+            dockAlphaBarView.setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+    }
+
     private void refreshUnfrozenDock() {
+        refreshDockAlphaRowVisibility();
         if (dockHost == null || dockRow == null) {
             return;
         }
@@ -14269,6 +14794,7 @@ public class FreezeListActivity extends BaseActivity {
         if (dockHost.getVisibility() != View.VISIBLE) {
             dockHost.setVisibility(View.VISIBLE);
         }
+        applyDockBallSurfaceAlpha();
         applyDockGridPadding(true);
         updateDockBottomMargin();
         if (dockCollapsed) {
@@ -14586,7 +15112,7 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         dockToggleStyleState = state;
-        android.graphics.drawable.GradientDrawable bg =
+        android.graphics.drawable.Drawable bg =
                 dockCollapsed ? buildDockToggleBg(true, leftSide) : null;
         int w;
         int h;
@@ -14603,6 +15129,12 @@ public class FreezeListActivity extends BaseActivity {
             padH = Ui.dp(this, 3);
         }
         dockToggle.setBackground(bg);
+        boolean clipWp = dockCollapsed && dockUsesWallpaperBg();
+        if (clipWp) {
+            updateDockToggleOutline(leftSide);
+        }
+        dockToggle.setClipToOutline(clipWp);
+        applyDockArrowTint();
         dockToggle.setPadding(padH, Ui.dp(this, 12), padH, Ui.dp(this, 12));
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) dockToggle.getLayoutParams();
         lp.width = w;
@@ -14610,7 +15142,28 @@ public class FreezeListActivity extends BaseActivity {
         lp.setMarginStart(0);
         lp.setMarginEnd(0);
         dockToggle.setLayoutParams(lp);
+        applyDockBallSurfaceAlpha();
         updateDockGestureExclusion();
+    }
+
+    private void updateDockToggleOutline(final boolean leftSide) {
+        if (dockToggle == null) {
+            return;
+        }
+        final float radius = Ui.dp(this, 25);
+        dockToggle.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                if (view.getWidth() <= 0 || view.getHeight() <= 0) {
+                    return;
+                }
+                android.graphics.Path path = new android.graphics.Path();
+                path.addRoundRect(new android.graphics.RectF(0, 0,
+                                view.getWidth(), view.getHeight()),
+                        dockCornerRadii(leftSide, radius), android.graphics.Path.Direction.CW);
+                outline.setPath(path);
+            }
+        });
     }
 
     /** 贴边半胶囊/边缘标识圈不被系统侧边返回手势抢走触摸。 */
@@ -19921,23 +20474,35 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         View parent = (View) fabGroup.getParent();
-        fabGroup.post(() -> {
-            int w = parent.getWidth();
-            if (w <= 0 || fabGroup.getWidth() <= 0) {
-                return;
-            }
-            int maxX = Math.max(0, (w - fabGroup.getWidth()) / 2 - Ui.dp(this, 8));
-            int x = Math.max(-maxX, Math.min(maxX, Ui.dp(this, fabDx)));
-            // 只允许往上抬：上限取按钮到列表顶部的真实空间（大屏平板也能拖到顶，但绝不超过顶部）
-            int maxUp = fabMaxLiftPx();
-            int y = Math.max(-maxUp, Math.min(0, -Ui.dp(this, fabDy)));
-            fabGroup.setTranslationX(x);
-            fabGroup.setTranslationY(y);
-            positionUnfreezeFab();
-            positionMoveDoneFab();
-            // 平移不算 layout 变化，这里手动让磨砂底跟着新位置对齐
-            applyFabBackdrop();
-        });
+        int w = parent.getWidth();
+        if (w > 0 && fabGroup.getWidth() > 0) {
+            applyPanelFabPositionImmediate();
+            return;
+        }
+        fabGroup.post(this::applyPanelFabPositionImmediate);
+    }
+
+    /** 半屏按钮定位：首次 layout 回调里同步执行，保证首帧绘制前已处于最终偏移。 */
+    private void applyPanelFabPositionImmediate() {
+        if (fabGroup == null || !(fabGroup.getParent() instanceof View)) {
+            return;
+        }
+        View parent = (View) fabGroup.getParent();
+        int w = parent.getWidth();
+        if (w <= 0 || fabGroup.getWidth() <= 0) {
+            return;
+        }
+        int maxX = Math.max(0, (w - fabGroup.getWidth()) / 2 - Ui.dp(this, 8));
+        int x = Math.max(-maxX, Math.min(maxX, Ui.dp(this, fabDx)));
+        // 只允许往上抬：上限取按钮到列表顶部的真实空间（大屏平板也能拖到顶，但绝不超过顶部）
+        int maxUp = fabMaxLiftPx();
+        int y = Math.max(-maxUp, Math.min(0, -Ui.dp(this, fabDy)));
+        fabGroup.setTranslationX(x);
+        fabGroup.setTranslationY(y);
+        positionUnfreezeFab();
+        positionMoveDoneFab();
+        // 平移不算 layout 变化，这里手动让磨砂底跟着新位置对齐
+        applyFabBackdrop();
     }
 
     /** 开始执行冻结：雪花持续旋转，同时禁用按钮避免连点并发。 */
@@ -20213,6 +20778,26 @@ public class FreezeListActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        // 清理主界面存活引用：原半屏子类的静态复用标记合并到本类。
+        FreezeListActivity alive = sAlive == null ? null : sAlive.get();
+        if (alive == this) {
+            sAlive = null;
+        }
+        if (floatPanelApplied) {
+            try {
+                android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+                if (originalWindowType != -1) {
+                    lp.type = originalWindowType;
+                }
+                getWindow().setAttributes(lp);
+            } catch (Throwable ignored) {
+            }
+            floatPanelApplied = false;
+        }
+        if (floatPanelRequested) {
+            floatPanelRequested = false;
+            FloatPanelService.close(this);
+        }
         stopDockMarquee();
         // 2.10.63-donghua：停掉延迟任务/循环动画并回收两片雪花位图
         com.jin.freeze.ui.donghua.DonghuaLaunch.onDestroy(this);
@@ -22349,7 +22934,7 @@ public class FreezeListActivity extends BaseActivity {
             public void onStopTrackingTouch(SeekBar sb) {
                 prefs().edit().putInt(lk(KEY_ICON_DP), iconDp)
                         .putBoolean(lk(KEY_ICON_MANUAL), true).apply();
-                if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                     prefs().edit().putInt(otherKey(KEY_ICON_DP), iconDp)
                             .putBoolean(otherKey(KEY_ICON_MANUAL), true).apply();
                 }
@@ -22562,7 +23147,7 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 fabSizeDp = FAB_SIZE_MIN + p;
                 prefs().edit().putInt(lk(KEY_FAB_SIZE), fabSizeDp).apply();
-                if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                     prefs().edit().putInt(otherKey(KEY_FAB_SIZE), fabSizeDp).apply();
                 }
                 sizeValue.setText("按钮大小：" + fabSizeDp + "dp");
@@ -22602,7 +23187,7 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 fabDx = xMinDp + p;
                 prefs().edit().putInt(lk(KEY_FAB_DX), fabDx).apply();
-                if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                     prefs().edit().putInt(otherKey(KEY_FAB_DX), fabDx).apply();
                 }
                 refreshFabLabels.run();
@@ -22630,7 +23215,7 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 fabDy = p;
                 prefs().edit().putInt(lk(KEY_FAB_DY), fabDy).apply();
-                if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                     prefs().edit().putInt(otherKey(KEY_FAB_DY), fabDy).apply();
                 }
                 refreshFabLabels.run();
@@ -23264,9 +23849,7 @@ public class FreezeListActivity extends BaseActivity {
         final SeekBar fabAlphaBar = new SeekBar(this);
         attachSliderPreview(fabAlphaBar);
         fabAlphaBar.setMax(100);
-        int fabAlphaStored = Math.max(0, Math.min(100,
-                prefs().getInt(panelMode ? lk(KEY_FAB_SURFACE) : KEY_FULL_FAB_SURFACE,
-                        panelMode ? PANEL_FAB_SURFACE_DEFAULT : FULL_FAB_SURFACE_DEFAULT)));
+        int fabAlphaStored = fabSurfaceStored();
         int fabAlphaPct = 100 - fabAlphaStored;
         fabAlphaBar.setProgress(fabAlphaPct);
         fabAlphaLabel.setText("透明度：" + fabAlphaPct + "%");
@@ -23276,16 +23859,10 @@ public class FreezeListActivity extends BaseActivity {
                 if (!fromUser) {
                     return;
                 }
-                // 滑块值 = 透明度：0 不透明（原观感），100 全透明
-                prefs().edit()
-                        .putInt(panelMode ? lk(KEY_FAB_SURFACE) : KEY_FULL_FAB_SURFACE, 100 - p)
-                        .apply();
-                // 底部按钮透明度：开了同步就一起写另一形态（半屏 panel_fab_surface ↔ 全屏 full_fab_surface）
-                if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
-                    prefs().edit()
-                            .putInt(panelMode ? KEY_FULL_FAB_SURFACE : "panel_" + KEY_FAB_SURFACE,
-                                    100 - p)
-                            .apply();
+                // 滑块值 = 透明度：0 不透明（原观感），100 全透明；自定义壁纸走独立档位，不动无壁纸档位
+                prefs().edit().putInt(fabSurfaceKey(), 100 - p).apply();
+                if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
+                    prefs().edit().putInt(fabOtherSurfaceKey(), 100 - p).apply();
                 }
                 fabAlphaLabel.setText("透明度：" + p + "%");
                 if (panelMode) {
@@ -23305,14 +23882,13 @@ public class FreezeListActivity extends BaseActivity {
         });
         // 按钮底板透明度也归「底部冻结按钮」这一组，跟着标题一起折叠
         // 透明度：紧挨「距底部」，与上面几条同一套小字样式；两种形态各自记忆。
-        // 自定义壁纸下底板改由「底部冻结按钮模糊度」控制，这一条切显隐而不是重建整页
+        // 自定义壁纸下也保留「透明度」滑块：底板不透明度单独控制，模糊度只管磨砂程度
         LinearLayout fabAlphaRow = new LinearLayout(this);
         fabAlphaRow.setOrientation(LinearLayout.VERTICAL);
         fabAlphaRow.addView(fabAlphaLabel);
         fabAlphaRow.addView(fabAlphaBar);
-        // 流光皮肤下底板由玻璃层决定，这条透明度滑块不再有任何效果，直接不显示
         // 默认（典藏）/ 经典 / 黑白 / 柔光同款按钮，滑块照常可用且可见
-        fabAlphaRow.setVisibility(wallpaperBitmap == null && !hidesTuningRows()
+        fabAlphaRow.setVisibility(!hidesTuningRows()
                 ? View.VISIBLE : View.GONE);
         fabAlphaSection = fabAlphaRow;
         fabBody.addView(fabAlphaRow);
@@ -23556,12 +24132,12 @@ public class FreezeListActivity extends BaseActivity {
                 });
         // 全局美化同步：打开后壁纸 / 列表图标 / 界面透明度 / 底部冻结按钮 / 标签文字 / 应用名称在半屏、全屏之间同步；
         // 打开时弹一次说明，点过「不再提醒」后不再自动弹出
-        final boolean globalInit = prefs().getBoolean(KEY_GLOBAL_THEME, false);
+        final boolean globalInit = prefs().getBoolean(KEY_GLOBAL_THEME, true);
         LinearLayout globalBox = okRow(R.drawable.ic_check_badge, "全局美化同步",
                 "壁纸/图标/透明度等在半屏与全屏之间同步",
                 globalInit ? "已开启" : "已关闭",
                 globalInit ? getColor(R.color.blue) : null, v -> {
-                    boolean to = !prefs().getBoolean(KEY_GLOBAL_THEME, false);
+                    boolean to = !prefs().getBoolean(KEY_GLOBAL_THEME, true);
                     if (to && !hintSuffixHidden("global_beauty")) {
                         // 开启先弹说明：确认才真正打开，取消则行状态原地不变
                         showGlobalBeautyHint(
@@ -23669,7 +24245,7 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 iconAlpha = clampInt(p, 0, 100);
                 prefs().edit().putInt(lk(KEY_ICON_ALPHA), iconAlpha).apply();
-                if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                     prefs().edit().putInt(otherKey(KEY_ICON_ALPHA), iconAlpha).apply();
                 }
                 iconAlphaLabel.setText(iconAlphaText(iconAlpha));
@@ -24180,7 +24756,7 @@ public class FreezeListActivity extends BaseActivity {
             public void onStopTrackingTouch(SeekBar sb) {
                 wallpaperBright = Math.max(0, Math.min(200, sb.getProgress()));
                 prefs().edit().putInt(lk(KEY_WALLPAPER_DIM), wallpaperBright).apply();
-                if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                     prefs().edit().putInt(otherKey(KEY_WALLPAPER_DIM), wallpaperBright).apply();
                 }
                 refreshGlobalSurfaceBg();
@@ -24244,7 +24820,7 @@ public class FreezeListActivity extends BaseActivity {
         wpBody.addView(wpBlurSectionBox);
 
         // 底部冻结按钮模糊度：只在设了自定义壁纸时有意义。
-        // 0 = 不模糊且完全透明（只剩雪花），越大越模糊、底板越实
+        // 0 = 不模糊（清晰壁纸块），越大越模糊；底板透明度由「透明度」滑块单独控制
         final TextView fabBlurLabel = new TextView(this);
         fabBlurLabel.setTextSize(11);
         fabBlurLabel.setTextColor(getColor(R.color.text_secondary));
@@ -24273,7 +24849,7 @@ public class FreezeListActivity extends BaseActivity {
             public void onStopTrackingTouch(SeekBar sb) {
                 int p = Math.max(0, Math.min(100, sb.getProgress()));
                 prefs().edit().putInt(lk(KEY_FAB_WP_BLUR), p).apply();
-                if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                     prefs().edit().putInt(otherKey(KEY_FAB_WP_BLUR), p).apply();
                 }
                 buildFabBlurSource();
@@ -24286,7 +24862,7 @@ public class FreezeListActivity extends BaseActivity {
         fabBlurRow.setOrientation(LinearLayout.VERTICAL);
         fabBlurRow.addView(fabBlurLabel);
         fabBlurRow.addView(fabBlurBar);
-        fabBlurRow.setVisibility(wallpaperBitmap != null ? View.VISIBLE : View.GONE);
+        fabBlurRow.setVisibility(View.GONE);
         fabBlurSection = fabBlurRow;
         wpBody.addView(fabBlurRow);
 
@@ -24746,7 +25322,7 @@ public class FreezeListActivity extends BaseActivity {
                     return;
                 }
                 prefs().edit().putInt(lk(KEY_SETTINGS_SURFACE), p).apply();
-                if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                     prefs().edit().putInt(otherKey(KEY_SETTINGS_SURFACE), p).apply();
                 }
                 settingsLabel.setText(settingsSurfaceText(p));
@@ -24822,7 +25398,7 @@ public class FreezeListActivity extends BaseActivity {
                     }
                     prefs().edit().putInt(lk(KEY_SURFACE), 100 - p).apply();
                     // 半屏面板透明度 ↔ 全屏背景：开了同步就一起写
-                    if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                    if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                         prefs().edit().putInt(KEY_FULL_SURFACE, 100 - p).apply();
                     }
                     innerLabel.setText("半屏列表背景透明度：" + p + "%");
@@ -24889,7 +25465,7 @@ public class FreezeListActivity extends BaseActivity {
                     }
                     prefs().edit().putInt(KEY_FULL_SURFACE, 100 - p).apply();
                     // 全屏背景 ↔ 半屏面板透明度：开了同步就一起写
-                    if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                    if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                         prefs().edit().putInt("panel_" + KEY_SURFACE, 100 - p).apply();
                     }
                     bgLabel.setText("全屏背景透明度：" + p + "%");
@@ -25048,13 +25624,46 @@ public class FreezeListActivity extends BaseActivity {
             }
         });
         opacityRows.put("font", new View[]{fontLabel, fontBar});
+
+        // 悬浮最近按钮透明度：仅「悬浮显示已解冻应用」开启时显示，单独控制贴边小按钮底板
+        final TextView dockAlphaLabel = new TextView(this);
+        dockAlphaLabel.setTextSize(11);
+        dockAlphaLabel.setTextColor(getColor(R.color.text_secondary));
+        final SeekBar dockAlphaBar = new SeekBar(this);
+        attachSliderPreview(dockAlphaBar);
+        dockAlphaBar.setMax(100);
+        int dockAlphaStart = 100 - dockBallSurfacePct();
+        dockAlphaBar.setProgress(dockAlphaStart);
+        dockAlphaLabel.setText("悬浮最近按钮透明度：" + dockAlphaStart + "%");
+        dockAlphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (!fromUser) {
+                    return;
+                }
+                prefs().edit().putInt(KEY_DOCK_BALL_SURFACE, 100 - p).apply();
+                dockAlphaLabel.setText("悬浮最近按钮透明度：" + p + "%");
+                applyDockBallSurfaceAlpha();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar sb) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) {
+            }
+        });
+        opacityRows.put("dock_alpha", new View[]{dockAlphaLabel, dockAlphaBar});
+        dockAlphaLabelView = dockAlphaLabel;
+        dockAlphaBarView = dockAlphaBar;
         // 统一按最终顺序铺进组体：
         // 全屏：横幅、搜索、全屏背景、全屏外模糊、设置页与快面板透明度、设置页与快面板字体
         // 半屏：半屏面板、半屏外侧、设置页与快面板透明度、设置页与快面板字体
         // 列表图标透明度已移到「列表图标 - 图标大小」下面，不再占这里的位置
         String[] opacityOrder = panelMode
-                ? new String[]{"inner", "radius", "outer", "settings", "font"}
-                : new String[]{"header", "search", "bg", "blur", "settings", "font"};
+                ? new String[]{"inner", "radius", "outer", "settings", "font", "dock_alpha"}
+                : new String[]{"header", "search", "bg", "blur", "settings", "font", "dock_alpha"};
         for (String key : opacityOrder) {
             View[] row = opacityRows.get(key);
             if (row != null) {
@@ -25081,6 +25690,7 @@ public class FreezeListActivity extends BaseActivity {
         applyLiquidOpacityRows(hidesTuningRows());
         // 上面这一轮显隐会把壁纸相关行统一刷成可见，这里再把「没设壁纸时收起」的规则补回来
         refreshFabWallpaperRows();
+        refreshDockAlphaRowVisibility();
         // 全屏列表背景 100% 不透明时，「全屏外模糊」不显示
         refreshFullBlurRow();
         box.addView(its, Math.max(0, box.indexOfChild(fabHead)));
@@ -26603,7 +27213,7 @@ public class FreezeListActivity extends BaseActivity {
         iconManual = false;
         prefs().edit().putInt(lk(KEY_COLUMNS), gridColumns)
                 .putBoolean(lk(KEY_ICON_MANUAL), false).apply();
-        if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
             prefs().edit().putInt(otherKey(KEY_COLUMNS), gridColumns)
                     .putBoolean(otherKey(KEY_ICON_MANUAL), false).apply();
         }
@@ -28005,7 +28615,7 @@ public class FreezeListActivity extends BaseActivity {
                     public void onStopTrackingTouch(SeekBar sb) {
                         prefs().edit().putInt(lk(KEY_ICON_DP), iconDp)
                                 .putBoolean(lk(KEY_ICON_MANUAL), true).apply();
-                        if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                             prefs().edit().putInt(otherKey(KEY_ICON_DP), iconDp)
                                     .putBoolean(otherKey(KEY_ICON_MANUAL), true).apply();
                         }
@@ -28049,7 +28659,7 @@ public class FreezeListActivity extends BaseActivity {
                         }
                         fabSizeDp = FAB_SIZE_MIN + p;
                         prefs().edit().putInt(lk(KEY_FAB_SIZE), fabSizeDp).apply();
-                        if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                             prefs().edit().putInt(otherKey(KEY_FAB_SIZE), fabSizeDp).apply();
                         }
                         sizeValue.setText("按钮大小：" + fabSizeDp + "dp");
@@ -28092,7 +28702,7 @@ public class FreezeListActivity extends BaseActivity {
                         }
                         fabDx = xMinDp + p;
                         prefs().edit().putInt(lk(KEY_FAB_DX), fabDx).apply();
-                        if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                             prefs().edit().putInt(otherKey(KEY_FAB_DX), fabDx).apply();
                         }
                         xValue.setText("左右偏移：" + (fabDx > 0 ? "+" : "") + fabDx + "dp");
@@ -28132,7 +28742,7 @@ public class FreezeListActivity extends BaseActivity {
                         }
                         fabDy = p;
                         prefs().edit().putInt(lk(KEY_FAB_DY), fabDy).apply();
-                        if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                             prefs().edit().putInt(otherKey(KEY_FAB_DY), fabDy).apply();
                         }
                         yValue.setText("距底部：" + fabDy + "dp");
@@ -28156,19 +28766,13 @@ public class FreezeListActivity extends BaseActivity {
                 return body;
             }
             case "fab_alpha": {
-                if (wallpaperBitmap != null) {
-                    // 自定义壁纸下底板由「底部冻结按钮模糊度」控制，这条不再显示
-                    return new LinearLayout(this);
-                }
                 final TextView fabAlphaLabel = new TextView(this);
                 fabAlphaLabel.setTextSize(11);
                 fabAlphaLabel.setTextColor(getColor(R.color.text_secondary));
 
                 final SeekBar fabAlphaBar = new SeekBar(this);
                 fabAlphaBar.setMax(100);
-                int fabAlphaStored = Math.max(0, Math.min(100,
-                        prefs().getInt(panelMode ? lk(KEY_FAB_SURFACE) : KEY_FULL_FAB_SURFACE,
-                                panelMode ? PANEL_FAB_SURFACE_DEFAULT : FULL_FAB_SURFACE_DEFAULT)));
+                int fabAlphaStored = fabSurfaceStored();
                 int fabAlphaPct = 100 - fabAlphaStored;
                 fabAlphaBar.setProgress(fabAlphaPct);
                 fabAlphaLabel.setText("透明度：" + fabAlphaPct + "%");
@@ -28178,16 +28782,10 @@ public class FreezeListActivity extends BaseActivity {
                         if (!fromUser) {
                             return;
                         }
-                        // 滑块值 = 透明度：0 不透明（原观感），100 全透明
-                        prefs().edit()
-                                .putInt(panelMode ? lk(KEY_FAB_SURFACE) : KEY_FULL_FAB_SURFACE, 100 - p)
-                                .apply();
-                        // 底部按钮透明度：开了同步就一起写另一形态（半屏 panel_fab_surface ↔ 全屏 full_fab_surface）
-                        if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
-                            prefs().edit()
-                                    .putInt(panelMode ? KEY_FULL_FAB_SURFACE : "panel_" + KEY_FAB_SURFACE,
-                                            100 - p)
-                                    .apply();
+                        // 滑块值 = 透明度：0 不透明（原观感），100 全透明；自定义壁纸走独立档位
+                        prefs().edit().putInt(fabSurfaceKey(), 100 - p).apply();
+                        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
+                            prefs().edit().putInt(fabOtherSurfaceKey(), 100 - p).apply();
                         }
                         fabAlphaLabel.setText("透明度：" + p + "%");
                         if (panelMode) {
@@ -28436,7 +29034,7 @@ public class FreezeListActivity extends BaseActivity {
                             return;
                         }
                         prefs().edit().putInt(lk(KEY_SETTINGS_SURFACE), p).apply();
-                        if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                             prefs().edit().putInt(otherKey(KEY_SETTINGS_SURFACE), p).apply();
                         }
                         settingsLabel.setText(settingsSurfaceText(p));
@@ -28475,7 +29073,7 @@ public class FreezeListActivity extends BaseActivity {
                         }
                         iconAlpha = clampInt(p, 0, 100);
                         prefs().edit().putInt(lk(KEY_ICON_ALPHA), iconAlpha).apply();
-                        if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                             prefs().edit().putInt(otherKey(KEY_ICON_ALPHA), iconAlpha).apply();
                         }
                         iconAlphaLabel.setText(iconAlphaText(iconAlpha));
@@ -28549,7 +29147,7 @@ public class FreezeListActivity extends BaseActivity {
                         }
                         prefs().edit().putInt(lk(KEY_SURFACE), 100 - p).apply();
                         // 半屏面板透明度 ↔ 全屏背景：开了同步就一起写
-                        if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                             prefs().edit().putInt(KEY_FULL_SURFACE, 100 - p).apply();
                         }
                         innerLabel.setText("半屏列表背景透明度：" + p + "%");
@@ -28586,7 +29184,7 @@ public class FreezeListActivity extends BaseActivity {
                         }
                         prefs().edit().putInt(KEY_FULL_SURFACE, 100 - p).apply();
                         // 全屏背景 ↔ 半屏面板透明度：开了同步就一起写
-                        if (prefs().getBoolean(KEY_GLOBAL_THEME, false)) {
+                        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
                             prefs().edit().putInt("panel_" + KEY_SURFACE, 100 - p).apply();
                         }
                         bgLabel.setText("全屏背景透明度：" + p + "%");
@@ -43059,4 +43657,3 @@ public class FreezeListActivity extends BaseActivity {
         showTagPlanRecordListDialog();
     }
 }
-

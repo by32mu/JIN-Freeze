@@ -85,14 +85,12 @@ public class FloatPanelService extends Service {
     }
 
     private void openOriginalPanel(boolean asOverlay) {
-        boolean hideRecents = getSharedPreferences("freeze_list", MODE_PRIVATE)
-                .getBoolean("hide_recents", false);
-        Intent open = new Intent(this,
-                hideRecents ? FreezePanelHiddenActivity.class : FreezePanelActivity.class);
+        Intent open = new Intent(this, FreezeListActivity.class)
+                .putExtra(FreezeListActivity.EXTRA_FORCE_PANEL, true);
         // 只有确实拿到悬浮窗权限才让页面把窗口切成 OVERLAY；
         // 否则按普通半屏窗口打开，避免一次无意义的切换失败。
         if (asOverlay) {
-            open.putExtra(FreezePanelActivity.EXTRA_FLOAT_PANEL, true);
+            open.putExtra(FreezeListActivity.EXTRA_FLOAT_PANEL, true);
         }
         open.putExtra(FreezeListActivity.EXTRA_CHECK_PRIV, true);
         // 快捷方式/服务入口与 QuickLaunchActivity、LaunchActivity 的半屏分支一致：
@@ -101,6 +99,10 @@ public class FloatPanelService extends Service {
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_CLEAR_TASK
                 | (asOverlay ? Intent.FLAG_ACTIVITY_NO_ANIMATION : 0));
+        if (getSharedPreferences("freeze_list", MODE_PRIVATE)
+                .getBoolean("hide_recents", false)) {
+            open.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+        }
         try {
             startActivity(open);
         } catch (Throwable t) {

@@ -18,7 +18,7 @@ import android.graphics.drawable.Drawable;
 class WallpaperDrawable extends Drawable {
 
     private final Bitmap bitmap;
-    private final float topRadius;
+    private float topRadius;
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final android.graphics.Matrix matrix = new android.graphics.Matrix();
     private final Path clip = new Path();
@@ -29,6 +29,16 @@ class WallpaperDrawable extends Drawable {
     WallpaperDrawable(Bitmap bitmap, float topRadius) {
         this.bitmap = bitmap;
         this.topRadius = topRadius;
+    }
+
+    /** 半屏顶部圆角会随设置滑块变化：壁纸底也要跟着改，调到 0 时不能残留圆角。 */
+    void setTopRadius(float radius) {
+        float r = Math.max(0f, radius);
+        if (Math.abs(r - topRadius) < 0.01f) {
+            return;
+        }
+        topRadius = r;
+        invalidateSelf();
     }
 
     @Override

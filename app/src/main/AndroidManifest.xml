@@ -226,37 +226,11 @@
             </intent-filter>
         </activity>
 
-        <!-- 半屏面板形态：与全屏共用默认 taskAffinity，保证最近任务里只有一张凚卡片 -->
-        <activity
-            android:name=".ui.FreezePanelActivity"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:theme="@style/Theme.Jin.Panel"
-            android:windowSoftInputMode="adjustResize" />
-
-        <!-- 半屏的隐藏入口：同上，勾选「隐藏后台」时半屏也走这里 -->
-        <activity
-            android:name=".ui.FreezePanelHiddenActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:theme="@style/Theme.Jin.Panel"
-            android:windowSoftInputMode="adjustResize" />
-
-        <!-- 全屏列表形态：singleTask 复用同一任务，桌面重复进入不会叠新任务 -->
+        <!-- 主界面：半屏、全屏、隐藏后台合并为同一个 singleTask Activity。
+             形态由 Intent / fullscreen_open 在内部切换，任务里始终只有同一条记录；
+             「隐藏最近任务」由页面运行时通过 AppTask.setExcludeFromRecents 同步。 -->
         <activity
             android:name=".ui.FreezeListActivity"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:theme="@style/Theme.Jin.Full"
-            android:windowSoftInputMode="adjustResize" />
-
-        <!-- 「隐藏后台」的隐藏入口（与冰箱 MainAppHiddenActivity 同一套做法）：
-             本身带 excludeFromRecents，勾选开关后桌面/快捷方式都从这里进，
-             任务从创建起就不进最近任务，系统不会生成快照，也就没有可点的旧帧残影 -->
-        <activity
-            android:name=".ui.FreezeListHiddenActivity"
-            android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
             android:theme="@style/Theme.Jin.Full"

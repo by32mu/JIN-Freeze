@@ -172,6 +172,9 @@ public class AppFreezeActivity extends BaseActivity {
     private boolean working;
     private boolean refreshing;
     private boolean pickMode;
+    /** 自定义壁纸铺满整页底（含状态栏/导航栏后面），此时标题等文字跟随壁纸反色。 */
+    private View wallpaperRootView;
+    private boolean wallpaperBackdrop;
 
     /** 已冻结图标的灰度滤镜：整体变灰 + 降低不透明度，一眼区分。 */
     private static final android.graphics.ColorMatrixColorFilter GRAY;
@@ -192,23 +195,37 @@ public class AppFreezeActivity extends BaseActivity {
         if (pageContent instanceof ViewGroup && ((ViewGroup) pageContent).getChildCount() > 0) {
             pageContent = ((ViewGroup) pageContent).getChildAt(0);
         }
+        wallpaperRootView = pageContent;
         if (Skin.flowing(this)) {
             // 流光皮肤：铺一层色光在窗口最底层，页面底板让出来，色光才能透出来
             installLiquidPageBg();
             if (pageContent != null) {
                 pageContent.setBackground(null);
             }
-            final View gridView = findViewById(R.id.grid);
-            if (gridView != null) {
-                gridView.post(() -> Ui.tintPage(gridView));
-            }
         } else {
+            android.graphics.Bitmap wpBmp = WallpaperSource.globalBitmap(this);
             android.graphics.drawable.Drawable wpBg = Ui.globalWallpaperBg(this);
-            if (wpBg != null && pageContent != null) {
+            View contentRoot = findViewById(android.R.id.content);
+            if (wpBg != null && pageContent != null && contentRoot != null) {
+                // 壁纸铺在 content 整块窗口底（含状态栏、导航栏后面），页面根保持透明、
+                // 只把系统栏留白加在根上，这样状态栏才是真沉浸而不是露一条白。
+                wallpaperBackdrop = true;
+                contentRoot.setBackground(wpBg);
+                pageContent.setBackground(null);
+            } else if (wpBg != null && pageContent != null) {
+                wallpaperBackdrop = true;
                 pageContent.setBackground(wpBg);
-                final View gridView = findViewById(R.id.grid);
-                if (gridView != null) {
-                    gridView.post(() -> Ui.tintPage(gridView));
+            }
+            if (wallpaperBackdrop) {
+                applyWallpaperPageTone();
+                if (pageContent != null) {
+                    final View tintRoot = pageContent;
+                    tintRoot.post(() -> {
+                        if (wallpaperBackdrop) {
+                            Ui.tintPage(tintRoot);
+                            applyWallpaperPageTone();
+                        }
+                    });
                 }
             }
         }
@@ -498,6 +515,12 @@ public class AppFreezeActivity extends BaseActivity {
             startPermissionWatch();
         } else if (!hasFocus) {
             stopPermissionWatch();
+        }
+        if (hasFocus && wallpaperBackdrop) {
+            applyWallpaperPageTone();
+            if (wallpaperRootView != null) {
+                Ui.tintPage(wallpaperRootView);
+            }
         }
     }
 
@@ -1104,10 +1127,61 @@ public class AppFreezeActivity extends BaseActivity {
      * 只靠描边勾轮廓——和设置页、快面板、首次引导卡片是同一套语言。
      */
     private Drawable appCardBg(boolean selected) {
-        if (plainPickerCard()) {
+        // 自定义壁纸时即使是黑白/经典皮肤，也不能再铺不透明白卡片（会变成一块块白底），
+        // 统一改用半透明玻璃卡片，让壁纸透出来。
+        if (plainPickerCard() && !wallpaperBackdrop) {
             return getDrawable(selected ? R.drawable.bg_card_selected : R.drawable.bg_card);
         }
         return glassCardBg(selected, Ui.dp(this, 16));
+    }
+
+    /** 自定义壁纸整页底：状态栏/导航栏按壁纸明暗反色，标题等文字由 {@link Ui#tintPage} 处理。 */
+    private void applyWallpaperPageTone() {
+        if (!wallpaperBackdrop) {
+            return;
+        }
+        android.graphics.Bitmap bmp = WallpaperSource.globalBitmap(this);
+        if (bmp == null) {
+            return;
+        }
+        boolean light = !Ui.wallpaperDark(bmp, WallpaperSource.globalBrightness(this));
+        android.view.Window w = getWindow();
+        if (w == null) {
+            return;
+        }
+        android.view.View dv = w.getDecorView();
+        if (dv == null) {
+            return;
+        }
+        androidx.core.view.WindowInsetsControllerCompat controller =
+                androidx.core.view.WindowCompat.getInsetsController(w, dv);
+        controller.setAppearanceLightStatusBars(light);
+        controller.setAppearanceLightNavigationBars(light);
+        int vis = dv.getSystemUiVisibility();
+        int lightFlags = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        dv.setSystemUiVisibility(light ? (vis | lightFlags) : (vis & ~lightFlags));
+        try {
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            if (w.getStatusBarColor() != android.graphics.Color.TRANSPARENT) {
+                w.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+            }
+            if (w.getNavigationBarColor() != android.graphics.Color.TRANSPARENT) {
+                w.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    protected View statusBarInsetTarget() {
+        return wallpaperBackdrop && wallpaperRootView != null
+                ? wallpaperRootView : super.statusBarInsetTarget();
+    }
+
+    @Override
+    protected boolean isBarIconAppearanceForced() {
+        return wallpaperBackdrop || super.isBarIconAppearanceForced();
     }
 
     /**
@@ -1215,6 +1289,14 @@ public class AppFreezeActivity extends BaseActivity {
     private void render(String query) {
         if (grid == null) {
             return;
+        }
+        if (wallpaperBackdrop && wallpaperRootView != null) {
+            final View tintRoot = wallpaperRootView;
+            tintRoot.post(() -> {
+                if (wallpaperBackdrop) {
+                    Ui.tintPage(tintRoot);
+                }
+            });
         }
         // 列表卡与宫格卡都跟搜索框左右对齐：搜索框在 26dp / 27dp 处。
         // 列表行铺满容器；宫格每格自带 4dp 外边距，容器两侧各少 4dp，卡片边才落回同一条线。

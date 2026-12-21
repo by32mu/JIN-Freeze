@@ -42,7 +42,6 @@
 -keep class com.jin.freeze.JinApp { *; }
 -keep class com.jin.freeze.ui.LaunchActivity { *; }
 -keep class com.jin.freeze.ui.ModuleEntryActivity { *; }
--keep class com.jin.freeze.ui.FreezePanelActivity { *; }
 -keep class com.jin.freeze.ui.FreezeListActivity { *; }
 -keep class com.jin.freeze.ui.AppFreezeActivity { *; }
 -keep class com.jin.freeze.ui.QuickLaunchActivity { *; }

@@ -171,6 +171,16 @@ final class WallpaperSource {
         uiMode = mode == MODE_FULL ? MODE_FULL : MODE_PANEL;
     }
 
+    /** 当前形态是否设置了自定义壁纸：用于让壁纸只覆盖当前形态的皮肤，不污染另一形态。 */
+    static boolean hasWallpaperCurrent(Context c) {
+        if (c == null) {
+            return false;
+        }
+        int m = uiMode == MODE_FULL ? MODE_FULL : MODE_PANEL;
+        String uri = c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_URI[m], null);
+        return uri != null && !uri.isEmpty();
+    }
+
     /**
      * 同步全局要用的底图：与长按选项框同一套缓存（当前形态 + 对应模糊档位）。
      * 没开同步全局或没设壁纸时返回 null，调用方回落默认底色。
