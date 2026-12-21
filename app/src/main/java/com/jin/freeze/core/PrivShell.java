@@ -304,6 +304,20 @@ public final class PrivShell {
         return exec(cmd, timeoutSeconds, null);
     }
 
+    /**
+     * root 优先执行，失败再回退到当前授权方式（兼容自选 Shizuku / 自动授权）：
+     * 清理系统预览缓存这类必须 root 才能访问 /data/system_ce 的操作走这里；
+     * 未 root 的机器会快速失败后按原通道执行，不会改变现有功能。
+     */
+    public static Result execRootFirst(String cmd, int timeoutSeconds) {
+        Result r = runLocal(new String[]{"su", "-c", cmd}, timeoutSeconds);
+        if (r != null && r.code == 0) {
+            last = r;
+            return r;
+        }
+        return exec(cmd, timeoutSeconds);
+    }
+
     /** 同 exec；root 通道下每读到一行输出就回调 ll（Shizuku/Dhizuku 无法流式读，ll 不生效）。 */
     public static Result exec(String cmd, int timeoutSeconds, LineListener ll) {
         Mode m = mode();

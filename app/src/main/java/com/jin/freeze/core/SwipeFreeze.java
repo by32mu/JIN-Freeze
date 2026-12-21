@@ -855,13 +855,10 @@ public final class SwipeFreeze {
             sync(app);
             // 冻结/解冻/开关变化后同步支付宝桥接别名：仅在免解中继开启且支付宝冻结时暴露。
             RelayConfig.sync(app);
-            // Root极速通道：划卡/锁屏/回后台/计划的开关变化同步给 root 守护；自动授权命中 Root极速 时也推。
-            // 通道判定要读心跳文件（内部是 su），只能在 IO 线程算：放到调用方线程会在冷启动主线程上卡住首帧。
+            // Root极速通道：名单/标签/开关每次变化都无条件同步给 root 守护，
+            // 不再看授权方式或 LSPosed 计划通道判定，避免 RootFlash 守护拿旧配置。
             try {
-                if (AuthMode.ROOT_FAST.equals(AuthMode.get(app))
-                        || PlanStore.channel(app) == PlanStore.CH_ROOT_FAST) {
-                    RootFastLite.syncBlocking(app);
-                }
+                RootFastLite.syncBlocking(app);
             } catch (Throwable ignored) {
             }
         });

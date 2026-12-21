@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 隐藏应用标识：深灰圆底 + 白色「眼睛斜杠」，贴图标右下角。
-     与白名单的蓝底盾牌（左下）成对，不靠颜色区分状态，缩小后仍能认出"看不见"的字义。
-     画法：眼睛用一整条闭合的杏仁轮廓（比上下两段弧在小尺寸下更连贯），
-     斜杠先用深灰粗线压出切口、再叠白色细线，避免白线直接压在白眼形上糊成一片。
-     整体按 10/11.4 缩到和白名单盾牌同一圆径占比（圆半径 10/24），两枚角标同尺寸显示才对得上 -->
+<!-- 隐藏应用标识：深灰圆底 + 白色「开口弧眼睛斜杠」，贴图标右下角。
+     符号与标签设定里的隐藏标识 ic_qp_eye_off 同款：上下两段开口弧 + 斜杠，无瞳孔。
+     颜色沿用原隐藏角标：深灰圆底 #5E6672、白色线条；斜杠先压深灰粗线留切口，再叠白线。
+     整体保持原 scale 0.877，与白名单盾牌同一圆径占比。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -19,13 +18,16 @@
         android:pathData="M12,12m-11.4,0a11.4,11.4 0 1,0 22.8,0a11.4,11.4 0 1,0 -22.8,0" />
     <path
         android:fillColor="#00000000"
-        android:pathData="M3.2,12C5.9,8.1 8.9,6.3 12,6.3C15.1,6.3 18.1,8.1 20.8,12C18.1,15.9 15.1,17.7 12,17.7C8.9,17.7 5.9,15.9 3.2,12Z"
+        android:pathData="M5,9.4A7.7,5.6 0 0 1 19,9.4"
         android:strokeColor="#FFFFFF"
-        android:strokeLineJoin="round"
-        android:strokeWidth="1.85" />
+        android:strokeLineCap="round"
+        android:strokeWidth="1.9" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M12,12m-2.5,0a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0" />
+        android:fillColor="#00000000"
+        android:pathData="M5,14.6A7.7,5.6 0 0 0 19,14.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.9" />
     <path
         android:fillColor="#00000000"
         android:pathData="M4.8,19.6L19.2,4.4"

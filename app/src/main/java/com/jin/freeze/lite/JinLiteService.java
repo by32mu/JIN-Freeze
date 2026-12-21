@@ -124,7 +124,7 @@ public class JinLiteService extends IJinLite.Stub {
             handler.postDelayed(this, 500L);
         }
     };
-    /** 用户标记为隐藏的实例键：划卡/锁屏不冻结它们（隐藏与冻结相互独立）。 */
+    /** 隐藏应用实例键（保留配置字段；冻结与隐藏互不影响，不参与冻结过滤）。 */
     private volatile Set<String> hiddenPkgs = Collections.emptySet();
     /** 冻结保护：充电中 / 有通知 / 正在前台时跳过本次冻结。 */
     private volatile boolean protectCharging;
@@ -456,10 +456,6 @@ public class JinLiteService extends IJinLite.Stub {
                 int userId = userId(key);
                 String pkg = packagePart(key);
                 if (pkg == null || pkg.isEmpty()) {
-                    continue;
-                }
-                // 隐藏应用与冻结相互独立：计划冻结不改隐藏项
-                if (p.freeze && (hiddenPkgs.contains(key) || hiddenPkgs.contains(pkg))) {
                     continue;
                 }
                 if (p.freeze) {
@@ -2505,11 +2501,8 @@ public class JinLiteService extends IJinLite.Stub {
                     lastEvent = "保护:" + extraReason + "跳过 " + key;
                     continue;
                 }
-                // 隐藏与冻结相互独立：用户标记隐藏的应用，划卡/锁屏不改它
-                if (hiddenPkgs.contains(key) || hiddenPkgs.contains(pkg)) {
-                    continue;
-                }
-                // 状态保持：已隐藏/暂停/停用的应用各按原状态，冻结入口不改变它们
+                // 隐藏与冻结相互独立：隐藏状态不阻止冻结，也不在冻结时改动隐藏状态
+                // 状态保持：已暂停/停用的应用各按原状态，冻结入口不改变它们
                 if (alreadyFrozen(pkg, userId)) {
                     continue;
                 }
@@ -2527,31 +2520,33 @@ public class JinLiteService extends IJinLite.Stub {
         });
     }
 
-    /** 已隐藏 / 已暂停 / 已停用：都属于「已经冻住」，划卡/锁屏不再重复处理。 */
+    /** 已暂停 / 已停用：都属于「已经冻住」，划卡/锁屏不再重复处理；隐藏不算冻结。 */
     private boolean alreadyFrozen(String pkg, int userId) {
         try {
             Object pm = packageManager();
-            Method info = findMethod(pm, "getApplicationInfo", 2, 4);
             Method state = findMethod(pm, "getApplicationEnabledSetting", 1, 3);
-            if (info == null || state == null) {
-                return false;
+            if (state != null) {
+                int enabled = (Integer) state.invoke(pm, adapt(new Object[]{pkg, userId},
+                        state.getParameterTypes()));
+                if (enabled != PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                        && enabled != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) {
+                    return true;
+                }
             }
-            Object app = info.invoke(pm, adapt(new Object[]{pkg, MATCH_UNINSTALLED, userId},
-                    info.getParameterTypes()));
-            if (app == null) {
-                return true; // 查不到说明已经不在可用状态，跳过
+            // 隐藏应用的 ApplicationInfo 可能查不到；它并不是已冻结，不能因此跳过。
+            // 先按 enabled 状态判断是否已经停用，再用 flags 判断是否暂停。
+            Method info = findMethod(pm, "getApplicationInfo", 2, 4);
+            if (info != null) {
+                Object app = info.invoke(pm, adapt(new Object[]{pkg, MATCH_UNINSTALLED, userId},
+                        info.getParameterTypes()));
+                if (app != null) {
+                    int flags = readInt(app, "flags");
+                    if ((flags & FLAG_SUSPENDED) != 0) {
+                        return true;
+                    }
+                }
             }
-            int enabled = (Integer) state.invoke(pm, adapt(new Object[]{pkg, userId},
-                    state.getParameterTypes()));
-            if (enabled != PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                    && enabled != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) {
-                return true;
-            }
-            int flags = readInt(app, "flags");
-            if ((flags & FLAG_SUSPENDED) != 0) {
-                return true;
-            }
-            return (readInt(app, "privateFlags") & FLAG_HIDDEN) != 0;
+            return false;
         } catch (Throwable t) {
             return false;
         }

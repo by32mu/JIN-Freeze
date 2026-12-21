@@ -532,9 +532,9 @@ public final class AppActionSheet {
         // 隐藏与冻结/解冻相互独立：开了隐藏模式，或当前就是隐藏态时，额外给一行；
         // 普通模式整行不给（已隐藏的保持隐藏，但不能从这里取消）
         if (actions.allowHideAction() && (actions.hideMode() || hidden)) {
-            // 与列表角标、快面板「隐藏应用」同一套眼睛符号：隐藏带斜杠、取消隐藏不带斜杠
+            // 与标签设定的显示/隐藏眼睛同款：隐藏带斜杠、取消隐藏为两段开口弧
             addItem(c, rowBox, sheet,
-                    hidden ? R.drawable.ic_qp_eye : R.drawable.ic_qp_eye_hidden,
+                    hidden ? R.drawable.ic_tag_eye : R.drawable.ic_qp_eye_off,
                     hidden ? "取消隐藏" : "隐藏", actions::toggleHide, fg, iconFg);
         }
         final boolean flat = actions.flatAppManage();

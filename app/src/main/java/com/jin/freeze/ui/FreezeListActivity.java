@@ -375,7 +375,7 @@ public class FreezeListActivity extends BaseActivity {
     /** 应用自定义显示名：JSON「实例键 → 名称」，只影响列表显示，不改包名。 */
     private static final String KEY_APP_NAMES = "app_names";
     private static final String KEY_CURRENT_TAB = "current_tab";
-    /** 默认标签：进入冻结列表时优先停在这里；空表示没设置，按顺序落到第一个可见标签。 */
+    /** 默认标签：进入冻结列表时优先停在这里；空表示没设置，落到上次停留标签或第一个可见标签。 */
     private static final String KEY_DEFAULT_TAB = "default_tab";
     /** 是否允许在列表区域左右滑动切换标签；关掉后只能点标签。 */
     private static final String KEY_TAB_SWIPE = "tab_swipe";
@@ -2179,7 +2179,7 @@ public class FreezeListActivity extends BaseActivity {
             Tab anchorTab = findTab(pendingAnchorTab);
             if (anchorTab != null && anchorTab.visible) {
                 currentTabId = pendingAnchorTab;
-                prefs().edit().putString(KEY_CURRENT_TAB, currentTabId).apply();
+                rememberCurrentTab(currentTabId);
             }
         }
         setSysHintVisible();
@@ -6637,6 +6637,8 @@ public class FreezeListActivity extends BaseActivity {
     private long switchPreviewPurgeUntil = 0L;
     /** 上一次同步清理的时间：onPause 已清过，onStop 紧跟着时就不必再起一次 su。 */
     private long lastPreviewPurgeAt = 0L;
+    /** vivo 退出预览清理的节流时间，避免连续 onPause 重复起 su。 */
+    private long lastVivoPreviewPurgeAt = 0L;
 
     private void scheduleTaskSnapshotPurge() {
         if (!prefs().getBoolean(KEY_PURGE_TASK_SNAPSHOT, false)) {
@@ -6673,6 +6675,52 @@ public class FreezeListActivity extends BaseActivity {
             cmd.append("rm -f /data/system_ce/*/pre_starting_bitmap/")
                     .append(getPackageName()).append("_*");
             PrivShell.exec(cmd.toString(), 5);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** vivo / iQOO 机型：OriginOS 呼出动画会复用旧任务预览帧，需要在退出时清系统预览缓存。 */
+    private static boolean isVivoOriginOs() {
+        String brand = (android.os.Build.MANUFACTURER + "/" + android.os.Build.BRAND)
+                .toLowerCase(java.util.Locale.ROOT);
+        return brand.contains("vivo") || brand.contains("iqoo");
+    }
+
+    /**
+     * vivo 退出时清掉旧标签页的启动预览缓存。
+     *
+     * <p>OriginOS 会把旧任务画面留作下次呼出动画的首帧；应用内切标签后，
+     * 重新进入会先闪旧标签页，再显示正确标签。这里在 onPause 刚触发、系统
+     * 还未保存新快照前先删掉本包的旧快照和 pre_starting_bitmap，
+     * 让系统重新记录当前退场画面；随后再延迟只清一次 pre_starting_bitmap，
+     * 防止系统在退场后补写旧预览，同时不删新快照，保留最近任务缩略图。
+     *
+     * <p>只对 vivo/iQOO 生效；root 优先，没有 root 时回退现有授权通道，
+     * 清不动就静默跳过，不影响小米等其它机型。
+     */
+    private void purgeVivoExitPreviewCaches() {
+        if (!isVivoOriginOs()) {
+            return;
+        }
+        try {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now - lastVivoPreviewPurgeAt < 600L) {
+                return;
+            }
+            lastVivoPreviewPurgeAt = now;
+            final String pkg = getPackageName();
+            String cmd = "for f in /data/system_ce/*/snapshots/*/*.proto; do "
+                    + "if grep -q " + pkg + " \"$f\" 2>/dev/null; then p=${f%.proto}; "
+                    + "rm -f \"$p.jpg\" \"${p}_reduced.jpg\" \"$p.proto\"; fi; done; "
+                    + "rm -f /data/system_ce/*/pre_starting_bitmap/" + pkg + "_*";
+            PrivShell.execRootFirst(cmd, 3);
+            final String preOnly = "rm -f /data/system_ce/*/pre_starting_bitmap/" + pkg + "_*";
+            main.postDelayed(() -> IO.execute(() -> {
+                try {
+                    PrivShell.execRootFirst(preOnly, 3);
+                } catch (Throwable ignored) {
+                }
+            }), 900L);
         } catch (Throwable ignored) {
         }
     }
@@ -7075,6 +7123,7 @@ public class FreezeListActivity extends BaseActivity {
             Tab restoreTab = findTab(wantTab);
             if (restoreTab != null && restoreTab.visible && !wantTab.equals(currentTabId)) {
                 currentTabId = wantTab;
+                rememberCurrentTab(currentTabId);
                 renderTabBar();
                 render();
             }
@@ -7490,7 +7539,7 @@ public class FreezeListActivity extends BaseActivity {
         boolean changed = !target.equals(currentTabId);
         if (changed) {
             currentTabId = target;
-            prefs().edit().putString(KEY_CURRENT_TAB, target).apply();
+            rememberCurrentTab(target);
             setSysHintVisible();
             renderTabBar();
             render();
@@ -7521,6 +7570,8 @@ public class FreezeListActivity extends BaseActivity {
         // 必须赶在 onStop 之前做：用户按完最近任务 200ms 内就划掉卡片时，onStop 可能还没跑到进程就被杀了。
         purgeLaunchPreviewCachesSync(getTaskId(),
                 panelMode && android.os.SystemClock.uptimeMillis() < switchPreviewPurgeUntil);
+        // vivo/iQOO：退出前清掉旧标签启动预览缓存，避免重新进入先闪旧标签页
+        purgeVivoExitPreviewCaches();
         super.onPause();
         // 2.10.63-donghua：退后台先冻结雪花轨迹，省电；回前台原地续播
         com.jin.freeze.ui.donghua.DonghuaLaunch.onPause(this);
@@ -7562,11 +7613,9 @@ public class FreezeListActivity extends BaseActivity {
                 // 所以卡片里留着的永远是上一次的列表截图；再从最近任务切回来时，
                 // 系统一拍到验证页（它带 FLAG_SECURE）就失败，退回上一张 —— 卡片上就是列表。
                 // 用户 2026-12-11 报的「认证时回到最近任务卡片能看见列表」走的就是这条路。
-                // 即使开启了「隐藏最近任务」、或者当前是全屏/半屏切换态，也要让系统继续
-                // 更新本任务的离场快照；任务本身已经由 excludeFromRecents 藏起来，
-                // 关闭截图只会让系统一直沿用很早以前那张旧标签快照，
-                // 下一次 OriginOS 启动动画就会先闪出旧标签。只有隐私模式必须关闭。
-                boolean allowShot = !PrivacyGate.enabled(this);
+                boolean allowShot = !panelHideRecents
+                        && (panelMode || prefs().getBoolean(KEY_FULLSCREEN_OPEN, true))
+                        && !PrivacyGate.enabled(this);
                 setRecentsScreenshotEnabled(allowShot);
             }
             android.app.ActivityManager am =
@@ -7835,8 +7884,8 @@ public class FreezeListActivity extends BaseActivity {
             saveTabs();
         }
         // 进入列表时的标签选择：
-        // - 用户显式设过「默认标签」且仍可见 → 用默认标签（保持原行为）；
-        // - 没设默认标签 → 不强制按「用户应用」，而是延续用户上次停留的标签（KEY_CURRENT_TAB）；
+        // - 用户显式设过「默认标签」且仍可见 → 用默认标签；
+        // - 没设默认标签 → 延续用户上次停留的标签（KEY_CURRENT_TAB）；
         // - 记忆的标签已删除/隐藏，或压根没有 → 回落到第一个可见标签。
         String explicitDefault = prefs().getString(KEY_DEFAULT_TAB, null);
         Tab defTab = explicitDefault == null ? null : findTab(explicitDefault);
@@ -7848,7 +7897,15 @@ public class FreezeListActivity extends BaseActivity {
             currentTabId = (rememberedTab != null && rememberedTab.visible)
                     ? remembered : firstVisibleTabId();
         }
-        prefs().edit().putString(KEY_CURRENT_TAB, currentTabId).apply();
+        rememberCurrentTab(currentTabId);
+    }
+
+    /** 记住当前标签（旧方案：只写 current_tab）。 */
+    private void rememberCurrentTab(String id) {
+        if (id == null || id.isEmpty()) {
+            return;
+        }
+        prefs().edit().putString(KEY_CURRENT_TAB, id).apply();
     }
 
     /** 默认标签：显式设置过且仍可见就用它；否则延续上次停留的标签；再否则落到第一个可见标签。 */
@@ -7860,7 +7917,6 @@ public class FreezeListActivity extends BaseActivity {
                 return id;
             }
         }
-        // 没设默认标签：延续用户上次停留的标签（KEY_CURRENT_TAB），不再强制回「用户应用」
         String remembered = prefs().getString(KEY_CURRENT_TAB, null);
         if (remembered != null) {
             Tab t = findTab(remembered);
@@ -7885,7 +7941,7 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         currentTabId = id;
-        prefs().edit().putString(KEY_CURRENT_TAB, id).apply();
+        rememberCurrentTab(id);
         setSysHintVisible();
         renderTabBar();
         render();
@@ -7947,12 +8003,12 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         java.util.List<AppActionSheet.TextItem> items = new java.util.ArrayList<>();
-        // 新建标签、重命名在标题栏右上角（宫格/列表切换左边），顺序：新建标签 → 重命名 → 列表和宫格。
+        // 新建标签、重命名在标题栏右上角（宫格/列表切换左边），顺序：重命名 → 新建标签 → 列表和宫格。
         java.util.List<AppActionSheet.TextItem> headerActions = new java.util.ArrayList<>();
-        headerActions.add(new AppActionSheet.TextItem(R.drawable.ic_add, "新建标签", null,
-                () -> showTabNameDialog(null, null)));
         headerActions.add(new AppActionSheet.TextItem(R.drawable.ic_action_edit, "重命名", null,
                 () -> showTabNameDialog(t, this::renderTabBar)));
+        headerActions.add(new AppActionSheet.TextItem(R.drawable.ic_tag_add, "新建标签", null,
+                () -> showTabNameDialog(null, null)));
         // 批量页操作：长按哪个标签页就处理哪个标签页（不受当前所在标签影响）
         items.add(new AppActionSheet.TextItem(R.drawable.ic_sc_fab_freeze, "压制当前页", null,
                 () -> runTabBatch(t, true)));
@@ -7973,8 +8029,9 @@ public class FreezeListActivity extends BaseActivity {
                 isDefault ? R.drawable.ic_star_filled : R.drawable.ic_star_outline,
                 "设为默认", isDefault ? "已开启" : "未开启", !isDefault, () -> {
             if (isDefault) {
-                prefs().edit().remove(KEY_DEFAULT_TAB).apply();
-                toast("已取消默认，进入时回到第一个标签");
+                prefs().edit().remove(KEY_DEFAULT_TAB)
+                        .putString(KEY_CURRENT_TAB, currentTabId).apply();
+                toast("已取消默认标签，下次进入退出时标签");
             } else {
                 prefs().edit().putString(KEY_DEFAULT_TAB, t.id).apply();
                 toast("「" + t.name + "」已设为默认标签");
@@ -7996,7 +8053,7 @@ public class FreezeListActivity extends BaseActivity {
             if (cur == null || !cur.visible) {
                 // 当前标签不可见了：刚打开的就切过去，否则落到第一个可见标签
                 currentTabId = on ? t.id : firstVisibleTabId();
-                prefs().edit().putString(KEY_CURRENT_TAB, currentTabId).apply();
+                rememberCurrentTab(currentTabId);
             }
             saveTabs();
             setSysHintVisible();
@@ -9415,7 +9472,7 @@ public class FreezeListActivity extends BaseActivity {
         // 用户主动切标签：这次「从最近图标点开」的位置记忆结束
         clearScrollAnchor();
         currentTabId = id;
-        prefs().edit().putString(KEY_CURRENT_TAB, id).apply();
+        rememberCurrentTab(id);
         setSysHintVisible();
         renderTabBar();
         render();
@@ -12803,7 +12860,7 @@ public class FreezeListActivity extends BaseActivity {
             clearDefaultTabIf(tab.id);
             if (tab.id.equals(currentTabId)) {
                 currentTabId = firstVisibleTabId();
-                prefs().edit().putString(KEY_CURRENT_TAB, currentTabId).apply();
+                rememberCurrentTab(currentTabId);
             }
             saveTabs();
             setSysHintVisible();
@@ -13568,7 +13625,7 @@ public class FreezeListActivity extends BaseActivity {
         if (!tabId.equals(currentTabId)) {
             // 实际类型与发起标签不一致：切到新项真正所属的标签，并说明去了哪
             currentTabId = tabId;
-            prefs().edit().putString(KEY_CURRENT_TAB, tabId).apply();
+            rememberCurrentTab(tabId);
             renderTabBar();
             setSysHintVisible();
             render();
@@ -13598,7 +13655,7 @@ public class FreezeListActivity extends BaseActivity {
             Tab anchorTab = findTab(pendingAnchorTab);
             if (anchorTab != null && anchorTab.visible) {
                 currentTabId = pendingAnchorTab;
-                prefs().edit().putString(KEY_CURRENT_TAB, currentTabId).apply();
+                rememberCurrentTab(currentTabId);
                 setSysHintVisible();
                 renderTabBar();
             }
@@ -23313,7 +23370,7 @@ public class FreezeListActivity extends BaseActivity {
                     if (curTab == null || !curTab.visible) {
                         // 当前标签不可见了：刚打开的就切过去，否则落到第一个可见标签
                         currentTabId = on ? t.id : firstVisibleTabId();
-                        prefs().edit().putString(KEY_CURRENT_TAB, currentTabId).apply();
+                        rememberCurrentTab(currentTabId);
                     }
                     saveTabs();
                     setSysHintVisible();
@@ -23347,8 +23404,9 @@ public class FreezeListActivity extends BaseActivity {
                     def.setOnClickListener(v -> {
                         // 与长按标签菜单同一判断：只认显式设过的默认
                         if (t.id.equals(prefs().getString(KEY_DEFAULT_TAB, null))) {
-                            prefs().edit().remove(KEY_DEFAULT_TAB).apply();
-                            toast("已取消默认，进入时回到第一个标签");
+                            prefs().edit().remove(KEY_DEFAULT_TAB)
+                                    .putString(KEY_CURRENT_TAB, currentTabId).apply();
+                            toast("已取消默认标签，下次进入退出时标签");
                         } else {
                             prefs().edit().putString(KEY_DEFAULT_TAB, t.id).apply();
                             toast("「" + t.name + "」已设为默认标签");
