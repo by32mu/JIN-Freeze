@@ -1670,6 +1670,13 @@ public class AppFreezeActivity extends BaseActivity {
                 a.userId == 0 ? AppActionSheet.limitNote(this, a.pkg, a.frozen, a.suspended) : null,
                 AppActionSheet.PAD_BOTTOM_PANEL_DP, new AppActionSheet.Actions() {
             @Override
+            public boolean shortcutAndComponentsEnabled() {
+                // 普通模式隐藏长按菜单里的「创快捷方式」
+                return getSharedPreferences("freeze_list", MODE_PRIVATE)
+                        .getBoolean("geek_mode", true);
+            }
+
+            @Override
             public void run() {
                 if (a.frozen) {
                     unfreezeAndOpen(a);

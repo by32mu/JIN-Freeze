@@ -429,6 +429,14 @@ public class FreezeListActivity extends BaseActivity {
     };
     /** 与 ICON_STYLE_NAMES 一一对应的样式值（HalfGrayImageView.SPLIT_*，0=全彩）。 */
     private static final int[] ICON_STYLE_VALUES = {0, 9, 1, 2, 3, 4, 5, 6, 7, 8};
+    /** 冻结图标样式选项弹窗里每个选项标题下的小字简介。 */
+    private static final String[] ICON_STYLE_SUBS = {
+            "保持原始彩色图标", "图标整体变灰显示",
+            "左半灰化，右半保留彩色", "右半灰化，左半保留彩色",
+            "上半灰化，下半保留彩色", "下半灰化，上半保留彩色",
+            "左上区域灰化，其余保留彩色", "右上区域灰化，其余保留彩色",
+            "左下区域灰化，其余保留彩色", "右下区域灰化，其余保留彩色"
+    };
     /** 主副应用映射：每行「主应用实例键=副应用实例键」。 */
     private static final String KEY_SUB_PAIRS = "sub_app_pairs";
     /** 冻结白名单：名单里的实例键一律不参与冻结（单冻 / 一键冻结 / 多选冻结 / 副应用联动都跳过）。 */
@@ -1191,9 +1199,13 @@ public class FreezeListActivity extends BaseActivity {
     /** RootFlash / Shizuku 快捷方式免解打开与回冻延时：与免解中转一样挂到当前特权区块。 */
     private LinearLayout shortcutLiteRow;
     private LinearLayout shortcutLiteDelayRow;
+    /** 「列表应用更新重新压制」行：只挂 LSPosed特权 / RootFlash特权，Dhizuku 下不显示也不生效。 */
+    private final java.util.List<LinearLayout> refreezeUpdateRows = new ArrayList<>();
     private boolean relayExHintAccepted;
-    /** 设置面板里「隐藏半屏/全屏的标签文字」：全局美化打开后文案变成「隐藏标签文字」。 */
+    /** 设置面板里「列表标签栏：显示/隐藏」（原隐藏标签页文字，2026-12-21 移到界面调节）。 */
     private View settingsHideTabRowBox;
+    /** 主题界面「美化同步：全局/独立」右侧状态字（原全局美化同步）。 */
+    private TextView globalSyncStateView;
     /** 半屏专属开关行：小白条调节 / 隐藏状态栏（panelMode 时才创建）。 */
     private LinearLayout personalHandleRow;
     private LinearLayout personalHideStatusBarRow;
@@ -2136,7 +2148,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         // 普通 Shizuku(shell) 没有隐藏权限：开关不显示，也不按隐藏语义执行
         hideMode = HideSupport.modeOn(this) && HideSupport.available(this);
-        batchCurrentTabOnly = prefs().getBoolean(KEY_BATCH_CURRENT_TAB_ONLY, true);
+        batchCurrentTabOnly = prefs().getBoolean(KEY_BATCH_CURRENT_TAB_ONLY, false);
         if (panelMode) {
             panelHandleEnabled = prefs().getBoolean(KEY_PANEL_HANDLE, false);
             panelHideStatusBar = prefs().getBoolean(KEY_PANEL_HIDE_STATUS_BAR, false);
@@ -4075,7 +4087,7 @@ public class FreezeListActivity extends BaseActivity {
      */
     private void showThemeModePicker() {
         settingsSubKey = "theme_mode";
-        showRadioChoiceDialog("主题模式", ThemeMode.NAMES, null, ThemeMode.get(this),
+        showRadioChoiceDialog("深浅主题", ThemeMode.NAMES, null, ThemeMode.get(this),
                 (d, which) -> {
                     settingsSubKey = null;
                     d.dismiss();
@@ -8809,6 +8821,35 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
+     * 设置页「主题界面 / 界面调节」同款手写行：左侧 12sp 灰标题 + 右侧 11sp 状态值。
+     * 状态 TextView 通过 stateOut[0] 返回，调用方原地改字；行本身还没挂 › 与行距，按需要再调
+     * {@link #addSubRowArrow} / {@link #okRowSpacing98Arrow}。
+     */
+    private LinearLayout subLinkRow(String label, String value, TextView[] stateOut) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 42), Ui.dp(this, 7), 0, Ui.dp(this, 7));
+        row.setTag("ok_raw");
+        row.setClickable(true);
+        TextView name = new TextView(this);
+        name.setText(label);
+        name.setTextSize(12);
+        name.setTextColor(getColor(R.color.text_secondary));
+        row.addView(name, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView state = new TextView(this);
+        state.setTextSize(11);
+        state.setTextColor(getColor(R.color.text_secondary));
+        state.setGravity(Gravity.END);
+        state.setText(value);
+        row.addView(state, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        stateOut[0] = state;
+        return row;
+    }
+
+    /**
      * 给主题界面的手写行末尾补一颗 ›（2026-12-13 21:53 用户口径）。
      * 右侧数值/状态先摆好（wrap_content），补上 › 之后再统一右对齐到行尾，
      * 并且和 › 保持 8dp 间距、上下居中 —— 与其它子页「值 + ›」的排法一致。
@@ -10005,6 +10046,44 @@ public class FreezeListActivity extends BaseActivity {
         return relayFeatureHint("快捷方式免解打开",
                 "凚创建的桌面快捷方式 / 磁贴直接打开冻结应用，用毕退回后台按下方「快捷方式回冻」自动回冻；"
                         + "仅支持凚创建的快捷方式 / 磁贴，桌面原始应用图标不支持。");
+    }
+
+    /** 列表应用更新重新压制行：LSPosed特权 / RootFlash特权 各建一份，状态与点按逻辑共用。 */
+    private LinearLayout makeRefreezeUpdateRow() {
+        boolean on = com.jin.freeze.core.PackageUpdateReceiver.isEnabled(this);
+        LinearLayout row = okRow(R.drawable.ic_update,
+                "列表应用更新重新压制", "列表里已冻结或暂停的应用更新后自动恢复",
+                on ? "已开启" : "已关闭", on ? getColor(R.color.blue) : null, v -> {
+                    boolean to = !com.jin.freeze.core.PackageUpdateReceiver.isEnabled(this);
+                    if (!to) {
+                        com.jin.freeze.core.PackageUpdateReceiver.setEnabled(this, false);
+                        for (LinearLayout r : refreezeUpdateRows) {
+                            okSetValue(r, false, null);
+                        }
+                        return;
+                    }
+                    Runnable apply = () -> {
+                        com.jin.freeze.core.PackageUpdateReceiver.setEnabled(this, true);
+                        for (LinearLayout r : refreezeUpdateRows) {
+                            okSetValue(r, true, null);
+                        }
+                        // 开启时立刻按当前列表状态记一份已压制快照（只记冻结/暂停，不含隐藏）
+                        Set<String> frozenKeys = new HashSet<>();
+                        for (Item it : items) {
+                            if (it.frozen && !it.hidden) {
+                                frozenKeys.add(it.pkg);
+                            }
+                        }
+                        com.jin.freeze.core.PackageUpdateReceiver.syncSnapshotAsync(this, frozenKeys);
+                    };
+                    showEnableHint("refreeze_on_update",
+                            "「列表应用更新重新压制」\n"
+                                    + "·说明：列表未解冻应用更新时，会被重新压制；",
+                            apply, null);
+                });
+        okRowSmallTitle(row);
+        refreezeUpdateRows.add(row);
+        return row;
     }
 
     private void updateRelayRefreezeRowsVisibility() {
@@ -12542,10 +12621,10 @@ public class FreezeListActivity extends BaseActivity {
         WallpaperSource.drop(panelMode ? WallpaperSource.MODE_FULL : WallpaperSource.MODE_PANEL);
     }
 
-    /** 全局美化开关变化后，标签文字那一行的文案即时刷新。 */
+    /** 全局美化开关变化后，「美化同步」那一行的状态字即时刷新。 */
     private void refreshGlobalBeautyEntries() {
-        if (settingsHideTabRowBox != null) {
-            okSetTitle(settingsHideTabRowBox, hideTabRowLabel());
+        if (globalSyncStateView != null) {
+            globalSyncStateView.setText(prefs().getBoolean(KEY_GLOBAL_THEME, true) ? "全局" : "独立");
         }
     }
 
@@ -16612,6 +16691,12 @@ public class FreezeListActivity extends BaseActivity {
             }
 
             @Override
+            public boolean shortcutAndComponentsEnabled() {
+                // 普通模式隐藏长按菜单里的「创快捷方式」与「组件」
+                return geekMode;
+            }
+
+            @Override
             public void createShortcut() {
                 openShortcutCreate(it);
             }
@@ -20075,8 +20160,10 @@ public class FreezeListActivity extends BaseActivity {
      */
     private void showAppManageSheet(final Item it) {
         java.util.List<AppActionSheet.TextItem> list = new java.util.ArrayList<>();
-        list.add(new AppActionSheet.TextItem(R.drawable.ic_shortcut_entry, "创快捷方式", null,
-                () -> openShortcutCreate(it)));
+        if (geekMode) {
+            list.add(new AppActionSheet.TextItem(R.drawable.ic_shortcut_entry, "创快捷方式", null,
+                    () -> openShortcutCreate(it)));
+        }
         list.add(new AppActionSheet.TextItem(R.drawable.ic_signature_query, "签名查询", null,
                 () -> {
                     String custom = customName(it.pkg);
@@ -20101,15 +20188,17 @@ public class FreezeListActivity extends BaseActivity {
                             .putExtra(AppDetailActivity.EXTRA_LABEL,
                                     custom.isEmpty() ? it.label : custom), it);
                 }));
-        list.add(new AppActionSheet.TextItem(R.drawable.ic_components, "组件", null,
-                () -> {
-                    String custom = customName(it.pkg);
-                    openManageChild(new Intent(FreezeListActivity.this, ComponentListActivity.class)
-                            .putExtra(ComponentListActivity.EXTRA_PKG, packagePart(it.pkg))
-                            .putExtra(ComponentListActivity.EXTRA_USER, it.userId)
-                            .putExtra(ComponentListActivity.EXTRA_LABEL,
-                                    custom.isEmpty() ? it.label : custom), it);
-                }));
+        if (geekMode) {
+            list.add(new AppActionSheet.TextItem(R.drawable.ic_components, "组件", null,
+                    () -> {
+                        String custom = customName(it.pkg);
+                        openManageChild(new Intent(FreezeListActivity.this, ComponentListActivity.class)
+                                .putExtra(ComponentListActivity.EXTRA_PKG, packagePart(it.pkg))
+                                .putExtra(ComponentListActivity.EXTRA_USER, it.userId)
+                                .putExtra(ComponentListActivity.EXTRA_LABEL,
+                                        custom.isEmpty() ? it.label : custom), it);
+                    }));
+        }
         list.add(new AppActionSheet.TextItem(R.drawable.ic_perm_shield, "权限管理", null,
                 () -> {
                     String custom = customName(it.pkg);
@@ -22880,6 +22969,7 @@ public class FreezeListActivity extends BaseActivity {
         settingsCollapsers.clear();
         okPermViews.clear();
         arrowRows98.clear();
+        refreezeUpdateRows.clear();
         // 特权区块是字段缓存的：切换授权方式后必须按新条件重新判定，
         // 否则「手动选 Dhizuku」重建设置页时，上一版建好的 Shizuku 卡片
         // 会因为在下面 mountCached 时字段仍非 null 被原样挂回来
@@ -22979,7 +23069,7 @@ public class FreezeListActivity extends BaseActivity {
                 // 拖动过程只做实时预览，松手再落盘
                 iconDp = p + iconSizeMinDp();
                 iconManual = true;
-                sizeLabel.setText("图标大小：" + iconDp + "dp");
+                sizeLabel.setText("应用图标大小：" + iconDp + "dp");
                 render();
             }
 
@@ -22997,18 +23087,9 @@ public class FreezeListActivity extends BaseActivity {
                 }
             }
         });
-        sizeLabel.setText("图标大小：" + (sizeBar.getProgress() + iconSizeMinDp()) + "dp");
+        sizeLabel.setText("应用图标大小：" + (sizeBar.getProgress() + iconSizeMinDp()) + "dp");
 
-        // OK 菜单风格开关行：标题/副标题 + 右侧「已开启/已关闭」，点整行切换并原地刷新
-        LinearLayout nameRow = okRow(R.drawable.ic_qp_letter_a, "显示应用名称",
-                "列表格子里显示应用名", showName ? "已开启" : "已关闭",
-                showName ? getColor(R.color.blue) : null, v -> {
-                    showName = !showName;
-                    setShowNamePref(showName);
-                    render();
-                    okSetValue(v, showName, null);
-                });
-
+        // 「显示应用名称」已移到「界面调节」，改名「列表应用名：显示/隐藏」（2026-12-21）
         // 「半屏高度调节」勾选瞬间要收起布局弹窗，先把实例留个引用
         final android.app.Dialog[] dialogRef = new android.app.Dialog[1];
         // 打开移动模式/快捷移除时收起已展开的面板（列表本身不动），引用在弹窗建好后填
@@ -23075,6 +23156,7 @@ public class FreezeListActivity extends BaseActivity {
                     okSetValue(v, showUnfrozenRecents, null);
                 });
 
+        // 隐藏最近任务卡片：恢复到「特色功能」，文字、开关样式与原来一致
         LinearLayout hideRecentsRow = okRow(R.drawable.ic_qp_recents_off,
                 "隐藏最近任务卡片", "凚不显示在系统最近任务里",
                 panelHideRecents ? "已开启" : "已关闭",
@@ -23086,35 +23168,6 @@ public class FreezeListActivity extends BaseActivity {
                     // 与冰箱拨开关时一样立刻同步任务属性：开着时当前任务马上退出最近任务，
                     // 关掉时恢复；下次从桌面进入会由 LaunchActivity 改走对应的隐藏/普通入口
                     syncRecentsExclusion();
-                });
-
-        boolean refreezeUpdateOn = prefs().getBoolean(KEY_REFREEZE_ON_UPDATE, false);
-        LinearLayout refreezeUpdateRow = okRow(R.drawable.ic_update,
-                "列表应用更新重新压制", "列表里已冻结或暂停的应用更新后自动恢复",
-                refreezeUpdateOn ? "已开启" : "已关闭",
-                refreezeUpdateOn ? getColor(R.color.blue) : null, v -> {
-                    boolean to = !prefs().getBoolean(KEY_REFREEZE_ON_UPDATE, false);
-                    if (!to) {
-                        com.jin.freeze.core.PackageUpdateReceiver.setEnabled(this, false);
-                        okSetValue(v, false, null);
-                        return;
-                    }
-                    Runnable apply = () -> {
-                        com.jin.freeze.core.PackageUpdateReceiver.setEnabled(this, true);
-                        okSetValue(v, true, null);
-                        // 开启时立刻按当前列表状态记一份已压制快照（只记冻结/暂停，不含隐藏）
-                        Set<String> frozenKeys = new HashSet<>();
-                        for (Item it : items) {
-                            if (it.frozen && !it.hidden) {
-                                frozenKeys.add(it.pkg);
-                            }
-                        }
-                        com.jin.freeze.core.PackageUpdateReceiver.syncSnapshotAsync(this, frozenKeys);
-                    };
-                    showEnableHint("refreeze_on_update",
-                            "「列表应用更新重新压制」\n"
-                                    + "·说明：列表未解冻应用更新时，会被重新压制；",
-                            apply, null);
                 });
 
         boolean longPressRevealOn = prefs().getBoolean(KEY_LONG_PRESS_REVEAL_HIDDEN_TABS, false);
@@ -23300,22 +23353,8 @@ public class FreezeListActivity extends BaseActivity {
         tabTitle.setTextColor(getColor(R.color.text_primary));
         tabTitle.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
 
-        // 隐藏标签页文字：半屏与全屏各自独立，只收起标签名那一排视图，列表与手势不受影响；
-        // 全屏里这一行还放着布局/备份/恢复，收起后它们仍贴右
-        LinearLayout hideRowBox = okRow(R.drawable.ic_qp_letter_a_off,
-                hideTabRowLabel(), "只收起标签名那一排，列表与手势不受影响",
-                hideTabRow ? "已开启" : "已关闭",
-                hideTabRow ? getColor(R.color.blue) : null, v -> {
-                    boolean to = !hideTabRow;
-                    hideTabRow = to;
-                    setHideTabRowPref(to);
-                    okSetValue(v, to, null);
-                    renderTabBar();
-                    if (grid != null) {
-                        grid.requestLayout();
-                    }
-                });
-        settingsHideTabRowBox = hideRowBox;
+        // 「隐藏标签页文字」已移到「界面调节」，改名「列表标签栏：显示/隐藏」（2026-12-21）；
+        // 行本身在下面「界面调节」组里创建（settingsHideTabRowBox 指向那里）
 
         LinearLayout tabList = new LinearLayout(this);
         tabList.setOrientation(LinearLayout.VERTICAL);
@@ -23561,58 +23600,38 @@ public class FreezeListActivity extends BaseActivity {
         // 个性设置：与「列表图标调整」「底部冻结按钮调节」同一档小标题；
         // 默认形态改成下面的勾选项，不再点标题切换
         TextView personalTitle = new TextView(this);
-        personalTitle.setText("个性设置");
+        personalTitle.setText("特色功能");
         personalTitle.setTextSize(12);
         personalTitle.setTextColor(getColor(R.color.text_primary));
         // 与上方「面板未展开高度」保持与标题下方相同的间距（其它分组标题仍是 12dp）
         personalTitle.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
 
-        // 默认形态开关：全屏显示「默认全屏列表」，半屏显示「默认半屏列表」，开启即下次启动进这个形态
-        final boolean curIsDefaultForm = prefs().getBoolean(KEY_FULLSCREEN_OPEN, true) != panelMode;
-        LinearLayout defaultFormRow = okRow(R.drawable.ic_qp_full,
-                panelMode ? "默认半屏列表" : "默认全屏列表",
-                "开启后下次启动直接进这个形态",
-                curIsDefaultForm ? "已开启" : "已关闭",
-                curIsDefaultForm ? getColor(R.color.blue) : null, v -> {
-                    // 行不重建，第二次点击必须实时读偏好，不能用构建时的快照
-                    boolean nowDefault = prefs().getBoolean(KEY_FULLSCREEN_OPEN, true) != panelMode;
-                    boolean on = !nowDefault;
-                    // 全屏里开启=默认全屏，关闭=默认半屏；半屏反过来；改完立刻切到对应形态
-                    boolean toFull = panelMode ? !on : on;
-                    prefs().edit().putBoolean(KEY_FULLSCREEN_OPEN, toFull).apply();
-                    okSetValue(v, on, null);
-                    // 目标形态与当前形态不同才需要切换
-                    if (toFull == panelMode) {
-                        switchForm(toFull);
-                    }
-                });
+        // 「当前界面：半屏/全屏」已移到「执行模式」（原「默认全屏列表 / 默认半屏列表」勾选行，2026-12-21）
 
-        
         // 个性设置整块可折叠：默认展开，只有标题右侧箭头负责收起
         final LinearLayout personalBody = new LinearLayout(this);
         personalBody.setOrientation(LinearLayout.VERTICAL);
-        // 全屏：默认形态 → 全局美化同步（下方 index=1 插入）→ 应用名称 → 去掉 toast
-        // → 一键压制后退出 → 隐藏最近任务卡片 → 隐藏全屏标签文字 → 最近打开应用
-        // → 列表应用更新重新压制 → 底部按钮仅压/解当前标签页
-        // 半屏在「隐藏标签文字」后多两行：隐藏半屏状态栏 → 半屏高度小白条调节
-        personalBody.addView(defaultFormRow);
-        personalBody.addView(nameRow);
+        // 全屏/半屏共性行（2026-12-21 起默认形态→执行模式、美化同步→主题界面、
+        // 应用名称与隐藏标签文字→界面调节）：
+        // 去掉 toast → 一键压制后退出 → 隐藏最近任务卡片 →（半屏）隐藏半屏的状态栏
+        // → 悬浮显示已解冻应用 → 最近打开应用 → 底部按钮仅压/解当前标签页；
+        // 半屏在最后另有一行：半屏高度小白条调节
         personalBody.addView(tipRow);
         personalBody.addView(dismissRow);
         personalBody.addView(hideRecentsRow);
-        personalBody.addView(hideRowBox);
-        // 悬浮显示已解冻应用：放在「隐藏全屏/半屏标签文字」正下方
+        // 隐藏半屏的状态栏：2026-12-21 用户口径移到「隐藏最近任务卡片」正下方
+        if (panelMode && personalHideStatusBarRow != null) {
+            personalBody.addView(personalHideStatusBarRow);
+        }
+        // 悬浮显示已解冻应用
         personalBody.addView(unfrozenRecentsRow);
         if (panelMode) {
-            if (personalHideStatusBarRow != null) {
-                personalBody.addView(personalHideStatusBarRow);
-            }
             if (personalHandleRow != null) {
                 personalBody.addView(personalHandleRow);
             }
         }
         personalBody.addView(recentIconsRow);
-        personalBody.addView(refreezeUpdateRow);
+        // 「列表应用更新重新压制」已移到 LSPosed特权 / RootFlash特权（2026-12-21）
         personalBody.addView(tabOnlyRow);
         personalBody.addView(longPressRevealRow);
         final LinearLayout personalHead = collapsibleHead(personalTitle, personalBody,
@@ -24188,31 +24207,10 @@ public class FreezeListActivity extends BaseActivity {
                         cancelQuickPanelArm();
                     }
                 });
-        // 全局美化同步：打开后壁纸 / 列表图标 / 界面透明度 / 底部冻结按钮 / 标签文字 / 应用名称在半屏、全屏之间同步；
-        // 打开时弹一次说明，点过「不再提醒」后不再自动弹出
-        final boolean globalInit = prefs().getBoolean(KEY_GLOBAL_THEME, true);
-        LinearLayout globalBox = okRow(R.drawable.ic_check_badge, "全局美化同步",
-                "壁纸/图标/透明度等在半屏与全屏之间同步",
-                globalInit ? "已开启" : "已关闭",
-                globalInit ? getColor(R.color.blue) : null, v -> {
-                    boolean to = !prefs().getBoolean(KEY_GLOBAL_THEME, true);
-                    if (to && !hintSuffixHidden("global_beauty")) {
-                        // 开启先弹说明：确认才真正打开，取消则行状态原地不变
-                        showGlobalBeautyHint(
-                                () -> {
-                                    setGlobalTheme(true);
-                                    okSetValue(v, true, null);
-                                },
-                                null);
-                        return;
-                    }
-                    setGlobalTheme(to);
-                    okSetValue(v, to, null);
-                });
-        // 全局美化同步紧跟在「默认全屏/半屏列表」下面；长按列表空白处手势放在「长按底栏打开快面板」下面
-        personalBody.addView(globalBox, 1);
+        // 「全局美化同步」已移到「主题界面」，改名「美化同步：全局/独立」（2026-12-21）；
+        // 行本身在主题界面 wpBody 里创建（globalSyncStateView 指向那里的状态字）
         // 两个开关都进了 gestureBody（长按手势第 0 行、长按底栏第 1 行），
-        // personalBody 里只放栏目头与正文，位置在「全局美化同步」下面
+        // personalBody 里只放栏目头与正文
         // 「长按底栏打开快面板」排在「长按列表空白处手势」上面（2026-12-13 21:33）
         gestureBody.removeView(quickPanelBox);
         gestureBody.addView(quickPanelBox, 0);
@@ -24232,7 +24230,7 @@ public class FreezeListActivity extends BaseActivity {
         LinearLayout ias = new LinearLayout(this);
         ias.setOrientation(LinearLayout.VERTICAL);
         TextView iconAdjustTitle = new TextView(this);
-        iconAdjustTitle.setText("列表图标");
+        iconAdjustTitle.setText("列表应用");
         iconAdjustTitle.setTextSize(12);
         iconAdjustTitle.setTextColor(getColor(R.color.text_primary));
         iconAdjustTitle.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
@@ -24248,7 +24246,7 @@ public class FreezeListActivity extends BaseActivity {
             sizeBar.setMax(Math.max(1, iconSizeMaxDp() - min));
             sizeBar.setProgress(Math.max(0, Math.min(sizeBar.getMax(),
                     currentIconDp() - min)));
-            sizeLabel.setText("图标大小：" + (sizeBar.getProgress() + min) + "dp");
+            sizeLabel.setText("应用图标大小：" + (sizeBar.getProgress() + min) + "dp");
         }));
         // 图标样式/列数/大小收进这一层，标题右侧箭头负责折叠
         final LinearLayout iconBody = new LinearLayout(this);
@@ -24378,6 +24376,165 @@ public class FreezeListActivity extends BaseActivity {
         okKeepArrow(execAuthRow[0]);
         okRowSpacing98Arrow(execAuthRow[0]);
         spBody.addView(execAuthRow[0]);
+        // 当前界面（2026-12-21 从个性设置「默认全屏/半屏列表」移来，改名「当前界面：半屏/全屏」）：
+        // 点进去单选（半屏 / 全屏），选另一形态才切换；switchForm 内部照旧把 fullscreen_open
+        // 写成目标形态并原位重建。
+        final LinearLayout curUiEntry = okRow(R.drawable.ic_qp_full, "当前界面", null,
+                okValue(panelMode ? "半屏" : "全屏"), null, null);
+        curUiEntry.setOnClickListener(v -> showRadioChoiceDialog("当前界面",
+                new String[]{"半屏", "全屏"},
+                new String[]{"悬浮半屏窗口，随用随收", "全屏展开列表界面"},
+                panelMode ? 0 : 1, (d, which) -> {
+                    d.dismiss();
+                    boolean toFull = which == 1;
+                    if (toFull == !panelMode) {
+                        return; // 选的就是当前形态
+                    }
+                    okSetValue(curUiEntry, toFull ? "全屏" : "半屏", null);
+                    switchForm(toFull);
+                }));
+        okRowSmallTitle(curUiEntry);
+        okKeepArrow(curUiEntry);
+        okRowSpacing98Arrow(curUiEntry);
+        spBody.addView(curUiEntry);
+        // 隐私模式（2026-12-21 从冻结保护移到执行模式，排在「当前界面」下面）：
+        // 与「当前授权」同一档 okRow 文字状态行（开启蓝 / 关闭灰），右侧仍带 ›。
+        // 没设锁屏时点开关只提示、不写偏好 —— 否则一开就把自己锁在门外。
+        final boolean[] privacyOn = {prefs().getBoolean(PrivacyGate.KEY_ENABLED, false)};
+        // 滑块行要在开关回调里显隐，先留个引用位（回调创建时它还没建出来）
+        final LinearLayout[] privacyBarRef = new LinearLayout[1];
+        final LinearLayout privacyRow = okRow(R.drawable.ic_privacy_lock,
+                "隐私模式",
+                PrivacyGate.deviceSecure(this)
+                        ? "打开凚前先验证锁屏" : "手机未设锁屏，请先设密码或图案",
+                privacyOn[0] ? "开启" : "关闭",
+                null, null);
+        okRowSmallTitle(privacyRow);
+        okKeepArrow(privacyRow);
+        okRowSpacing98Arrow(privacyRow);
+        spBody.addView(privacyRow);
+
+        // 「重新验证」滑块：立即（0）~ 5 分钟（300 秒），15 秒一档。跟着隐私模式一起移到执行模式。
+        // 左边缘与组内正文行同一个 42dp（30dp 图标位 + 12dp 间距）。
+        LinearLayout privacyBarRow = new LinearLayout(this);
+        privacyBarRow.setOrientation(LinearLayout.HORIZONTAL);
+        privacyBarRow.setGravity(Gravity.CENTER_VERTICAL);
+        privacyBarRow.setPadding(Ui.dp(this, 42), 0, 0, Ui.dp(this, 8));
+        // 打 ok_raw 标记：设置页会给正文子项再补一次 42dp 缩进（见 okDotRowsIn），
+        // 这一行自己已经缩进过了，不跳过就成 84dp —— 表现就是「滑块没对齐标题」。
+        privacyBarRow.setTag("ok_raw");
+        // 子行排版照 LSPosed 那一档：「└ 重新验证 ——[滑块]—— （5 分钟）」
+        TextView privacyBranch = Ui.text(this, "└", 10, Ui.TEXT_SECONDARY, false);
+        // 引导线比正文再淡一点，只当缩进记号，不抢文字
+        privacyBranch.setAlpha(0.55f);
+        LinearLayout.LayoutParams privacyBranchLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        privacyBranchLp.rightMargin = Ui.dp(this, 5);
+        privacyBarRow.addView(privacyBranch, privacyBranchLp);
+        TextView privacyBarLabel = Ui.text(this, "重新验证", 10, Ui.TEXT_SECONDARY, false);
+        final TextView privacyBarValue = Ui.text(this,
+                privacyValueText(PrivacyGate.timeoutSec(this)),
+                10, Ui.TEXT_SECONDARY, false);
+        privacyBarValue.setGravity(Gravity.END);
+        // 固定最小宽度：档位文字长短变化时滑块不被推着抖
+        privacyBarValue.setMinWidth(Ui.dp(this, 72));
+        final SeekBar privacyBar = new SeekBar(this);
+        int privacyThumbPad = Ui.dp(this, 12);
+        privacyBar.setPadding(privacyThumbPad, privacyBar.getPaddingTop(),
+                privacyThumbPad, privacyBar.getPaddingBottom());
+        privacyBar.setMax(PrivacyGate.MAX_TIMEOUT_SEC / PrivacyGate.STEP_SEC);
+        privacyBar.setProgress(PrivacyGate.secToProgress(PrivacyGate.timeoutSec(this)));
+        privacyBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                int sec = PrivacyGate.progressToSec(p);
+                privacyBarValue.setText(privacyValueText(sec));
+                if (fromUser) {
+                    PrivacyGate.setTimeoutSec(FreezeListActivity.this, sec);
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar sb) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) {
+            }
+        });
+        LinearLayout.LayoutParams privacyBarLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        privacyBarLp.leftMargin = Ui.dp(this, 10);
+        privacyBarLp.rightMargin = Ui.dp(this, 8);
+        privacyBarRow.addView(privacyBarLabel);
+        privacyBarRow.addView(privacyBar, privacyBarLp);
+        privacyBarRow.addView(privacyBarValue);
+        privacyBarRow.setVisibility(privacyOn[0] ? View.VISIBLE : View.GONE);
+        privacyBarRef[0] = privacyBarRow;
+        spBody.addView(privacyBarRow);
+
+        // 隐私模式：点进去单选（开启 / 关闭），和主题模式同一套单选弹窗。
+        // 关掉不需要确认；开启前先讲清楚代价（说明卡片：不再提醒 / 确认 / 返回），确认才真正打开。
+        privacyRow.setOnClickListener(v -> showRadioChoiceDialog("隐私模式",
+                new String[]{"开启", "关闭"},
+                new String[]{"打开凚前先验证锁屏", "直接打开凚，不验证锁屏"},
+                prefs().getBoolean(PrivacyGate.KEY_ENABLED, false) ? 0 : 1, (d, which) -> {
+                    d.dismiss();
+                    boolean next = which == 0;
+                    boolean cur = prefs().getBoolean(PrivacyGate.KEY_ENABLED, false);
+                    if (next == cur) {
+                        return; // 选的跟现在一样
+                    }
+                    if (!next) {
+                        // 关掉不需要再确认，直接生效
+                        PrivacyGate.setEnabled(this, false);
+                        okSetValue(privacyRow, "关闭", null);
+                        if (privacyBarRef[0] != null) {
+                            privacyBarRef[0].setVisibility(View.GONE);
+                        }
+                        return;
+                    }
+                    if (!PrivacyGate.deviceSecure(this)) {
+                        toast("请先给手机设置锁屏密码或图案");
+                        return;
+                    }
+                    // 开启前先讲清楚代价：与「美化同步」同一套说明卡片
+                    // （不再提醒 / 确认 / 返回），点外面或返回键 = 不开启
+                    // 说明卡片：只有这一处标题要「加黑」（主色、加粗），
+                    // 正文仍是通用的灰字，所以走富文本版而不是 showEnableHint
+                    String hintText = "「隐私模式」\n"
+                            + "隐私模式：每次进入凚都需要验证，与系统锁屏验证一致；"
+                            + "可设置再次验证时长 0-5 分钟；点击凚创建的快捷方式无需验证；";
+                    android.text.SpannableString hint =
+                            new android.text.SpannableString(hintText);
+                    int titleEnd = "「隐私模式」".length();
+                    hint.setSpan(new android.text.style.StyleSpan(
+                                    android.graphics.Typeface.BOLD),
+                            0, titleEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    hint.setSpan(new android.text.style.ForegroundColorSpan(
+                                    getColor(R.color.text_primary)),
+                            0, titleEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    // 正文开头的「隐私模式：」也加黑（与标题同色同字重）。
+                    // 用户口径：这段是个小标题性质的引子，跟着整段灰字走会被当成正文一部分。
+                    int bodyHead = hintText.indexOf("隐私模式：", titleEnd);
+                    if (bodyHead >= 0) {
+                        int bodyHeadEnd = bodyHead + "隐私模式：".length();
+                        hint.setSpan(new android.text.style.StyleSpan(
+                                        android.graphics.Typeface.BOLD),
+                                bodyHead, bodyHeadEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        hint.setSpan(new android.text.style.ForegroundColorSpan(
+                                        getColor(R.color.text_primary)),
+                                bodyHead, bodyHeadEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                    showEnableHintRich("privacy_mode", hint,
+                            () -> {
+                                PrivacyGate.setEnabled(this, true);
+                                okSetValue(privacyRow, "开启", null);
+                                if (privacyBarRef[0] != null) {
+                                    privacyBarRef[0].setVisibility(View.VISIBLE);
+                                }
+                            }, null);
+                }));
         // 按标签定时：与「功能模式 / 当前方式 / 当前权限」同一套 okRow 样式（图标+标题+副标题+
 // 右侧状态字+箭头）。Dhizuku / 无权限时整行不显示；通道判定在后台线程做。
         layoutPlanRow = okRow(R.drawable.ic_action_tag, "定时任务",
@@ -24481,6 +24638,11 @@ public class FreezeListActivity extends BaseActivity {
                     mirrorRelayRefreezeSlider(shortcutLiteDelayRow, seconds);
                 });
         updateRelayRefreezeRowsVisibility();
+
+        // 列表应用更新重新压制：只挂 LSPosed特权 / RootFlash特权（2026-12-21 移入）；
+        // Dhizuku 模式下两块特权都不挂，整行不显示也不生效。
+        final LinearLayout refreezeUpdateRowRf = dhizukuCh ? null : makeRefreezeUpdateRow();
+        final LinearLayout refreezeUpdateRowLsp = dhizukuCh ? null : makeRefreezeUpdateRow();
 
         // 关联应用：极客模式专属，普通模式整块隐藏（在「功能模式」里切回极客才出现）
         if (geekMode) {
@@ -24596,7 +24758,7 @@ public class FreezeListActivity extends BaseActivity {
         themeModeRow.setTag("ok_raw");
         themeModeRow.setClickable(true);
         TextView themeModeLabel = new TextView(this);
-        themeModeLabel.setText("主题模式");
+        themeModeLabel.setText("深浅主题");
         themeModeLabel.setTextSize(12);
         themeModeLabel.setTextColor(getColor(R.color.text_secondary));
         themeModeRow.addView(themeModeLabel, new LinearLayout.LayoutParams(0,
@@ -24605,6 +24767,29 @@ public class FreezeListActivity extends BaseActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         themeModeRow.setOnClickListener(v -> showThemeModePicker());
         addSubRowArrow(themeModeRow);
+        // 美化同步（2026-12-21 从个性设置「全局美化同步」移来，改名「美化同步：全局/独立」）：
+        // 全局 = 壁纸 / 列表图标 / 界面透明度 / 底部冻结按钮 / 标签栏 / 列表应用名在半屏、全屏之间同步；
+        // 独立 = 各存各的。开启时仍先弹一次说明卡片（不再提醒 / 确认 / 返回），确认才生效。
+        final TextView[] globalSyncStateRef = new TextView[1];
+        LinearLayout globalSyncRow = subLinkRow("美化同步",
+                prefs().getBoolean(KEY_GLOBAL_THEME, true) ? "全局" : "独立", globalSyncStateRef);
+        globalSyncStateView = globalSyncStateRef[0];
+        // 点进去单选（全局 / 独立），和主题模式同一套单选弹窗；选完直接生效，不再弹提醒卡片。
+        globalSyncRow.setOnClickListener(v -> showRadioChoiceDialog("美化同步",
+                new String[]{"全局", "独立"},
+                new String[]{"半屏与全屏共用壁纸、图标等美化设置", "半屏与全屏各自保存美化设置"},
+                prefs().getBoolean(KEY_GLOBAL_THEME, true) ? 0 : 1, (d, which) -> {
+                    d.dismiss();
+                    boolean wantGlobal = which == 0;
+                    boolean cur = prefs().getBoolean(KEY_GLOBAL_THEME, true);
+                    if (wantGlobal == cur) {
+                        return; // 选的跟现在一样
+                    }
+                    setGlobalTheme(wantGlobal);
+                    refreshGlobalBeautyEntries();
+                }));
+        addSubRowArrow(globalSyncRow);
+        wpBody.addView(globalSyncRow);
         wpBody.addView(themeModeRow);
         // 主题皮肤：默认（静止浅灰白底）/ 流光（渐变 + 缓慢漂移的色光）/ 经典（纯色或自定义壁纸）
         final TextView skinState = new TextView(this);
@@ -24772,7 +24957,7 @@ public class FreezeListActivity extends BaseActivity {
         wpBody.addView(wpCurRow);
         // 主题界面这些手写行行尾都带 ›，上下内边距收到 5dp 后行高回到 98px
         // （2026-12-13 用户口径：与个性设置子页行距一致）
-        for (LinearLayout r : new LinearLayout[]{themeModeRow, skinRow, liquidThemeRow,
+        for (LinearLayout r : new LinearLayout[]{globalSyncRow, themeModeRow, skinRow, liquidThemeRow,
                 liquidShapeRow, softGlowStyleRow, liquidPowerRow, fullStyleRow, wpCurRow}) {
             okRowSpacing98Arrow(r);
         }
@@ -24948,129 +25133,7 @@ public class FreezeListActivity extends BaseActivity {
                 fpTitle.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
                 final LinearLayout fpBody = new LinearLayout(this);
                 fpBody.setOrientation(LinearLayout.VERTICAL);
-                    // 隐私模式（2026-12-11 用户口径）：放在「冻结保护」组里，排在「充电时不冻结」上面。
-                    // 与下面两条同属「这一次冻结/进入要不要放行」的门槛，放一起更好找。
-                // 没设锁屏时点开关只提示、不写偏好 —— 否则一开就把自己锁在门外。
-                final boolean[] privacyOn = {prefs().getBoolean(PrivacyGate.KEY_ENABLED, false)};
-                // 滑块行要在开关回调里显隐，先留个引用位（回调创建时它还没建出来）
-                final LinearLayout[] privacyBarRef = new LinearLayout[1];
-                LinearLayout privacyRow = okRow(R.drawable.ic_privacy_lock,
-                        "隐私模式",
-                        PrivacyGate.deviceSecure(this)
-                                ? "打开凚前先验证锁屏" : "手机未设锁屏，请先设密码或图案",
-                        privacyOn[0] ? "已开启" : "已关闭",
-                        privacyOn[0] ? getColor(R.color.blue) : null, v -> {
-                            boolean next = !prefs().getBoolean(PrivacyGate.KEY_ENABLED, false);
-                            if (next && !PrivacyGate.deviceSecure(this)) {
-                                toast("请先给手机设置锁屏密码或图案");
-                                return;
-                            }
-                            if (!next) {
-                                // 关掉不需要再确认，直接生效
-                                PrivacyGate.setEnabled(this, false);
-                                okSetValue(v, "已关闭", null);
-                                if (privacyBarRef[0] != null) {
-                                    privacyBarRef[0].setVisibility(View.GONE);
-                                }
-                                return;
-                            }
-                            // 开启前先讲清楚代价：与「全局美化同步」同一套说明卡片
-                            // （不再提醒 / 确认 / 返回），点外面或返回键 = 不开启
-                            // 说明卡片：只有这一处标题要「加黑」（主色、加粗），
-                            // 正文仍是通用的灰字，所以走富文本版而不是 showEnableHint
-                            String hintText = "「隐私模式」\n"
-                                    + "隐私模式：每次进入凚都需要验证，与系统锁屏验证一致；"
-                                    + "可设置再次验证时长 0-5 分钟；点击凚创建的快捷方式无需验证；";
-                            android.text.SpannableString hint =
-                                    new android.text.SpannableString(hintText);
-                            int titleEnd = "「隐私模式」".length();
-                            hint.setSpan(new android.text.style.StyleSpan(
-                                            android.graphics.Typeface.BOLD),
-                                    0, titleEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                            hint.setSpan(new android.text.style.ForegroundColorSpan(
-                                            getColor(R.color.text_primary)),
-                                    0, titleEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                            // 正文开头的「隐私模式：」也加黑（与标题同色同字重）。
-                            // 用户口径：这段是个小标题性质的引子，跟着整段灰字走会被当成正文一部分。
-                            int bodyHead = hintText.indexOf("隐私模式：", titleEnd);
-                            if (bodyHead >= 0) {
-                                int bodyHeadEnd = bodyHead + "隐私模式：".length();
-                                hint.setSpan(new android.text.style.StyleSpan(
-                                                android.graphics.Typeface.BOLD),
-                                        bodyHead, bodyHeadEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                                hint.setSpan(new android.text.style.ForegroundColorSpan(
-                                                getColor(R.color.text_primary)),
-                                        bodyHead, bodyHeadEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                            }
-                            showEnableHintRich("privacy_mode", hint,
-                                    () -> {
-                                        PrivacyGate.setEnabled(this, true);
-                                        okSetValue(v, "已开启", null);
-                                        if (privacyBarRef[0] != null) {
-                                            privacyBarRef[0].setVisibility(View.VISIBLE);
-                                        }
-                                    }, null);
-                        });
-                fpBody.addView(privacyRow);
-
-                // 「重新验证」滑块：立即（0）~ 5 分钟（300 秒），15 秒一档。
-                // 左边缘与组内正文行同一个 42dp（30dp 图标位 + 12dp 间距）。
-                LinearLayout privacyBarRow = new LinearLayout(this);
-                privacyBarRow.setOrientation(LinearLayout.HORIZONTAL);
-                privacyBarRow.setGravity(Gravity.CENTER_VERTICAL);
-                privacyBarRow.setPadding(Ui.dp(this, 42), 0, 0, Ui.dp(this, 8));
-                // 打 ok_raw 标记：设置页会给正文子项再补一次 42dp 缩进（见 okDotRowsIn），
-                // 这一行自己已经缩进过了，不跳过就成 84dp —— 表现就是「滑块没对齐标题」。
-                privacyBarRow.setTag("ok_raw");
-                // 子行排版照 LSPosed 那一档：「└ 重新验证 ——[滑块]—— （5 分钟）」
-                TextView privacyBranch = Ui.text(this, "└", 10, Ui.TEXT_SECONDARY, false);
-                // 引导线比正文再淡一点，只当缩进记号，不抢文字
-                privacyBranch.setAlpha(0.55f);
-                LinearLayout.LayoutParams privacyBranchLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                privacyBranchLp.rightMargin = Ui.dp(this, 5);
-                privacyBarRow.addView(privacyBranch, privacyBranchLp);
-                TextView privacyBarLabel = Ui.text(this, "重新验证", 10, Ui.TEXT_SECONDARY, false);
-                final TextView privacyBarValue = Ui.text(this,
-                        privacyValueText(PrivacyGate.timeoutSec(this)),
-                        10, Ui.TEXT_SECONDARY, false);
-                privacyBarValue.setGravity(Gravity.END);
-                // 固定最小宽度：档位文字长短变化时滑块不被推着抖
-                privacyBarValue.setMinWidth(Ui.dp(this, 72));
-                final SeekBar privacyBar = new SeekBar(this);
-                int privacyThumbPad = Ui.dp(this, 12);
-                privacyBar.setPadding(privacyThumbPad, privacyBar.getPaddingTop(),
-                        privacyThumbPad, privacyBar.getPaddingBottom());
-                privacyBar.setMax(PrivacyGate.MAX_TIMEOUT_SEC / PrivacyGate.STEP_SEC);
-                privacyBar.setProgress(PrivacyGate.secToProgress(PrivacyGate.timeoutSec(this)));
-                privacyBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                    @Override
-                    public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
-                        int sec = PrivacyGate.progressToSec(p);
-                        privacyBarValue.setText(privacyValueText(sec));
-                        if (fromUser) {
-                            PrivacyGate.setTimeoutSec(FreezeListActivity.this, sec);
-                        }
-                    }
-
-                    @Override
-                    public void onStartTrackingTouch(SeekBar sb) {
-                    }
-
-                    @Override
-                    public void onStopTrackingTouch(SeekBar sb) {
-                    }
-                });
-                LinearLayout.LayoutParams privacyBarLp = new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                privacyBarLp.leftMargin = Ui.dp(this, 10);
-                privacyBarLp.rightMargin = Ui.dp(this, 8);
-                privacyBarRow.addView(privacyBarLabel);
-                privacyBarRow.addView(privacyBar, privacyBarLp);
-                privacyBarRow.addView(privacyBarValue);
-                privacyBarRow.setVisibility(privacyOn[0] ? View.VISIBLE : View.GONE);
-                privacyBarRef[0] = privacyBarRow;
-                fpBody.addView(privacyBarRow);
+                    // 隐私模式（含「重新验证」滑块）已移到「执行模式」，排在「当前界面」下面（2026-12-21）。
                 final boolean[] charging = {FreezeProtect.chargingEnabled(this)};
                 LinearLayout chargingRow = okRow(R.drawable.ic_freeze_small,
                         "充电时不压制", "充电中所有压制都不执行",
@@ -25211,8 +25274,8 @@ public class FreezeListActivity extends BaseActivity {
             }
             // 快捷方式管理：点这一行就地展开「创建快捷方式列表」与「添加凚自身快捷方式」两个子项，
             // 不再跳到单独一页（2026-12-09 用户口径：跟「备份与恢复」那样展开子项）。
-            // 属于极客模式，普通模式整条不出现
-            if (geekMode) {
+            // 普通模式也显示本栏，但只保留「添加凚自身快捷方式」
+            {
                 TextView scTitle = new TextView(this);
                 scTitle.setText("快捷方式管理");
                 scTitle.setTextSize(12);
@@ -25230,11 +25293,14 @@ public class FreezeListActivity extends BaseActivity {
 
                 LinearLayout scBody = new LinearLayout(this);
                 scBody.setOrientation(LinearLayout.VERTICAL);
-                scBody.addView(scListEntry);
+                if (geekMode) {
+                    scBody.addView(scListEntry);
+                }
                 scBody.addView(scSelfEntry);
                 LinearLayout scHead = collapsibleHead(scTitle, scBody,
                         KEY_SETTINGS_SHORTCUT_COLLAPSED, null, null,
-                        R.drawable.ic_sc_shortcut, "创建列表与自身快捷方式");
+                        R.drawable.ic_sc_shortcut,
+                        geekMode ? "创建列表与自身快捷方式" : "添加凚自身快捷方式");
                 box.addView(scHead);
                 box.addView(scBody);
                 okPermViews.add(scHead);
@@ -25266,6 +25332,10 @@ public class FreezeListActivity extends BaseActivity {
                 attachRelayRow(relayExceptionDelayRow, rootFastSectionBody, 3);
                 attachRelayRow(shortcutLiteRow, rootFastSectionBody, 4);
                 attachRelayRow(shortcutLiteDelayRow, rootFastSectionBody, 5);
+                if (refreezeUpdateRowRf != null) {
+                    attachRelayRow(refreezeUpdateRowRf, rootFastSectionBody,
+                            rootFastSectionBody.getChildCount());
+                }
                 updateRelayRefreezeRowsVisibility();
             }
             // LSPosed特权：只有模块真正激活（system_server 心跳/回包在线）才显示；
@@ -25283,6 +25353,10 @@ public class FreezeListActivity extends BaseActivity {
                 // 划卡 / 锁屏 / 后台定时 / 定时任务始终显示
                 if (lspHiddenBody != null) {
                     lspHiddenBody.setVisibility(View.VISIBLE);
+                }
+                if (refreezeUpdateRowLsp != null) {
+                    attachRelayRow(refreezeUpdateRowLsp, lspSectionBody,
+                            lspSectionBody.getChildCount());
                 }
             }
             // Shizuku 特权排在 LSPosed 特权之后（登记顺序决定 okArrangeAccordion 的重排结果）
@@ -25715,6 +25789,58 @@ public class FreezeListActivity extends BaseActivity {
         opacityRows.put("dock_alpha", new View[]{dockAlphaLabel, dockAlphaBar});
         dockAlphaLabelView = dockAlphaLabel;
         dockAlphaBarView = dockAlphaBar;
+        // 列表标签栏 / 列表应用名（2026-12-21 从个性设置移来；用户随后纠正：挂到「列表图标」组，
+// 排在「每行图标个数」下面、「图标大小」上面）：显示 / 隐藏。只收起/显示对应视图，列表与手势不受影响；
+        // 状态字直接写「显示」「隐藏」。
+        final TextView[] tabBarStateRef = new TextView[1];
+        LinearLayout tabBarRow = subLinkRow("列表标签栏", hideTabRow ? "隐藏" : "显示", tabBarStateRef);
+        final TextView tabBarState = tabBarStateRef[0];
+        // 点进去单选（显示 / 隐藏），和主题模式同一套单选弹窗
+        tabBarRow.setOnClickListener(v -> showRadioChoiceDialog("列表标签栏",
+                new String[]{"显示", "隐藏"},
+                new String[]{"在列表顶部显示标签栏", "隐藏列表顶部的标签栏"},
+                hideTabRow ? 1 : 0, (d, which) -> {
+                    d.dismiss();
+                    boolean to = which == 1;
+                    if (to == hideTabRow) {
+                        return; // 选的跟现在一样
+                    }
+                    hideTabRow = to;
+                    setHideTabRowPref(to);
+                    tabBarState.setText(to ? "隐藏" : "显示");
+                    renderTabBar();
+                    if (grid != null) {
+                        grid.requestLayout();
+                    }
+                }));
+        addSubRowArrow(tabBarRow);
+        okRowSpacing98Arrow(tabBarRow);
+        settingsHideTabRowBox = tabBarRow;
+        // 2026-12-21 用户要求：列表标签栏 / 列表应用名 排在「每行图标个数」下面、「图标大小」上面
+        int iconInsert = iconBody.indexOfChild(colsEntry) + 1;
+        iconBody.addView(tabBarRow, iconInsert);
+        final TextView[] appNameStateRef = new TextView[1];
+        LinearLayout appNameRow = subLinkRow("列表应用名", showName ? "显示" : "隐藏", appNameStateRef);
+        final TextView appNameState = appNameStateRef[0];
+        // 点进去单选（显示 / 隐藏），和主题模式同一套单选弹窗
+        appNameRow.setOnClickListener(v -> showRadioChoiceDialog("列表应用名",
+                new String[]{"显示", "隐藏"},
+                new String[]{"在图标下方显示应用名称", "隐藏图标下方的应用名称"},
+                showName ? 0 : 1, (d, which) -> {
+                    d.dismiss();
+                    boolean to = which == 0;
+                    if (to == showName) {
+                        return; // 选的跟现在一样
+                    }
+                    showName = to;
+                    setShowNamePref(showName);
+                    render();
+                    appNameState.setText(showName ? "显示" : "隐藏");
+                }));
+        addSubRowArrow(appNameRow);
+        okRowSpacing98Arrow(appNameRow);
+        iconBody.addView(appNameRow, iconInsert + 1);
+
         // 统一按最终顺序铺进组体：
         // 全屏：横幅、搜索、全屏背景、全屏外模糊、设置页与快面板透明度、设置页与快面板字体
         // 半屏：半屏面板、半屏外侧、设置页与快面板透明度、设置页与快面板字体
@@ -26550,18 +26676,18 @@ public class FreezeListActivity extends BaseActivity {
         return n + " 个";
     }
 
-    /** 「列表应用图标」这一行：右侧只写当前来源本身（原生图标 / 系统默认 / 图标包包名），
+    /** 「列表应用图标」这一行：右侧只写当前来源本身（原生 / 默认 / 图标包包名），
      *  不再带「列表应用图标：」这种标题前缀；点一下进来源选择框。 */
     private String themeIconEntryText() {
         int mode = AppIconCache.getMode(this);
         if (mode != AppIconCache.MODE_THEME) {
-            return "原生图标";
+            return "原生";
         }
         String manual = AppIconCache.getIconPackOverride(this);
         if (manual != null) {
             return shortPack(manual);
         }
-        return "系统默认";
+        return "默认";
     }
 
     /** 手动指定的图标包直接显示包名，太长会把这行挤断，截一下。 */
@@ -27207,62 +27333,25 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
-    /** 列数改成点选：4–8 列，选完立即生效。 */
+    /** 列数改成点选：4–8 列，选完立即生效；选项行与「美化同步」同款左侧单选圆圈样式。 */
     private void showColumnsDialog(final Runnable onChanged) {
         settingsSubKey = "columns";
         final int[] values = {4, 5, 6, 7, 8};
-        final AlertDialog[] holder = new AlertDialog[1];
-        android.widget.BaseAdapter adapter = new android.widget.BaseAdapter() {
-            @Override
-            public int getCount() {
-                return values.length;
+        final String[] labels = new String[values.length];
+        int current = 0;
+        for (int i = 0; i < values.length; i++) {
+            labels[i] = values[i] + " 个";
+            if (values[i] == gridColumns) {
+                current = i;
             }
-
-            @Override
-            public Object getItem(int position) {
-                return values[position];
+        }
+        showRadioChoiceDialog("每行图标个数", labels, null, current, (d, which) -> {
+            d.dismiss();
+            applyColumns(values[which]);
+            if (onChanged != null) {
+                onChanged.run();
             }
-
-            @Override
-            public long getItemId(int position) {
-                return position;
-            }
-
-            @Override
-            public View getView(int position, View convertView, ViewGroup parent) {
-                LinearLayout row = new LinearLayout(FreezeListActivity.this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(Ui.dp(FreezeListActivity.this, 20), Ui.dp(FreezeListActivity.this, 12),
-                        Ui.dp(FreezeListActivity.this, 20), Ui.dp(FreezeListActivity.this, 12));
-                boolean cur = values[position] == gridColumns;
-                row.addView(Ui.text(FreezeListActivity.this, values[position] + " 个", 14,
-                                cur ? Ui.BLUE : Ui.TEXT_PRIMARY, cur),
-                        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                if (cur) {
-                    row.addView(Ui.text(FreezeListActivity.this, "✓", 14, Ui.BLUE, true));
-                }
-                return row;
-            }
-        };
-        AlertDialog d = new AlertDialog.Builder(this)
-                .setTitle("每行图标个数")
-                .setAdapter(adapter, (dialog, which) -> {
-                    applyColumns(values[which]);
-                    if (onChanged != null) {
-                        onChanged.run();
-                    }
-                    if (holder[0] != null) {
-                        holder[0].dismiss();
-                    }
-                })
-                .setNegativeButton("返回", null)
-                .create();
-        holder[0] = d;
-        d.setOnDismissListener(dialog -> onSettingsSubClosed("columns"));
-        d.show();
-        Ui.roundAlertDialog(d);
-        applySettingsAlignment(d);
+        });
     }
 
     /** 列数落地：记住新列数，图标大小回到按列数自适应。 */
@@ -27303,21 +27392,37 @@ public class FreezeListActivity extends BaseActivity {
                 LinearLayout row = new LinearLayout(FreezeListActivity.this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(Ui.dp(FreezeListActivity.this, 20), Ui.dp(FreezeListActivity.this, 9),
-                        Ui.dp(FreezeListActivity.this, 20), Ui.dp(FreezeListActivity.this, 9));
+                row.setPadding(Ui.dp(FreezeListActivity.this, 24), Ui.dp(FreezeListActivity.this, 9),
+                        Ui.dp(FreezeListActivity.this, 24), Ui.dp(FreezeListActivity.this, 9));
+
+                // 左侧单选圆点：选中实心蓝、未选灰色空心，与「美化同步」选项同款
+                SelectDotView dot = new SelectDotView(FreezeListActivity.this, position == current);
+                row.addView(dot, new LinearLayout.LayoutParams(
+                        Ui.dp(FreezeListActivity.this, 16), Ui.dp(FreezeListActivity.this, 16)));
 
                 // 示意图：蓝=彩色半边，灰=灰化半边，按方向切分，比直接灰化单色图标更容易分辨
                 StylePreviewView preview = new StylePreviewView(FreezeListActivity.this,
                         ICON_STYLE_VALUES[position]);
-                row.addView(preview, new LinearLayout.LayoutParams(
-                        Ui.dp(FreezeListActivity.this, 28), Ui.dp(FreezeListActivity.this, 28)));
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                        Ui.dp(FreezeListActivity.this, 28), Ui.dp(FreezeListActivity.this, 28));
+                plp.leftMargin = Ui.dp(FreezeListActivity.this, 12);
+                row.addView(preview, plp);
 
+                LinearLayout texts = new LinearLayout(FreezeListActivity.this);
+                texts.setOrientation(LinearLayout.VERTICAL);
                 TextView label = Ui.text(FreezeListActivity.this, ICON_STYLE_NAMES[position], 14,
                         position == current ? Ui.BLUE : Ui.TEXT_PRIMARY, position == current);
+                texts.addView(label);
+                TextView sub = Ui.text(FreezeListActivity.this, ICON_STYLE_SUBS[position], 10,
+                        Ui.TEXT_SECONDARY, false);
+                LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                subLp.topMargin = Ui.dp(FreezeListActivity.this, 2);
+                texts.addView(sub, subLp);
                 LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
                 tlp.leftMargin = Ui.dp(FreezeListActivity.this, 14);
-                row.addView(label, tlp);
+                row.addView(texts, tlp);
                 return row;
             }
         };
@@ -27327,7 +27432,7 @@ public class FreezeListActivity extends BaseActivity {
                     iconStyle = ICON_STYLE_VALUES[which];
                     prefs().edit().putInt(KEY_ICON_STYLE, iconStyle).apply();
                     if (layoutIconStyleEntry != null) {
-                        okSetValue(layoutIconStyleEntry, okStrip(iconStyleEntryText()));
+                        okSetValue(layoutIconStyleEntry, okValue(iconStyleEntryText()));
                     }
                     rebindCells();
                     // 样式对所有冻结图标生效：滑出屏幕被缓存的旧格子也要重新绑定，
@@ -28225,7 +28330,7 @@ public class FreezeListActivity extends BaseActivity {
     /** 快面板「＋」选择器的分组目录：每组首项是组名，其余是条目 id，顺序即展示顺序。 */
     private static String[][] quickPanelCatalog() {
         return new String[][]{
-                {"个性设置", "default_form", "show_name", "hide_toasts",
+                {"特色功能", "default_form", "show_name", "hide_toasts",
                         "panel_handle", "hide_status_bar", "recent_icons", "unfrozen_recents",
                         "dismiss", "batch_tab_only", "hide_tab_row", "hide_recents",
                         "gesture_enabled", "quick_panel_enabled"},
@@ -28302,7 +28407,7 @@ public class FreezeListActivity extends BaseActivity {
             case "sz_bg":
                 return channelActionName("后台定时") + "（Shizuku）";
             case "icon_size":
-                return "图标大小";
+                return "应用图标大小";
             case "columns":
                 return "列数";
             case "fab_size":
@@ -28326,7 +28431,7 @@ public class FreezeListActivity extends BaseActivity {
             case "wp_blur":
                 return "壁纸模糊度";
             case "icon_group":
-                return "列表图标";
+                return "列表应用";
             case "fab_group":
                 return "底部按钮";
             case "gesture_group":
@@ -28661,7 +28766,7 @@ public class FreezeListActivity extends BaseActivity {
                         // 拖动过程只做实时预览，松手再落盘
                         iconDp = p + iconSizeMinDp();
                         iconManual = true;
-                        sizeLabel.setText("图标大小：" + iconDp + "dp");
+                        sizeLabel.setText("应用图标大小：" + iconDp + "dp");
                         render();
                     }
 
@@ -28679,7 +28784,7 @@ public class FreezeListActivity extends BaseActivity {
                         }
                     }
                 });
-                sizeLabel.setText("图标大小：" + (sizeBar.getProgress() + iconSizeMinDp()) + "dp");
+                sizeLabel.setText("应用图标大小：" + (sizeBar.getProgress() + iconSizeMinDp()) + "dp");
                 body.addView(sizeLabel);
                 body.addView(sizeBar);
                 return body;
@@ -36680,7 +36785,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     private String iconAlphaText(int p) {
-        return "图标透明度：" + p + "%";
+        return "应用图标透明度：" + p + "%";
     }
 
     /** 设置页字体缩放百分比（80–200），默认 100。 */

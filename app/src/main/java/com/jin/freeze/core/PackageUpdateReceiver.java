@@ -38,7 +38,7 @@ import java.util.Set;
 public final class PackageUpdateReceiver extends BroadcastReceiver {
 
     private static final String PREFS = "freeze_list";
-    /** 个性设置开关：应用更新后重新压制。 */
+    /** LSPosed特权 / RootFlash特权 开关：应用更新后重新压制（Dhizuku 下禁用）。 */
     public static final String KEY_ENABLED = "refreeze_on_update";
     /** 已压制快照：JSON，key=实例键，value=上次记录时的 package lastUpdateTime。 */
     private static final String KEY_SNAPSHOT = "refreeze_suppressed_times";
@@ -53,8 +53,13 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
     private static Context sReceiverContext;
     private static BroadcastReceiver sRegisteredReceiver;
 
+    /** Dhizuku 模式下禁用「列表应用更新重新压制」：开关判定、注册、执行全部拦截。 */
+    public static boolean isBlocked(Context c) {
+        return c != null && (AuthMode.isDhizuku(c) || DhizukuGate.only(c));
+    }
+
     public static boolean isEnabled(Context c) {
-        return c != null && prefs(c).getBoolean(KEY_ENABLED, false);
+        return c != null && !isBlocked(c) && prefs(c).getBoolean(KEY_ENABLED, false);
     }
 
     public static void setEnabled(Context c, boolean on) {
@@ -62,6 +67,9 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
             return;
         }
         Context app = c.getApplicationContext();
+        if (on && isBlocked(app)) {
+            on = false; // Dhizuku 下禁止开启
+        }
         prefs(app).edit().putBoolean(KEY_ENABLED, on).apply();
         if (on) {
             registerReceiverIfNeeded(app);
@@ -78,6 +86,12 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
             return;
         }
         Context app = c.getApplicationContext();
+        if (isBlocked(app)) {
+            // 切到 Dhizuku 后立即停用接收器与周期任务（不改偏好，切回原通道仍按原开关恢复）
+            unregisterReceiver(app);
+            cancelJob(app);
+            return;
+        }
         if (!isEnabled(app)) {
             return;
         }
@@ -359,8 +373,10 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
     private static boolean refreezePackages(Context c, Map<String, List<String>> keysByPkg,
                                             Map<String, Long> snap) {
         Set<String> whitelist = Whitelist.enabled(c) ? Whitelist.keys(c) : new HashSet<>();
+        if (isBlocked(c)) {
+            return false; // Dhizuku 下禁止重新压制
+        }
         boolean globalPause = prefs(c).getBoolean(KEY_KEEP_LAUNCHER_ICON, false);
-        boolean dhizuku = DhizukuGate.only(c) || AuthMode.isDhizuku(c);
         Map<String, Long> updates = new HashMap<>();
         for (Map.Entry<String, List<String>> pe : keysByPkg.entrySet()) {
             String pkg = pe.getKey();
@@ -378,8 +394,7 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
                     continue;
                 }
                 String label = appLabel(c, pkg);
-                boolean pause = dhizuku
-                        || FreezeStyle.usePause(c, key, pkg, globalPause);
+                boolean pause = FreezeStyle.usePause(c, key, pkg, globalPause);
                 boolean ok;
                 if (pause) {
                     PrivShell.Result r = SuspendSupport.suspend(c, pkg, label, userIdPart(key));

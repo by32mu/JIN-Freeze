@@ -180,6 +180,11 @@ public final class AppActionSheet {
             // 默认空实现
         }
 
+        /** 是否显示「创快捷方式 / 组件」这类进阶入口：普通模式下隐藏。 */
+        default boolean shortcutAndComponentsEnabled() {
+            return true;
+        }
+
         /** 是否显示「提取安装包」：需要 root / Shizuku 才能从 /data/app 里读出来。 */
         default boolean extractApkEnabled() {
             return false;
@@ -558,8 +563,10 @@ public final class AppActionSheet {
                 addItem(c, rowBox, sheet, R.drawable.ic_android_robot, "提取安装包",
                         actions::extractApk, fg, iconFg);
             }
-            addItem(c, rowBox, sheet, R.drawable.ic_shortcut_entry, "创快捷方式",
-                    actions::createShortcut, fg, iconFg);
+            if (actions.shortcutAndComponentsEnabled()) {
+                addItem(c, rowBox, sheet, R.drawable.ic_shortcut_entry, "创快捷方式",
+                        actions::createShortcut, fg, iconFg);
+            }
             // 签名查询 / 目录关联：选择应用页长按图标也要能查
             addItem(c, rowBox, sheet, R.drawable.ic_signature_query, "签名查询",
                     actions::signatureQuery, fg, iconFg);
@@ -1057,8 +1064,10 @@ public final class AppActionSheet {
         sub.setOrientation(LinearLayout.VERTICAL);
         sub.setVisibility(View.GONE);
         // 创建快捷方式：给这个应用的任意页面建桌面快捷方式（列表模式下就地展开）
-        sub.addView(subRow(c, sheet, R.drawable.ic_shortcut_entry, "创快捷方式",
-                actions::createShortcut, fg, iconFg));
+        if (actions.shortcutAndComponentsEnabled()) {
+            sub.addView(subRow(c, sheet, R.drawable.ic_shortcut_entry, "创快捷方式",
+                    actions::createShortcut, fg, iconFg));
+        }
         // 签名查询 / 目录关联：查看该应用的证书与各个目录
         sub.addView(subRow(c, sheet, R.drawable.ic_signature_query, "签名查询",
                 actions::signatureQuery, fg, iconFg));
@@ -1068,8 +1077,10 @@ public final class AppActionSheet {
         sub.addView(subRow(c, sheet, R.drawable.ic_app_detail, "应用详情",
                 actions::appDetail, fg, iconFg));
         // 组件：活动 / 服务 / 广播接收器 / 内容提供者 四组清单，同样不需要特权
-        sub.addView(subRow(c, sheet, R.drawable.ic_components, "组件",
-                actions::components, fg, iconFg));
+        if (actions.shortcutAndComponentsEnabled()) {
+            sub.addView(subRow(c, sheet, R.drawable.ic_components, "组件",
+                    actions::components, fg, iconFg));
+        }
         // 权限管理：后台权限 + 电池优化白名单，走 Root / Shizuku shell
         sub.addView(subRow(c, sheet, R.drawable.ic_perm_shield, "权限管理",
                 actions::permissionManage, fg, iconFg));

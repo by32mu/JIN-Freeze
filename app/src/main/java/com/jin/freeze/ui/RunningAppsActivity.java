@@ -17,6 +17,7 @@ import com.jin.freeze.core.AppIconCache;
 import com.jin.freeze.core.FreezeListStore;
 import com.jin.freeze.core.PrivShell;
 import com.jin.freeze.core.ProcCpuInfo;
+import com.jin.freeze.core.ProcStatCpu;
 import com.jin.freeze.core.SystemProcNames;
 import com.jin.freeze.core.SystemUids;
 
@@ -318,9 +319,37 @@ public class RunningAppsActivity extends JinPanelActivity {
             e.cpu = c == null ? 0 : c;
         }
         resolve(list);
-        // uid_cputime 被 SELinux 挡住时 cpuByUid 是空的（新 ROM 上连 shell 都读不到，
-        // 整页 CPU 会全是 0%）。这里退回 dumpsys cpuinfo，按包名把百分比贴回对应条目。
-        if (cpuByUid.isEmpty()) {
+        // uid_cputime 被 SELinux 挡住时 cpuByUid 是空的（新 ROM 上连 shell / Shizuku 都读不到，
+        // 整页 CPU 会全是 0%）。原来的兜底 dumpsys cpuinfo 是系统缓存结果：实测结束时间戳
+        // 好几分钟才动一次，重复调用拿到同一份百分比，看着就是「不刷新」。
+        // Shizuku（shell 身份）能读 /proc/stat 和全部 /proc/<pid>/stat，这里自己采两帧求增量。
+        if (cpuByUid.isEmpty() && !ProcStatCpu.hasUidStat(all)) {
+            Map<Integer, Double> pidPct = ProcStatCpu.sample(12);
+            if (!pidPct.isEmpty()) {
+                for (Entry e : list) {
+                    for (Proc p : e.procs) {
+                        Double c = pidPct.get(p.pid);
+                        if (c != null) {
+                            p.cpu = c;
+                            e.cpu += c;
+                        }
+                    }
+                }
+            }
+        }
+        // 两条路都拿不到（连 /proc/<pid>/stat 也被挡）才退回 dumpsys cpuinfo，至少不全为 0
+        boolean cpuEmpty = true;
+        if (!cpuByUid.isEmpty()) {
+            cpuEmpty = false;
+        } else {
+            for (Entry e : list) {
+                if (e.cpu > 0) {
+                    cpuEmpty = false;
+                    break;
+                }
+            }
+        }
+        if (cpuEmpty) {
             Map<String, Double> byPkg = ProcCpuInfo.read(8);
             for (Entry e : list) {
                 if (e.pkg == null || e.pkg.isEmpty()) {

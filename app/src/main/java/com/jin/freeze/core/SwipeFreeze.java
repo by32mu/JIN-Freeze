@@ -413,11 +413,11 @@ public final class SwipeFreeze {
         return clampRefreeze(prefs(context).getInt(KEY_RELAY_REFREEZE, RELAY_REFREEZE_DEFAULT));
     }
 
-    /** RootFlash / Shizuku 无感跳转总开关：默认开，开=全部冻结应用可跳转，关=关闭。 */
+    /** RootFlash / Shizuku 无感跳转总开关：默认关，开=全部冻结应用可跳转，关=关闭。 */
     public static final String KEY_RELAY_JUMP = "relay_jump_enabled";
 
     public static boolean relayJumpEnabled(Context context) {
-        return prefs(context).getBoolean(KEY_RELAY_JUMP, true);
+        return prefs(context).getBoolean(KEY_RELAY_JUMP, false);
     }
 
     public static void setRelayJumpEnabled(Context context, boolean on) {

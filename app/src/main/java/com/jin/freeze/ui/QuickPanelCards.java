@@ -16,6 +16,7 @@ import android.widget.TextView;
 import com.jin.freeze.core.AppIconCache;
 import com.jin.freeze.core.PrivShell;
 import com.jin.freeze.core.ProcCpuInfo;
+import com.jin.freeze.core.ProcStatCpu;
 import com.jin.freeze.core.SystemProcNames;
 import com.jin.freeze.core.SystemUids;
 
@@ -66,7 +67,13 @@ public final class QuickPanelCards {
         // 5 秒一刷足够（手机 CPU 占用不会 3 秒内翻天覆地），比原来少三分之一的采集次数
         startPolling(list, () -> {
             if (cpuMetric) {
-                sampleUidCpu(c, list);
+                if (uidCputimeBlocked) {
+                    // Shizuku 等受限通道读不到 uid_cputime：改走 /proc 增量
+                    //（dumpsys cpuinfo 是系统缓存，好几分钟不更新，不能用）
+                    sampleRunning(c, list, null, true);
+                } else {
+                    sampleUidCpu(c, list);
+                }
             } else {
                 sampleRunning(c, list, null, false);
             }
@@ -280,6 +287,16 @@ public final class QuickPanelCards {
         Collections.sort(out, (x, y) -> metric
                 ? Double.compare(num(y.value), num(x.value))
                 : Long.compare((long) num(y.value), (long) num(x.value)));
+        if (metric) {
+            // 与 uid_cputime 快路径同一门槛（0.5%）：别让一串 0% 的活进程占满 6 行
+            List<Row> kept = new ArrayList<>();
+            for (Row r : out) {
+                if (num(r.value) >= 0.5) {
+                    kept.add(r);
+                }
+            }
+            out = kept;
+        }
         return out.size() > ROWS ? new ArrayList<>(out.subList(0, ROWS)) : out;
     }
 
@@ -294,6 +311,9 @@ public final class QuickPanelCards {
 
     /** 上一次渲染出来的 CPU 行：面板重新打开时先顶上，避免先看到「读取中…」。 */
     private static List<Row> lastCpuRows;
+
+    /** 当前通道读不到 /proc/uid_cputime（Shizuku / shell 身份）：第一次探测到后改走 /proc 增量。 */
+    private static volatile boolean uidCputimeBlocked;
 
     /** 上一次的 uid → 累计 CPU 微秒，以及当时的系统总 jiffies。 */
     private static Map<Integer, Long> lastUidUs;
@@ -328,10 +348,16 @@ public final class QuickPanelCards {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             final PrivShell.Result r = PrivShell.exec(cmd, 12);
             final String raw = r == null || r.out == null ? "" : r.out;
+            if (!ProcStatCpu.hasUidStat(raw)) {
+                // uid_cputime 被 SELinux 挡住（Shizuku / 非 root 通道）：dumpsys cpuinfo 是系统缓存
+                // （实测好几分钟才更新一次），拿它兜底就是整张卡「不刷新」；改成读 /proc 增量。
+                uidCputimeBlocked = true;
+                sampleRunning(c, list, null, true);
+                return;
+            }
             List<Row> rows = parseUidCpu(c, raw);
             if (rows.isEmpty()) {
-                // uid_cputime 在非 root（尤其 Shizuku）机型上常被 SELinux 挡住，
-                // 这时退回 dumpsys cpuinfo：同样是按包名的百分比，一条命令 20ms 左右
+                // 这一帧所有 uid 增量都低于阈值（全机几乎空闲）时退回 dumpsys 兜底，至少别空着
                 rows = cpuinfoRows(c);
             }
             final List<Row> picked = rows;
