@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Application;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.Configuration;
 import android.os.Bundle;
 
 import com.jin.freeze.core.AuthMode;
@@ -83,6 +84,13 @@ public class JinApp extends Application {
                     + " 10017 allow", 8));
         }
         // 隐私模式：照冰箱做法，锁的生命周期挂在 BaseActivity 的 onResume/onPause（见 AppLock）
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // 跟随系统时系统语言切换会派发到这里：只更新一次内存状态，不轮询、不常驻监听
+        com.jin.freeze.core.LangManager.onConfigurationChanged(newConfig);
     }
 
     /** 历史调试版留在 freeze_list 偏好里的键；只清这些，避免误删用户数据。 */

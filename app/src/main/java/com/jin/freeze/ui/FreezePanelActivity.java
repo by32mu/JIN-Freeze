@@ -24,6 +24,15 @@ public class FreezePanelActivity extends FreezeListActivity {
 
     public static final String EXTRA_FLOAT_PANEL = "jin_float_panel";
 
+    /** 当前存活的半屏实例：借鉴冰箱单实例复用，桌面再次进入时直接拉起旧窗口，不重建任务。 */
+    private static volatile java.lang.ref.WeakReference<FreezePanelActivity> sAlive;
+
+    public static boolean isAliveFor(Class<?> target) {
+        FreezePanelActivity a = sAlive == null ? null : sAlive.get();
+        return a != null && !a.isFinishing() && !a.isDestroyed()
+                && (target == null || target == a.getClass());
+    }
+
     private boolean floatPanelRequested;
     private boolean floatPanelApplied;
     private int originalWindowType = WindowManager.LayoutParams.TYPE_APPLICATION;
@@ -43,6 +52,7 @@ public class FreezePanelActivity extends FreezeListActivity {
             originalWindowType = getWindow().getAttributes().type;
         }
         super.onCreate(savedInstanceState);
+        sAlive = new java.lang.ref.WeakReference<>(this);
     }
 
     @Override
@@ -88,6 +98,10 @@ public class FreezePanelActivity extends FreezeListActivity {
 
     @Override
     protected void onDestroy() {
+        FreezePanelActivity a = sAlive == null ? null : sAlive.get();
+        if (a == this) {
+            sAlive = null;
+        }
         if (floatPanelApplied) {
             try {
                 WindowManager.LayoutParams lp = getWindow().getAttributes();

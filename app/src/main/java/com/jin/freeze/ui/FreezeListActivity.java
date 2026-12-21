@@ -202,6 +202,13 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_SHOW_NAME = "grid_show_name";
     /** 列表顶部显示最近打开过的应用图标：总开关 + 各标签各自一份最近打开顺序（换行分隔的实例键）。 */
     private static final String KEY_RECENT_ICONS = "recent_icons_on";
+    /** 个性设置-已解冻最近任务：底部浮条显示最近打开且仍未冻结的应用，上滑冻结。 */
+    private static final String KEY_UNFROZEN_RECENTS_ON = "unfrozen_recents_on";
+    private static final String KEY_UNFROZEN_RECENTS_ORDER = "unfrozen_recents_order";
+    private static final String KEY_UNFROZEN_RECENTS_COLLAPSED = "unfrozen_recents_collapsed";
+    private static final String KEY_UNFROZEN_RECENTS_DOCK_X = "unfrozen_recents_dock_x";
+    private static final String KEY_UNFROZEN_RECENTS_DOCK_Y = "unfrozen_recents_dock_y";
+    private static final int UNFROZEN_RECENTS_MAX = 12;
     /** 个性设置：应用更新后，列表里原本冻结/暂停的应用自动重新压制。 */
     private static final String KEY_REFREEZE_ON_UPDATE = "refreeze_on_update";
     /** 个性设置：长按非当前标签页时临时显示隐藏标签。 */
@@ -534,6 +541,26 @@ public class FreezeListActivity extends BaseActivity {
     private boolean showName = true;
     /** 列表顶部显示最近打开过的应用图标：开关；最近顺序按标签分别存 recentByTab。 */
     private boolean showRecentIcons;
+    /** 个性设置-已解冻最近任务：底部最近打开且未冻结应用的浮条。 */
+    private boolean showUnfrozenRecents;
+    private FrameLayout dockHost;
+    private LinearLayout dockShell;
+    private HorizontalScrollView dockScroll;
+    private LinearLayout dockRow;
+    private ImageButton dockToggle;
+    private int dockToggleStyleState = -1;
+    private int dockToggleArrowState = -1;
+    private android.graphics.drawable.Drawable dockPillBg;
+    private boolean dockCollapsed;
+    private float dockOffsetX;
+    private float dockOffsetY;
+    private float dockDragDownX;
+    private float dockDragDownY;
+    private float dockDragStartX;
+    private float dockDragStartY;
+    private boolean dockDragMoved;
+    private boolean dockTouching;
+    private long dockMarqueeResumeAt;
     private final java.util.Map<String, java.util.List<String>> recentByTab = new java.util.HashMap<>();
     /**
      * 从「最近图标」点开应用时记住列表锚点：返回后按这个应用的新位置滚回去，
@@ -722,6 +749,8 @@ public class FreezeListActivity extends BaseActivity {
     private boolean recentSwipeTriggered;
     private boolean recentSwipeReady;
     private boolean recentHeaderGestureLock;
+    /** 从底部「已解冻最近任务」浮条起手：本次手势只交给浮条，不触发左右滑切标签/长按空白滑标签。 */
+    private boolean dockGestureLock;
     private boolean recentHeaderTouch;
     private boolean recentSwipeConsumed;
     /** 模块心跳缓存：判断 DoL 活体解冻 Hook 是否在线，避免每次点击都在主线程跑 su 读文件。 */
@@ -1169,11 +1198,8 @@ public class FreezeListActivity extends BaseActivity {
     private static boolean settingsReopenPending;
     /** 重建前设置面板是否处于 ▼ 展开态：重开后按原态恢复，避免切深浅被折叠。 */
     private static boolean settingsReopenExpanded;
-    /** 切深浅色重建后要把快面板重新打开（以及是否要保持展开态）。 */
+    /** 切深浅色重建后要把快面板重新打开。 */
     private static boolean quickPanelReopenPending;
-    private static boolean quickPanelReopenExpanded;
-    /** 当前快面板的真实展开态：由展开 / 收起按钮直接维护，重建时按它恢复（不靠窗口高度猜）。 */
-    private boolean quickPanelExpandedNow;
     /** 切深浅重建时暂存的页面级临时状态：多选（含已选集合）/ 移除模式 / 移动模式。 */
     private static boolean uiRestoreSelectMode;
     private static java.util.ArrayList<String> uiRestoreSelectPkgs;
@@ -1558,6 +1584,9 @@ public class FreezeListActivity extends BaseActivity {
         // 记下本实例的诞生时刻：比它晚的「任务完成」事件才需要补刷新
         createdStamp = android.os.SystemClock.uptimeMillis();
         panelMode = isPanelMode();
+        // 借鉴冰箱：在 setContentView 之前就把退出时所在的标签恢复好，保证首帧就是
+        // 退出时的标签页，不会先画一帧默认的「用户应用」。
+        loadTabs();
         // 半屏形态的列表页是「浮层页」：状态栏透明压在桌面/壁纸上，图标深浅由
         // applyPanelStatusIcons 按壁纸亮度自己算。登记一下，弹窗压暗时 Ui 就不会再把
         // 图标按页面主题刷成深色（否则深壁纸上黑图标看不见）、也不会动状态栏底色。
@@ -1678,6 +1707,7 @@ public class FreezeListActivity extends BaseActivity {
                     } else {
                         navBottomInsetPx = 0;
                     }
+                    updateDockBottomMargin();
                     return insets;
                 });
 
@@ -1773,6 +1803,7 @@ public class FreezeListActivity extends BaseActivity {
             fabGroup.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
                     v.post(this::applyFabBackdrop));
         }
+        setupUnfrozenDock();
         search = findViewById(R.id.search);
         // 光标只在键盘弹出时显示
         bindCursorToIme(search);
@@ -1814,14 +1845,11 @@ public class FreezeListActivity extends BaseActivity {
             });
         }
 
-        // 全屏半屏式右上角快面板按钮：单击打开，长按直接展开
+        // 全屏半屏式右上角快面板按钮：仅单击打开；长按不执行任何操作
         View qpBtn = findViewById(R.id.btn_quick_panel_full);
         if (qpBtn != null) {
             qpBtn.setOnClickListener(v -> showQuickPanel());
-            qpBtn.setOnLongClickListener(v -> {
-                showQuickPanel(true);
-                return true; // 消费长按，松手不再补一次单击
-            });
+            qpBtn.setOnLongClickListener(v -> true); // 消费长按，避免松手补发单击
         }
 
         if (editBtn != null) {
@@ -1959,6 +1987,11 @@ public class FreezeListActivity extends BaseActivity {
         showName = prefs().getBoolean(lk(KEY_SHOW_NAME), true);
         // 最近图标：开关全局一份；最近打开顺序按标签各存各的（半屏/全屏共享同一标签的记录）
         showRecentIcons = prefs().getBoolean(KEY_RECENT_ICONS, false);
+        showUnfrozenRecents = prefs().getBoolean(KEY_UNFROZEN_RECENTS_ON, true);
+        dockCollapsed = prefs().getBoolean(KEY_UNFROZEN_RECENTS_COLLAPSED, false);
+        float dockDensity = getResources().getDisplayMetrics().density;
+        dockOffsetX = prefs().getFloat(KEY_UNFROZEN_RECENTS_DOCK_X, 0f) * dockDensity;
+        dockOffsetY = prefs().getFloat(KEY_UNFROZEN_RECENTS_DOCK_Y, 0f) * dockDensity;
         // 窗口被回收重建：三分钟内从最近图标点开的锚点仍然有效
         long anchorAt = prefs().getLong(KEY_ANCHOR_AT, 0L);
         if (anchorAt > 0 && System.currentTimeMillis() - anchorAt < ANCHOR_TTL_MS) {
@@ -2060,7 +2093,6 @@ public class FreezeListActivity extends BaseActivity {
                         (v, l, t, r, b, ol, ot, or, ob) -> applyFabPosition());
             }
         }
-        loadTabs();
         // 窗口被回收重建：从最近图标点开的那次还没回来，先把标签切回点开时所在的，
         // 免得首帧先闪一下默认标签（render 里还有一层同样的兜底）
         if (pendingAnchorPkg != null && pendingAnchorTab != null) {
@@ -3394,9 +3426,10 @@ public class FreezeListActivity extends BaseActivity {
                     ((ImageView) v).setImageTintList(ColorStateList.valueOf(fg2));
                 }
             }
-            View handle = findViewById(R.id.panel_handle);
-            if (handle != null && handle.getBackground() != null) {
-                handle.getBackground().mutate().setTint(fg2);
+            View handleBar = findViewById(R.id.panel_handle_bar);
+            if (handleBar != null) {
+                // 半屏小白条固定与快面板把手同色，不跟随壁纸明暗
+                handleBar.setBackgroundTintList(ColorStateList.valueOf(0xFFB4BAC2));
             }
             if (search != null) {
                 // 搜索框文字与设置页条目同一种次要灰
@@ -3865,16 +3898,16 @@ public class FreezeListActivity extends BaseActivity {
                 });
     }
 
-    /** 语言手动二选一（默认简体中文）；切换后重建当前页面，旧界面无需原地重译。 */
+    /** 语言：跟随系统 / 简体中文 / English；切换后由系统 / AppCompat 下发配置并重建当前页面。 */
     private void showLanguagePicker() {
-        final boolean curEn = com.jin.freeze.core.LangManager.isEnglish(this);
-        showRadioChoiceDialog("选择语言", new String[]{"简体中文", "English"}, null,
-                curEn ? 1 : 0, (d, which) -> {
+        String curMode = com.jin.freeze.core.AppLanguage.currentMode(FreezeListActivity.this);
+        showRadioChoiceDialog("选择语言", com.jin.freeze.core.AppLanguage.LABELS, null,
+                com.jin.freeze.core.AppLanguage.indexOf(curMode), (d, which) -> {
                     d.dismiss();
-                    boolean targetEn = which == 1;
-                    if (targetEn != curEn) {
-                        com.jin.freeze.core.LangManager.setEnglish(FreezeListActivity.this, targetEn);
-                        recreate();
+                    String targetMode = com.jin.freeze.core.AppLanguage.modeAt(which);
+                    if (!targetMode.equals(com.jin.freeze.core.AppLanguage.currentMode(
+                            FreezeListActivity.this))) {
+                        com.jin.freeze.core.LangManager.setMode(FreezeListActivity.this, targetMode);
                     }
                 });
     }
@@ -4343,7 +4376,7 @@ public class FreezeListActivity extends BaseActivity {
             // 背景仍保持 18:15 的「去掉背景色」：常态全透明，只留圆形点击水波纹。
             qp.setBackgroundResource(R.drawable.bg_header_ripple);
             if (qp instanceof ImageView) {
-                ((ImageView) qp).setImageResource(R.drawable.ic_qp_layers);
+                ((ImageView) qp).setImageResource(R.drawable.ic_qp_swirl);
                 ((ImageView) qp).setImageTintList(ColorStateList.valueOf(headerFgColor()));
             }
             ViewGroup.LayoutParams qlp = qp.getLayoutParams();
@@ -4419,7 +4452,7 @@ public class FreezeListActivity extends BaseActivity {
             // 还原典藏专用的双胶囊图标与绘制区 padding；
             // tint 由 applyHeaderTone() 在切风格时按当前皮肤统一重刷，这里不重复设。
             if (qp instanceof ImageView) {
-                ((ImageView) qp).setImageResource(R.drawable.ic_qp_layers);
+                ((ImageView) qp).setImageResource(R.drawable.ic_qp_swirl);
             }
             applyQuickPanelIconSize();
         }
@@ -5252,6 +5285,14 @@ public class FreezeListActivity extends BaseActivity {
         if (handle == null) {
             return;
         }
+        // 小白条与快面板把手同色（#B4BAC2），不拖动时同档淡化到 0.28
+        View handleBar = findViewById(R.id.panel_handle_bar);
+        if (handleBar != null) {
+            handleBar.setBackgroundResource(R.drawable.bg_sheet_handle);
+            handleBar.setBackgroundTintList(ColorStateList.valueOf(0xFFB4BAC2));
+            handleBar.animate().cancel();
+            handleBar.setAlpha(0.28f);
+        }
         if (panelHandleEnabled) {
             handle.setVisibility(View.VISIBLE);
             handle.setOnTouchListener(new PanelResizeListener());
@@ -5299,6 +5340,11 @@ public class FreezeListActivity extends BaseActivity {
                     }
                     dragPanel = panel;
                     dragHandle = v;
+                    View bar = findViewById(R.id.panel_handle_bar);
+                    if (bar != null) {
+                        bar.animate().cancel();
+                        bar.setAlpha(1f);
+                    }
                     downY = e.getRawY();
                     // 起手只记内容区高度，拖动过程与落盘都不含把手
                     startContent = panelContentPx;
@@ -5333,6 +5379,10 @@ public class FreezeListActivity extends BaseActivity {
                     }
                     dragPanel = null;
                     dragHandle = null;
+                    View bar = findViewById(R.id.panel_handle_bar);
+                    if (bar != null) {
+                        bar.animate().alpha(0.28f).setDuration(160L).start();
+                    }
                     // 只落盘内容高度，和布局设置那套参数互不覆盖
                     int dp = Math.round(panelContentPx
                             / getResources().getDisplayMetrics().density);
@@ -5953,12 +6003,21 @@ public class FreezeListActivity extends BaseActivity {
         // 不参与左右滑切标签/长按空白切标签，避免上滑时手歪一点就切了标签
         if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
             recentHeaderGestureLock = isPointInRecentHeader(ev.getRawX(), ev.getRawY());
+            dockGestureLock = inUnfrozenDock(ev.getRawX(), ev.getRawY());
         }
         if (recentHeaderGestureLock) {
             boolean handled = super.dispatchTouchEvent(ev);
             if (ev.getActionMasked() == android.view.MotionEvent.ACTION_UP
                     || ev.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) {
                 recentHeaderGestureLock = false;
+            }
+            return handled;
+        }
+        if (dockGestureLock) {
+            boolean handled = super.dispatchTouchEvent(ev);
+            if (ev.getActionMasked() == android.view.MotionEvent.ACTION_UP
+                    || ev.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) {
+                dockGestureLock = false;
             }
             return handled;
         }
@@ -6303,14 +6362,16 @@ public class FreezeListActivity extends BaseActivity {
             lastPreviewPurgeAt = now;
             StringBuilder cmd = new StringBuilder();
             if (includeSnapshot) {
-                String p = "/data/system_ce/*/snapshots/*/" + taskId;
-                cmd.append("rm -f ").append(p).append(".jpg ")
-                        .append(p).append("_reduced.jpg ")
-                        .append(p).append(".proto ");
+                // 不只删当前 taskId：带 CLEAR_TASK 的启动会换任务号，旧任务留下的本包快照
+                // 仍可能被系统启动动画或最近任务复用；按 proto 里的组件名把本包的全部清掉。
+                cmd.append("for f in /data/system_ce/*/snapshots/*/*.proto; do ")
+                        .append("if grep -q ").append(getPackageName())
+                        .append(" \"$f\" 2>/dev/null; then p=${f%.proto}; ")
+                        .append("rm -f \"$p.jpg\" \"${p}_reduced.jpg\" \"$p.proto\"; fi; done; ");
             }
             cmd.append("rm -f /data/system_ce/*/pre_starting_bitmap/")
                     .append(getPackageName()).append("_*");
-            PrivShell.exec(cmd.toString(), 4);
+            PrivShell.exec(cmd.toString(), 5);
         } catch (Throwable ignored) {
         }
     }
@@ -6366,6 +6427,12 @@ public class FreezeListActivity extends BaseActivity {
     /** 等 delayMs 后清一次预启动预览图（后台线程，root/Shizuku 执行）。 */
     private void schedulePreStartingPurge(long delayMs) {
         main.postDelayed(() -> IO.execute(this::purgePreStartingBitmap), delayMs);
+    }
+
+    /** 触点是否落在底部「已解冻最近任务」浮条实际可见区域（收起时就是那个圆形悬浮图标）。 */
+    private boolean inUnfrozenDock(float rawX, float rawY) {
+        return dockHost != null && dockHost.getVisibility() == View.VISIBLE
+                && dockShell != null && inView(dockShell, rawX, rawY);
     }
 
     /** 触点是否落在列表格子区域内（不区分图标/留白）。 */
@@ -6776,16 +6843,14 @@ public class FreezeListActivity extends BaseActivity {
                 }
             }, 120);
         }
-        // 快面板也是重建后被系统丢掉的浮层：原来开着就按同样的展开态重开
+        // 快面板也是重建后被系统丢掉的浮层：原来开着就重新打开
         if (quickPanelReopenPending) {
             quickPanelReopenPending = false;
-            final boolean wantExpanded = quickPanelReopenExpanded;
-            quickPanelReopenExpanded = false;
             getWindow().getDecorView().post(() -> {
                 if (isFinishing() || isDestroyed() || quickPanelDialog != null) {
                     return;
                 }
-                showQuickPanel(wantExpanded);
+                showQuickPanel();
             });
         }
         // 切深浅色重建后恢复页面级临时状态：多选（含已选应用）、移除模式、移动模式。
@@ -6939,6 +7004,12 @@ public class FreezeListActivity extends BaseActivity {
             showRecentIcons = recentOn;
             render();
         }
+        // 两侧实例同样同步「已解冻最近任务」开关，回到前台立刻按新状态显示/收起底部浮条
+        boolean unfrozenOn = prefs().getBoolean(KEY_UNFROZEN_RECENTS_ON, true);
+        if (unfrozenOn != showUnfrozenRecents) {
+            showUnfrozenRecents = unfrozenOn;
+            refreshUnfrozenDock();
+        }
         // 权限缺失弹窗是普通 Dialog：重建后不补回来就等于「一切深浅提示没了」
         if (uiRestorePrivShowing) {
             uiRestorePrivShowing = false;
@@ -7041,6 +7112,7 @@ public class FreezeListActivity extends BaseActivity {
     @Override
     protected void onStop() {
         super.onStop();
+        stopDockMarquee();
         com.jin.freeze.core.RootFastLite.setForegroundKeepAlive(this, false);
         wasStopped = true;
         // 下次进入凚重新检查一次解冻统计
@@ -11274,6 +11346,153 @@ public class FreezeListActivity extends BaseActivity {
             Ui.applyDialogBg(quickPanelRootView);
             applyQuickPanelSurfaceAlpha(quickPanelRootView);
         }
+        applyDockSkinBg();
+    }
+
+    /** 悬浮条、标识圈跟随当前皮肤配色；切换皮肤/深浅色/壁纸后即时刷新。 */
+    private void applyDockSkinBg() {
+        if (dockShell == null || dockToggle == null) {
+            return;
+        }
+        boolean leftSide = dockBallOnLeftSide(dockRootWidth());
+        dockPillBg = buildDockPillBg(leftSide);
+        updateDockShellOutline(leftSide);
+        dockToggleStyleState = -1;
+        applyDockToggleStyle(leftSide);
+        if (!dockCollapsed && dockHost != null && dockHost.getVisibility() == View.VISIBLE) {
+            dockShell.setBackground(dockPillBg);
+            dockShell.setClipToOutline(true);
+        }
+    }
+
+    /** 贴边一侧为平边，朝屏幕内侧一侧为圆角；leftSide 表示箭头贴在屏幕左边缘。 */
+    private float[] dockCornerRadii(boolean leftSide, float radius) {
+        return leftSide
+                ? new float[]{0f, 0f, radius, radius, radius, radius, 0f, 0f}
+                : new float[]{radius, radius, 0f, 0f, 0f, 0f, radius, radius};
+    }
+
+    private void updateDockShellOutline(final boolean leftSide) {
+        if (dockShell == null) {
+            return;
+        }
+        final float radius = Ui.dp(this, 29);
+        dockShell.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                if (view.getWidth() <= 0 || view.getHeight() <= 0) {
+                    return;
+                }
+                android.graphics.Path path = new android.graphics.Path();
+                path.addRoundRect(new android.graphics.RectF(0, 0,
+                                view.getWidth(), view.getHeight()),
+                        dockCornerRadii(leftSide, radius), android.graphics.Path.Direction.CW);
+                outline.setPath(path);
+            }
+        });
+    }
+
+    private android.graphics.drawable.GradientDrawable buildDockRoundFill(
+            float radiusPx, boolean leftSide, int top, int bottom) {
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable.GradientDrawable();
+        g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        g.setCornerRadii(dockCornerRadii(leftSide, radiusPx));
+        if (top == bottom) {
+            g.setColor(top);
+        } else {
+            g.setColors(new int[]{top, bottom});
+            g.setOrientation(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM);
+        }
+        return g;
+    }
+
+    /** 浮条胶囊底：按当前皮肤取与列表/设置卡片同源的底色，贴边侧平边并带 1dp 边缘高光。 */
+    private android.graphics.drawable.Drawable buildDockPillBg(boolean leftSide) {
+        int radius = Ui.dp(this, 29);
+        boolean night = Skin.night(this);
+        android.graphics.drawable.Drawable base;
+        if (Skin.liquid(this)) {
+            base = Ui.liquidLayerBg(this, night, Ui.liquidGlassPct(this, night), radius);
+        } else if (Skin.liquidGlass(this)) {
+            base = buildDockRoundFill(radius, leftSide,
+                    LiquidGlassBg.bgTop(night), LiquidGlassBg.bgBottom(night));
+        } else {
+            int family = Skin.glassFamily(this);
+            if (family >= 0) {
+                base = buildDockRoundFill(radius, leftSide,
+                        GlassPalettes.bgTop(family, night), GlassPalettes.bgBottom(family, night));
+            } else if (Skin.classic(this)) {
+                int fill = ClassicBg.panelFill(night);
+                base = buildDockRoundFill(radius, leftSide, fill, fill);
+            } else {
+                android.graphics.drawable.Drawable wp = Ui.globalWallpaperBg(this);
+                if (wp != null) {
+                    base = wp;
+                } else {
+                    int page = getColor(R.color.page_bg);
+                    base = buildDockRoundFill(radius, leftSide, page, page);
+                }
+            }
+        }
+        // 与设置页/快面板同一圈 1dp 边缘高光，贴边一侧保持平边
+        android.graphics.drawable.GradientDrawable edge =
+                new android.graphics.drawable.GradientDrawable();
+        edge.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        edge.setCornerRadii(dockCornerRadii(leftSide, radius));
+        edge.setColor(0x00000000);
+        edge.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)),
+                Ui.panelEdgeStroke(this));
+        return new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{base, edge});
+    }
+
+    private void applyDockGradient(android.graphics.drawable.GradientDrawable g, int top, int bottom) {
+        if (top == bottom) {
+            g.setColor(top);
+        } else {
+            g.setColors(new int[]{top, bottom});
+            g.setOrientation(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM);
+        }
+    }
+
+    /** 标识圈/半胶囊底：填充跟随皮肤，保留与设置页同款的 1dp 边缘高光。 */
+    private android.graphics.drawable.GradientDrawable buildDockToggleBg(
+            boolean collapsed, boolean leftSide) {
+        boolean night = Skin.night(this);
+        int density = Math.max(1, Math.round(getResources().getDisplayMetrics().density));
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+        if (Skin.liquid(this)) {
+            bg.setColor(night ? 0x1CFFFFFF : 0x5CFFFFFF);
+            bg.setStroke(density, night ? 0x24FFFFFF : 0x8CFFFFFF);
+        } else if (Skin.liquidGlass(this)) {
+            applyDockGradient(bg, LiquidGlassBg.bgTop(night), LiquidGlassBg.bgBottom(night));
+            bg.setStroke(density, LiquidGlassBg.strokeTop(night));
+        } else {
+            int family = Skin.glassFamily(this);
+            if (family >= 0) {
+                applyDockGradient(bg,
+                        GlassPalettes.bgTop(family, night), GlassPalettes.bgBottom(family, night));
+                bg.setStroke(density, GlassPalettes.paneStroke(family, night));
+            } else if (Skin.classic(this)) {
+                bg.setColor(ClassicBg.panelFill(night));
+                bg.setStroke(density, Ui.panelEdgeStroke(this));
+            } else {
+                bg.setColor(getColor(R.color.soft_bg));
+                bg.setStroke(density, Ui.panelEdgeStroke(this));
+            }
+        }
+        if (collapsed) {
+            bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            float r = Ui.dp(this, 25);
+            bg.setCornerRadii(leftSide
+                    ? new float[]{0f, 0f, r, r, r, r, 0f, 0f}
+                    : new float[]{r, r, 0f, 0f, 0f, 0f, r, r});
+        } else {
+            bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        }
+        return bg;
     }
 
     /** 拖动预览：被临时隐藏的兄弟视图，松手逐个复原。 */
@@ -12968,6 +13187,7 @@ public class FreezeListActivity extends BaseActivity {
         // render 之后 cell 都绑定好了；如果还在多选态，补上抖动和选中圈
         refreshAllCellSelection();
         refreshSelectStrip();
+        refreshUnfrozenDock();
     }
 
     /**
@@ -13691,6 +13911,774 @@ public class FreezeListActivity extends BaseActivity {
         recentSwipeConsumed = false;
     }
 
+    // ---------------- 个性设置：已解冻最近任务（底部浮条） ----------------
+
+    /** 创建底部「已解冻最近任务」浮条容器（不显示，等开关打开且有未冻结的最近应用再出现）。 */
+    private void setupUnfrozenDock() {
+        if (dockHost != null) {
+            return;
+        }
+        View page = findViewById(R.id.page_root);
+        if (!(page instanceof FrameLayout)) {
+            return;
+        }
+        FrameLayout root = (FrameLayout) page;
+        dockHost = new FrameLayout(this);
+        dockHost.setVisibility(View.GONE);
+        dockHost.setClipChildren(false);
+        dockHost.setClipToPadding(false);
+        // 底部冻结按钮自带 24dp elevation；浮条要压在它上面，否则触摸会穿透到雪花按钮
+        dockHost.setTranslationZ(Ui.dp(this, 26));
+        dockHost.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
+        FrameLayout.LayoutParams hostLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hostLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        hostLp.bottomMargin = Ui.dp(this, 58) + (panelMode ? 0 : navBottomInsetPx);
+        dockHost.setLayoutParams(hostLp);
+
+        dockShell = new LinearLayout(this);
+        dockShell.setOrientation(LinearLayout.HORIZONTAL);
+        dockShell.setGravity(Gravity.CENTER_VERTICAL);
+        dockShell.setClipToOutline(false);
+        updateDockShellOutline(false);
+        // 背景跟随当前皮肤（与列表页/设置页同一套皮肤底色），贴边侧平边并带 1dp 边缘高光
+        dockPillBg = buildDockPillBg(dockBallOnLeftSide(dockRootWidth()));
+        dockShell.setBackground(dockPillBg);
+        dockShell.setElevation(0f);
+
+        dockScroll = new HorizontalScrollView(this);
+        dockScroll.setHorizontalScrollBarEnabled(false);
+        dockScroll.setFillViewport(false);
+        dockScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        dockScroll.setClipToPadding(false);
+        dockScroll.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 2), 0);
+        dockRow = new LinearLayout(this);
+        dockRow.setOrientation(LinearLayout.HORIZONTAL);
+        dockRow.setGravity(Gravity.CENTER_VERTICAL);
+        dockScroll.addView(dockRow, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        dockScroll.setOnTouchListener((v, e) -> {
+            int a = e.getActionMasked();
+            if (a == android.view.MotionEvent.ACTION_DOWN) {
+                dockTouching = true;
+                stopDockMarquee();
+            } else if (a == android.view.MotionEvent.ACTION_UP
+                    || a == android.view.MotionEvent.ACTION_CANCEL) {
+                dockTouching = false;
+                startDockMarquee(900);
+            }
+            return false;
+        });
+        LinearLayout.LayoutParams scrollLp =
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT);
+        dockShell.addView(dockScroll, scrollLp);
+
+        // 右侧圆形悬浮标识：展开态显示「收起」箭头，点击收起最近打开；收起后显示「展开」箭头，再点展开
+        dockToggle = new ImageButton(this);
+        dockToggle.setImageResource(R.drawable.ic_chevron_down);
+        dockToggle.setImageTintList(ColorStateList.valueOf(getColor(R.color.blue)));
+        dockToggle.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        dockToggle.setPadding(Ui.dp(this, 12), Ui.dp(this, 12),
+                Ui.dp(this, 12), Ui.dp(this, 12));
+        dockToggle.setContentDescription("收起最近打开");
+        dockToggle.setOnClickListener(v -> {
+            dockCollapsed = !dockCollapsed;
+            prefs().edit().putBoolean(KEY_UNFROZEN_RECENTS_COLLAPSED, dockCollapsed).apply();
+            refreshUnfrozenDock();
+        });
+        // 收起成单个悬浮图标后可按住随便拖动，位置落盘；不拖时仍是点击展开/收起
+        dockToggle.setOnTouchListener((v, e) -> {
+            int action = e.getActionMasked();
+            if (!dockCollapsed) {
+                return false;
+            }
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                dockDragDownX = e.getRawX();
+                dockDragDownY = e.getRawY();
+                dockDragStartX = dockOffsetX;
+                dockDragStartY = dockOffsetY;
+                dockDragMoved = false;
+                v.animate().cancel();
+                if (dockHost != null) {
+                    dockHost.animate().cancel();
+                }
+                return true;
+            }
+            if (action == android.view.MotionEvent.ACTION_MOVE) {
+                float dx = e.getRawX() - dockDragDownX;
+                float dy = e.getRawY() - dockDragDownY;
+                float slop = ViewConfiguration.get(this).getScaledTouchSlop();
+                if (!dockDragMoved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
+                    dockDragMoved = true;
+                }
+                if (dockDragMoved) {
+                    dockOffsetX = dockDragStartX + dx;
+                    dockOffsetY = dockDragStartY + dy;
+                    applyDockBallOffset();
+                }
+                return true;
+            }
+            if (action == android.view.MotionEvent.ACTION_UP
+                    || action == android.view.MotionEvent.ACTION_CANCEL) {
+                if (dockDragMoved) {
+                    dockDragMoved = false;
+                    snapDockBallToEdge(true);
+                    persistDockBallOffset();
+                } else if (action == android.view.MotionEvent.ACTION_UP) {
+                    v.performClick();
+                }
+                return true;
+            }
+            return true;
+        });
+        LinearLayout.LayoutParams actionLp =
+                new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46));
+        actionLp.setMarginEnd(0);
+        dockShell.addView(dockToggle, actionLp);
+
+        FrameLayout.LayoutParams shellLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 58));
+        shellLp.gravity = Gravity.CENTER;
+        dockHost.addView(dockShell, shellLp);
+        root.addView(dockHost);
+        dockHost.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (dockCollapsed) {
+                applyDockBallOffset();
+            } else {
+                applyExpandedDockAnchor();
+            }
+            updateDockGestureExclusion();
+            startDockMarquee(700);
+        });
+    }
+
+    private void updateDockBottomMargin() {
+        if (dockHost == null || !(dockHost.getLayoutParams() instanceof FrameLayout.LayoutParams)) {
+            return;
+        }
+        FrameLayout.LayoutParams lp =
+                (FrameLayout.LayoutParams) dockHost.getLayoutParams();
+        int margin = Ui.dp(this, 58) + (panelMode ? 0 : navBottomInsetPx);
+        if (lp.bottomMargin != margin) {
+            lp.bottomMargin = margin;
+            dockHost.setLayoutParams(lp);
+        }
+    }
+
+    /** 读取落盘的「已解冻最近任务」实例键顺序（最新在前）。 */
+    private List<String> unfrozenRecentKeys() {
+        List<String> keys = new ArrayList<>();
+        String saved = prefs().getString(KEY_UNFROZEN_RECENTS_ORDER, "");
+        if (saved != null && !saved.isEmpty()) {
+            for (String k : saved.split("\n")) {
+                if (!k.isEmpty() && !keys.contains(k)) {
+                    keys.add(k);
+                }
+            }
+        }
+        return keys;
+    }
+
+    /** 打开未冻结应用或直接解冻应用时记入底部浮条：最新在前，最多保留 UNFROZEN_RECENTS_MAX 个。 */
+    private void recordUnfrozenRecent(Item it) {
+        if (it == null) {
+            return;
+        }
+        recordUnfrozenRecents(Collections.singletonList(it));
+    }
+
+    /** 批量记入多个刚解冻的应用，只写一次偏好；仍冻结/隐藏的项由 dockItemsSnapshot 过滤掉。 */
+    private void recordUnfrozenRecents(java.util.Collection<Item> fresh) {
+        if (fresh == null || fresh.isEmpty()) {
+            return;
+        }
+        List<String> keys = unfrozenRecentKeys();
+        for (Item it : fresh) {
+            if (it == null || it.pkg == null) {
+                continue;
+            }
+            keys.remove(it.pkg);
+            keys.add(0, it.pkg);
+        }
+        while (keys.size() > UNFROZEN_RECENTS_MAX) {
+            keys.remove(keys.size() - 1);
+        }
+        prefs().edit().putString(KEY_UNFROZEN_RECENTS_ORDER,
+                android.text.TextUtils.join("\n", keys)).apply();
+    }
+
+    /** 当前应显示在底部浮条里的应用：最近打开过且此刻仍是未冻结/未隐藏。 */
+    private List<Item> dockItemsSnapshot() {
+        List<Item> out = new ArrayList<>();
+        if (!showUnfrozenRecents) {
+            return out;
+        }
+        for (String key : unfrozenRecentKeys()) {
+            Item it = null;
+            for (Item live : items) {
+                if (live.pkg.equals(key)) {
+                    it = live;
+                    break;
+                }
+            }
+            if (it == null || it.frozen || (it.hidden && it.hiddenOn)) {
+                continue;
+            }
+            out.add(it);
+            if (out.size() >= UNFROZEN_RECENTS_MAX) {
+                break;
+            }
+        }
+        return out;
+    }
+
+    /** 按当前设置与未冻结状态刷新底部浮条；没有内容时整条隐藏。 */
+    private void refreshUnfrozenDock() {
+        if (dockHost == null || dockRow == null) {
+            return;
+        }
+        // 每次刷新顺带按当前皮肤重建浮条底色/标识圈，皮肤切换后不会停留在旧配色
+        boolean dockLeftSide = dockBallOnLeftSide(dockRootWidth());
+        dockPillBg = buildDockPillBg(dockLeftSide);
+        updateDockShellOutline(dockLeftSide);
+        dockToggleStyleState = -1;
+        List<Item> list = dockItemsSnapshot();
+        if (list.isEmpty()) {
+            stopDockMarquee();
+            dockTouching = false;
+            if (dockHost.getVisibility() != View.GONE) {
+                dockHost.setVisibility(View.GONE);
+            }
+            dockRow.removeAllViews();
+            applyDockGridPadding(false);
+            return;
+        }
+        stopDockMarquee();
+        dockTouching = false;
+        dockRow.removeAllViews();
+        if (dockScroll != null) {
+            dockScroll.scrollTo(0, 0);
+        }
+        for (Item it : list) {
+            dockRow.addView(buildDockItem(it));
+        }
+        // 自适应宽度：只有几个图标时浮条按内容收窄居中；图标多到超屏宽才限制最大宽度并横向滚动
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int maxShellW = Math.max(Ui.dp(this, 180), screenW - Ui.dp(this, 28));
+        int actionW = Ui.dp(this, 28);
+        int rowContentW = Ui.dp(this, 12) + list.size() * Ui.dp(this, 52);
+        int shellW;
+        if (dockCollapsed) {
+            // 收起态：隐藏图标行，只保留一个圆形展开标识
+            if (dockScroll != null) {
+                dockScroll.setVisibility(View.GONE);
+            }
+            if (dockToggle != null) {
+                updateDockToggleDirectionIcon();
+                dockToggle.setContentDescription("展开最近打开");
+                if (dockToggle.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                    LinearLayout.LayoutParams tp =
+                            (LinearLayout.LayoutParams) dockToggle.getLayoutParams();
+                    tp.setMarginStart(0);
+                    tp.setMarginEnd(0);
+                    dockToggle.setLayoutParams(tp);
+                }
+            }
+            if (dockShell != null) {
+                dockShell.setBackground(null);
+                dockShell.setClipToOutline(false);
+            }
+            shellW = Ui.dp(this, 28);
+        } else {
+            if (dockScroll != null) {
+                dockScroll.setVisibility(View.VISIBLE);
+            }
+            int rootW = dockRootWidth();
+            boolean leftSide = dockBallOnLeftSide(rootW);
+            // 左边缘展开：标识圈在左、应用从「>」尖尖处向右展开；右边缘反之
+            if (dockShell != null && dockScroll != null && dockToggle != null) {
+                boolean toggleFirst = dockShell.getChildCount() >= 1
+                        && dockShell.getChildAt(0) == dockToggle;
+                if (toggleFirst != leftSide) {
+                    ViewGroup.LayoutParams scrollParams = dockScroll.getLayoutParams();
+                    ViewGroup.LayoutParams toggleParams = dockToggle.getLayoutParams();
+                    dockShell.removeAllViews();
+                    if (leftSide) {
+                        if (toggleParams != null) {
+                            dockShell.addView(dockToggle, toggleParams);
+                        } else {
+                            dockShell.addView(dockToggle);
+                        }
+                        if (scrollParams != null) {
+                            dockShell.addView(dockScroll, scrollParams);
+                        } else {
+                            dockShell.addView(dockScroll);
+                        }
+                    } else {
+                        if (scrollParams != null) {
+                            dockShell.addView(dockScroll, scrollParams);
+                        } else {
+                            dockShell.addView(dockScroll);
+                        }
+                        if (toggleParams != null) {
+                            dockShell.addView(dockToggle, toggleParams);
+                        } else {
+                            dockShell.addView(dockToggle);
+                        }
+                    }
+                }
+            }
+            if (dockScroll != null) {
+                dockScroll.setPadding(
+                        leftSide ? Ui.dp(this, 2) : Ui.dp(this, 10), 0,
+                        leftSide ? Ui.dp(this, 10) : Ui.dp(this, 2), 0);
+            }
+            if (dockToggle != null) {
+                updateDockToggleDirectionIcon();
+                dockToggle.setContentDescription("收起最近打开");
+                if (dockToggle.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                    LinearLayout.LayoutParams tp =
+                            (LinearLayout.LayoutParams) dockToggle.getLayoutParams();
+                    tp.setMarginStart(0);
+                    tp.setMarginEnd(0);
+                    dockToggle.setLayoutParams(tp);
+                }
+            }
+            if (dockShell != null) {
+                dockShell.setBackground(dockPillBg);
+                // 横向滑动时按胶囊圆角裁剪，避免图标在两端圆角/边缘露到悬浮框外
+                dockShell.setClipToOutline(true);
+            }
+            // 标识圈贴边，浮条从边缘向屏幕内展开
+            shellW = Math.min(maxShellW, rowContentW + actionW);
+            int scrollW = Math.max(Ui.dp(this, 52), shellW - actionW);
+            if (dockScroll != null && dockScroll.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams scp =
+                        (LinearLayout.LayoutParams) dockScroll.getLayoutParams();
+                scp.width = Math.min(rowContentW, scrollW);
+                dockScroll.setLayoutParams(scp);
+            }
+        }
+        if (dockShell != null && dockShell.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams slp =
+                    (FrameLayout.LayoutParams) dockShell.getLayoutParams();
+            slp.width = shellW;
+            dockShell.setLayoutParams(slp);
+        }
+        if (dockHost.getVisibility() != View.VISIBLE) {
+            dockHost.setVisibility(View.VISIBLE);
+        }
+        applyDockGridPadding(true);
+        updateDockBottomMargin();
+        if (dockCollapsed) {
+            dockHost.post(() -> snapDockBallToEdge(false));
+        } else {
+            // 在原悬浮位置展开，不再固定到屏幕中间；越界时收进屏幕边缘内
+            dockHost.post(this::applyExpandedDockAnchor);
+        }
+        dockHost.post(() -> startDockMarquee(750));
+    }
+
+    /** 底部浮条出现时给列表多留一段底部滚动空间，避免最后一排被浮条盖住。 */
+    private void applyDockGridPadding(boolean dockShown) {
+        if (grid == null) {
+            return;
+        }
+        int baseDp = panelMode ? 4 : (fullStyle() != 0 ? 4 : 58);
+        int bottom = Ui.dp(this, baseDp + (dockShown ? 68 : 0));
+        if (grid.getPaddingBottom() != bottom) {
+            grid.setPadding(grid.getPaddingLeft(), grid.getPaddingTop(),
+                    grid.getPaddingRight(), bottom);
+        }
+    }
+
+    /** 底部浮条里的单个应用图标：单击打开，上滑冻结（松手才执行），长按弹操作单。 */
+    private View buildDockItem(Item it) {
+        FrameLayout cell = new FrameLayout(this);
+        cell.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52)));
+        cell.setContentDescription(it.label + "，上滑冻结");
+        ImageView icon = new ImageView(this);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        Drawable d = it.icon != null ? it.icon : AppIconCache.peekAny(this, packagePart(it.pkg));
+        if (d != null) {
+            icon.setImageDrawable(d);
+        }
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(
+                Ui.dp(this, 38), Ui.dp(this, 38), Gravity.CENTER);
+        cell.addView(icon, ilp);
+        final float[] down = new float[2];
+        final boolean[] swiping = {false};
+        final boolean[] longPressed = {false};
+        final Runnable[] longPress = new Runnable[1];
+        longPress[0] = () -> {
+            if (!swiping[0] && !longPressed[0] && !editMode && !selectMode
+                    && !moveMode && !working) {
+                longPressed[0] = true;
+                lastLongPressAt = android.os.SystemClock.uptimeMillis();
+                cell.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                showAppSheet(it);
+            }
+        };
+        cell.setClickable(true);
+        cell.setOnClickListener(v -> {
+            if (swiping[0] || longPressed[0] || editMode || selectMode || moveMode) {
+                swiping[0] = false;
+                longPressed[0] = false;
+                return;
+            }
+            captureScrollAnchor();
+            runApp(it);
+        });
+        cell.setOnTouchListener((v, e) -> {
+            int action = e.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                down[0] = e.getRawX();
+                down[1] = e.getRawY();
+                swiping[0] = false;
+                longPressed[0] = false;
+                dockTouching = true;
+                stopDockMarquee();
+                v.animate().cancel();
+                v.postDelayed(longPress[0], 500);
+                return true;
+            }
+            if (action == android.view.MotionEvent.ACTION_MOVE) {
+                float dx = e.getRawX() - down[0];
+                float dy = e.getRawY() - down[1];
+                float slop = Math.max(ViewConfiguration.get(this).getScaledTouchSlop(),
+                        Ui.dp(this, 12));
+                if (Math.abs(dx) > slop || Math.abs(dy) > slop) {
+                    v.removeCallbacks(longPress[0]);
+                }
+                if (!swiping[0] && dy < -slop && -dy > Math.abs(dx) * 1.25f) {
+                    swiping[0] = true;
+                    if (v.getParent() != null) {
+                        v.getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                }
+                if (swiping[0]) {
+                    float p = Math.max(0f, Math.min(1f, -dy / Ui.dp(this, 64)));
+                    v.setTranslationY(-Math.min(Ui.dp(this, 50), Math.max(0f, -dy) * 0.55f));
+                    v.setScaleX(1f + 0.12f * p);
+                    v.setScaleY(1f + 0.12f * p);
+                    v.setAlpha(1f - 0.22f * p);
+                    return true;
+                }
+                // 横向拖动交给父级 HorizontalScrollView 滚动，不把触摸吞死
+                return !(Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy));
+            }
+            if (action == android.view.MotionEvent.ACTION_UP) {
+                v.removeCallbacks(longPress[0]);
+                dockTouching = false;
+                startDockMarquee(900);
+                if (swiping[0]) {
+                    boolean ready = v.getTranslationY() < -Ui.dp(this, 16) && !working;
+                    swiping[0] = false;
+                    if (ready) {
+                        // 跟手上提后松手：图标向上飞出，再真正执行冻结（与列表顶部最近图标上滑同一套口径）
+                        v.animate().translationY(-Ui.dp(this, 82))
+                                .scaleX(0.55f).scaleY(0.55f).alpha(0f)
+                                .setDuration(140)
+                                .withEndAction(() -> {
+                                    if (isFinishing() || isDestroyed()) {
+                                        return;
+                                    }
+                                    freezeSingle(it);
+                                    refreshUnfrozenDock();
+                                })
+                                .start();
+                    } else {
+                        v.animate().translationY(0f).scaleX(1f).scaleY(1f).alpha(1f)
+                                .setDuration(130).start();
+                    }
+                    return true;
+                }
+                if (!longPressed[0]) {
+                    v.performClick();
+                }
+                return true;
+            }
+            if (action == android.view.MotionEvent.ACTION_CANCEL) {
+                v.removeCallbacks(longPress[0]);
+                dockTouching = false;
+                startDockMarquee(900);
+                swiping[0] = false;
+                v.animate().translationY(0f).scaleX(1f).scaleY(1f).alpha(1f)
+                        .setDuration(130).start();
+                return true;
+            }
+            return true;
+        });
+        return cell;
+    }
+
+    /** 浮条右侧圆形按钮：一键冻结浮条里当前所有已解冻最近任务。 */
+    private void freezeAllDockItems() {
+        if (working) {
+            return;
+        }
+        List<Item> targets = dockItemsSnapshot();
+        if (targets.isEmpty()) {
+            refreshUnfrozenDock();
+            return;
+        }
+        runBatch(true, targets, false);
+    }
+
+    /** 当前底部浮条根容器宽度；未布局时回退屏幕宽度。 */
+    private int dockRootWidth() {
+        View parent = dockHost != null && dockHost.getParent() instanceof View
+                ? (View) dockHost.getParent() : null;
+        if (parent != null && parent.getWidth() > 0) {
+            return parent.getWidth();
+        }
+        return getResources().getDisplayMetrics().widthPixels;
+    }
+
+    /** 收起图标当前在屏幕左半边（含中线）还是右半边。 */
+    private boolean dockBallOnLeftSide(int rootW) {
+        return dockBallCenterX(rootW) <= rootW / 2f;
+    }
+
+    /** 收起成单个悬浮图标时应用拖动位置，并限制在页面可见范围内。 */
+    private void applyDockBallOffset() {
+        if (dockHost == null || dockShell == null) {
+            return;
+        }
+        if (!dockCollapsed) {
+            dockHost.setTranslationX(0f);
+            dockHost.setTranslationY(0f);
+            return;
+        }
+        View parent = dockHost.getParent() instanceof View ? (View) dockHost.getParent() : null;
+        if (parent != null && parent.getWidth() > 0 && parent.getHeight() > 0) {
+            int rootW = parent.getWidth();
+            int rootH = parent.getHeight();
+            int shellW = dockShell.getWidth() > 0 ? dockShell.getWidth() : Ui.dp(this, 28);
+            int hostH = dockHost.getHeight() > 0 ? dockHost.getHeight() : Ui.dp(this, 58);
+            int bottomMargin = Ui.dp(this, 58) + (panelMode ? 0 : navBottomInsetPx);
+            if (dockHost.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+                bottomMargin = ((FrameLayout.LayoutParams) dockHost.getLayoutParams()).bottomMargin;
+            }
+            int edge = Ui.dp(this, 8);
+            // 收起态横向贴住屏幕边缘（不留间距），纵向仍留 8dp 安全边
+            float maxX = Math.max(0f, (rootW - shellW) / 2f);
+            dockOffsetX = Math.max(-maxX, Math.min(maxX, dockOffsetX));
+            int baseTop = rootH - bottomMargin - hostH;
+            float minY = Ui.dp(this, 24) - baseTop;
+            float maxY = rootH - edge - hostH - baseTop;
+            if (maxY < minY) {
+                maxY = minY;
+            }
+            dockOffsetY = Math.max(minY, Math.min(maxY, dockOffsetY));
+        }
+        dockHost.setTranslationX(dockOffsetX);
+        dockHost.setTranslationY(dockOffsetY);
+        updateDockToggleDirectionIcon();
+    }
+
+    /** 松手或出现时自动贴到最近的左/右屏幕边缘（保留上下位置），并平滑吸附。 */
+    private void snapDockBallToEdge(boolean animate) {
+        if (dockHost == null || dockShell == null || !dockCollapsed) {
+            return;
+        }
+        View parent = dockHost.getParent() instanceof View ? (View) dockHost.getParent() : null;
+        if (parent == null || parent.getWidth() <= 0) {
+            return;
+        }
+        int rootW = parent.getWidth();
+        int shellW = dockShell.getWidth() > 0 ? dockShell.getWidth() : Ui.dp(this, 28);
+        float maxX = Math.max(0f, (rootW - shellW) / 2f);
+        boolean leftSide = dockBallOnLeftSide(rootW);
+        float oldX = dockHost.getTranslationX();
+        float oldY = dockHost.getTranslationY();
+        dockHost.animate().cancel();
+        dockOffsetX = leftSide ? -maxX : maxX;
+        applyDockBallOffset();
+        float finalX = dockHost.getTranslationX();
+        float finalY = dockHost.getTranslationY();
+        if (animate && Math.abs(oldX - finalX) > 0.5f) {
+            dockHost.setTranslationX(oldX);
+            dockHost.setTranslationY(oldY);
+            dockHost.animate().translationX(finalX).translationY(finalY)
+                    .setDuration(180)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                    .start();
+        }
+    }
+
+    /** 收起态悬浮标识的位置（相对默认居中位置的偏移）。 */
+    private float dockBallCenterX(int rootW) {
+        return rootW / 2f + dockOffsetX;
+    }
+
+    private float dockBallCenterY(int rootH, int hostH, int bottomMargin) {
+        return rootH - bottomMargin - hostH / 2f + dockOffsetY;
+    }
+
+    /** 展开态浮条以收起图标尖端为起点向外展开，并夹紧在页面边缘内，不固定居中。 */
+    private void applyExpandedDockAnchor() {
+        if (dockHost == null || dockShell == null || dockCollapsed) {
+            return;
+        }
+        View parent = dockHost.getParent() instanceof View ? (View) dockHost.getParent() : null;
+        if (parent == null || parent.getWidth() <= 0 || parent.getHeight() <= 0) {
+            return;
+        }
+        int rootW = parent.getWidth();
+        int rootH = parent.getHeight();
+        int shellW = dockShell.getWidth() > 0 ? dockShell.getWidth() : Ui.dp(this, 180);
+        int hostH = dockHost.getHeight() > 0 ? dockHost.getHeight() : Ui.dp(this, 58);
+        int bottomMargin = Ui.dp(this, 58) + (panelMode ? 0 : navBottomInsetPx);
+        if (dockHost.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            bottomMargin = ((FrameLayout.LayoutParams) dockHost.getLayoutParams()).bottomMargin;
+        }
+        int edge = Ui.dp(this, 8);
+        boolean leftSide = dockBallOnLeftSide(rootW);
+        float shellCenterX;
+        if (leftSide) {
+            // 半胶囊贴左边缘，标识圈留在左端，应用从「>」尖端向右展开
+            shellCenterX = shellW / 2f;
+        } else {
+            // 半胶囊贴右边缘，标识圈留在右端，应用从「<」尖端向左展开
+            shellCenterX = rootW - shellW / 2f;
+        }
+        float centerY = dockBallCenterY(rootH, hostH, bottomMargin);
+        float halfH = hostH / 2f;
+        float minCenterY = Ui.dp(this, 24) + halfH;
+        float maxCenterY = rootH - edge - halfH;
+        if (maxCenterY < minCenterY) {
+            minCenterY = maxCenterY = rootH / 2f;
+        }
+        centerY = Math.max(minCenterY, Math.min(maxCenterY, centerY));
+        float baseTop = rootH - bottomMargin - hostH;
+        dockHost.setTranslationX(shellCenterX - rootW / 2f);
+        dockHost.setTranslationY(centerY - baseTop - hostH / 2f);
+    }
+
+    /** 悬浮标识按所在左右半边自适应箭头方向：靠左显示「>」，靠右显示「<」；展开与收起态一致。 */
+    private void updateDockToggleDirectionIcon() {
+        if (dockToggle == null) {
+            return;
+        }
+        boolean leftSide = dockBallOnLeftSide(dockRootWidth());
+        applyDockToggleStyle(leftSide);
+        int arrowState = leftSide ? 1 : 0;
+        if (dockToggleArrowState != arrowState) {
+            dockToggleArrowState = arrowState;
+            dockToggle.setImageResource(leftSide
+                    ? R.drawable.ic_dock_arrow_right : R.drawable.ic_dock_arrow_left);
+        }
+    }
+
+    /**
+     * 收起态自动贴边后只保留一个小半胶囊：贴住屏幕边的平边，靠屏幕内一侧为圆角半胶囊；
+     * 展开态直接融入胶囊两端，只保留箭头，不再变成圆形标识圈。
+     */
+    private void applyDockToggleStyle(boolean leftSide) {
+        if (dockToggle == null || !(dockToggle.getLayoutParams() instanceof LinearLayout.LayoutParams)) {
+            return;
+        }
+        int state = (dockCollapsed ? 2 : 0) + (leftSide ? 1 : 0);
+        if (dockToggleStyleState == state) {
+            return;
+        }
+        dockToggleStyleState = state;
+        android.graphics.drawable.GradientDrawable bg =
+                dockCollapsed ? buildDockToggleBg(true, leftSide) : null;
+        int w;
+        int h;
+        int padH;
+        if (dockCollapsed) {
+            // 小半胶囊：高 50dp，屏幕内侧圆角 25dp，贴边一侧为平边
+            w = Ui.dp(this, 28);
+            h = Ui.dp(this, 50);
+            padH = Ui.dp(this, 3);
+        } else {
+            // 展开态箭头位置/尺寸与贴边半胶囊保持一致，背景由胶囊本身承担
+            w = Ui.dp(this, 28);
+            h = Ui.dp(this, 50);
+            padH = Ui.dp(this, 3);
+        }
+        dockToggle.setBackground(bg);
+        dockToggle.setPadding(padH, Ui.dp(this, 12), padH, Ui.dp(this, 12));
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) dockToggle.getLayoutParams();
+        lp.width = w;
+        lp.height = h;
+        lp.setMarginStart(0);
+        lp.setMarginEnd(0);
+        dockToggle.setLayoutParams(lp);
+        updateDockGestureExclusion();
+    }
+
+    /** 贴边半胶囊/边缘标识圈不被系统侧边返回手势抢走触摸。 */
+    private void updateDockGestureExclusion() {
+        if (dockToggle == null || android.os.Build.VERSION.SDK_INT < 29) {
+            return;
+        }
+        int w = dockToggle.getWidth();
+        int h = dockToggle.getHeight();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        java.util.List<android.graphics.Rect> rects = new java.util.ArrayList<>(1);
+        rects.add(new android.graphics.Rect(0, 0, w, h));
+        dockToggle.setSystemGestureExclusionRects(rects);
+    }
+
+    private void persistDockBallOffset() {
+        float density = getResources().getDisplayMetrics().density;
+        if (density <= 0f) {
+            density = 1f;
+        }
+        prefs().edit()
+                .putFloat(KEY_UNFROZEN_RECENTS_DOCK_X, dockOffsetX / density)
+                .putFloat(KEY_UNFROZEN_RECENTS_DOCK_Y, dockOffsetY / density)
+                .apply();
+    }
+
+    private void stopDockMarquee() {
+        if (dockHost != null) {
+            dockHost.removeCallbacks(dockMarqueeTick);
+        }
+    }
+
+    /** 浮条图标满了也不自动滚动，只保留用户手动横向滑动查看。 */
+    private void startDockMarquee(long delay) {
+        stopDockMarquee();
+    }
+
+    private final Runnable dockMarqueeTick = new Runnable() {
+        @Override
+        public void run() {
+            if (dockHost == null || dockHost.getVisibility() != View.VISIBLE
+                    || dockCollapsed || dockScroll == null || dockRow == null
+                    || dockScroll.getVisibility() != View.VISIBLE || dockTouching) {
+                return;
+            }
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now < dockMarqueeResumeAt) {
+                dockHost.postDelayed(this, 40);
+                return;
+            }
+            int range = dockRow.getWidth() + dockScroll.getPaddingLeft()
+                    + dockScroll.getPaddingRight() - dockScroll.getWidth();
+            if (range <= 0) {
+                return;
+            }
+            if (dockScroll.getScrollX() >= range) {
+                dockScroll.scrollTo(0, 0);
+                dockMarqueeResumeAt = now + 1400;
+                dockHost.postDelayed(this, 40);
+                return;
+            }
+            dockScroll.scrollBy(Math.max(1, Ui.dp(FreezeListActivity.this, 0.8f)), 0);
+            dockHost.postDelayed(this, 40);
+        }
+    };
+
     /** 判断屏幕坐标是否落在最近使用应用表头（图标行 + 分割线）内。 */
     private boolean isPointInRecentHeader(float rawX, float rawY) {
         if (grid == null) {
@@ -14357,6 +15345,7 @@ public class FreezeListActivity extends BaseActivity {
         reapplyFullscreenSurfaces();
         // rebind 之后 cell 被 adapter 复用/重绑，多选态要重新补抖动和选中圈
         refreshAllCellSelection();
+        refreshUnfrozenDock();
     }
 
     // ---------------- 点击移动图标（移动模式） ----------------
@@ -16022,6 +17011,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             main.post(() -> {
                 finishWorking();
+                recordUnfrozenRecents(frozen);
                 reload();
                 toast(unfreezeDoneWord() + " " + effective + " 个应用");
             });
@@ -16813,6 +17803,7 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 keepOrderBeforeUnfreeze();
                 rebindCells();
+                recordUnfrozenRecent(it);
                 if (!launched) {
                     // 系统侧两条路都失败：最后按本进程 Intent 兜底，仍拿不到才提示
                     Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
@@ -17420,6 +18411,7 @@ public class FreezeListActivity extends BaseActivity {
                     SuspendSupport.forget(this, packagePart(it.pkg));
                 }
                 com.jin.freeze.core.PackageUpdateReceiver.clearSuppressed(this, it.pkg);
+                recordUnfrozenRecent(it);
                 rebindCells();
                 String unfreezeMsg = (wasSuspended ? "已取消暂停"
                         : geekMode ? "已解禁" : "已解冻") + "：" + it.label;
@@ -19079,6 +20071,9 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         unfreezeFab.setVisibility(View.GONE);
+        // 浮条 dockHost 的 translationZ 是 26dp；一键解冻按钮位置不变，
+        // 仅把绘制/触摸层级抬到浮条之上，被浮条盖住时也能直接点。
+        unfreezeFab.setTranslationZ(Ui.dp(this, 30));
         unfreezeFab.setOnClickListener(v -> {
             // 点解冻 → 立刻收回、露出主按钮，不留淡出（用户 2026-12-12 口径）
             collapseUnfreezeFab(true);
@@ -19218,6 +20213,7 @@ public class FreezeListActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        stopDockMarquee();
         // 2.10.63-donghua：停掉延迟任务/循环动画并回收两片雪花位图
         com.jin.freeze.ui.donghua.DonghuaLaunch.onDestroy(this);
         // 更新下载的悬挂胶囊若还在，Activity 销毁时兜底摘掉，避免 DecorView 泄漏窗口
@@ -19273,12 +20269,8 @@ public class FreezeListActivity extends BaseActivity {
             uiRestoreManagerScrollY = 0;
         }
         // 切深浅色会把 Activity 整个重建：快面板是 Dialog，不跟着恢复就会直接消失。
-        // 展开态直接用交互时记录的真实状态（quickPanelExpandedNow）；
-        // 之前按窗口高度猜，窗口高度含 12dp 阴影内边距，未展开时也一定大于内容高度，
-        // 导致未展开的快面板重开成展开态（用户 2026-12-06 二次反馈）
         if (isChangingConfigurations() && quickPanelDialog != null) {
             quickPanelReopenPending = true;
-            quickPanelReopenExpanded = quickPanelExpandedNow;
         }
         // 独立弹窗（关于凚 / 更新日志 / 致谢 / 备份 / 恢复）同样是 Dialog：记下入口，
         // 重建完按原来的卡片重开，否则切换深浅就是「弹窗直接消失」
@@ -21429,6 +22421,18 @@ public class FreezeListActivity extends BaseActivity {
                     }
                 });
 
+        // 底部已解冻最近任务浮条：显示最近打开且仍未冻结的应用，上滑图标即可冻结
+        LinearLayout unfrozenRecentsRow = okRow(R.drawable.ic_qp_recents,
+                "悬浮显示已解冻应用", "底部显示最近打开且已解冻的应用，上滑图标可冻结",
+                showUnfrozenRecents ? "已开启" : "已关闭",
+                showUnfrozenRecents ? getColor(R.color.blue) : null, v -> {
+                    showUnfrozenRecents = !showUnfrozenRecents;
+                    prefs().edit().putBoolean(KEY_UNFROZEN_RECENTS_ON,
+                            showUnfrozenRecents).apply();
+                    refreshUnfrozenDock();
+                    okSetValue(v, showUnfrozenRecents, null);
+                });
+
         LinearLayout hideRecentsRow = okRow(R.drawable.ic_qp_recents_off,
                 "隐藏最近任务卡片", "凚不显示在系统最近任务里",
                 panelHideRecents ? "已开启" : "已关闭",
@@ -21954,6 +22958,8 @@ public class FreezeListActivity extends BaseActivity {
         personalBody.addView(dismissRow);
         personalBody.addView(hideRecentsRow);
         personalBody.addView(hideRowBox);
+        // 悬浮显示已解冻应用：放在「隐藏全屏/半屏标签文字」正下方
+        personalBody.addView(unfrozenRecentsRow);
         if (panelMode) {
             if (personalHideStatusBarRow != null) {
                 personalBody.addView(personalHideStatusBarRow);
@@ -23611,6 +24617,7 @@ public class FreezeListActivity extends BaseActivity {
             // RootFlash特权：当前走 Shizuku 授权时隐藏；定时任务随之进入 Shizuku特权区块
             String authForRf = AuthMode.get(this);
             if (!dhizukuCh && !shizukuChannel
+                    && PrivShell.peek() == PrivShell.Mode.ROOT
                     && (AuthMode.ROOT_FAST.equals(authForRf)
                     || AuthMode.AUTO.equals(authForRf))
                     && rootFastSectionHead != null && rootFastSectionBody != null) {
@@ -24146,7 +25153,7 @@ public class FreezeListActivity extends BaseActivity {
         okKeepArrow(feedbackEntry);
         box.addView(feedbackEntry);
 
-        // 反馈Q群下方：选择语言（手动二选一，默认简体中文）
+        // 反馈Q群下方：选择语言（跟随系统 / 简体中文 / English）
         LinearLayout languageEntry = okRow(R.drawable.ic_action_app_info, "选择语言",
                 null, null, null,
                 v -> showLanguagePicker());
@@ -26551,8 +27558,8 @@ public class FreezeListActivity extends BaseActivity {
     private static String[][] quickPanelCatalog() {
         return new String[][]{
                 {"个性设置", "default_form", "show_name", "hide_toasts",
-                        "panel_handle", "hide_status_bar", "recent_icons", "dismiss",
-                        "batch_tab_only", "hide_tab_row", "hide_recents",
+                        "panel_handle", "hide_status_bar", "recent_icons", "unfrozen_recents",
+                        "dismiss", "batch_tab_only", "hide_tab_row", "hide_recents",
                         "gesture_enabled", "quick_panel_enabled"},
                 {"LSPosed特权", "swipe_freeze", "lock_freeze", "bg_freeze", "tomb_lite",
                         "silent_open"},
@@ -26586,6 +27593,8 @@ public class FreezeListActivity extends BaseActivity {
                 return "显示应用名称";
             case "recent_icons":
                 return "列表显示最近打开应用";
+            case "unfrozen_recents":
+                return "悬浮显示已解冻应用";
             case "hide_toasts":
                 return "去掉 toast 提示";
             case "dismiss":
@@ -26731,6 +27740,8 @@ public class FreezeListActivity extends BaseActivity {
                 return prefs().getBoolean(KEY_LAYOUT_HEIGHT_ADJUST, false);
             case "recent_icons":
                 return showRecentIcons;
+            case "unfrozen_recents":
+                return showUnfrozenRecents;
             case "quick_remove":
                 return quickRemove;
             case "gesture_enabled":
@@ -26883,6 +27894,12 @@ public class FreezeListActivity extends BaseActivity {
                 if (on) {
                     scrollToTop();
                 }
+                break;
+            }
+            case "unfrozen_recents": {
+                showUnfrozenRecents = on;
+                prefs().edit().putBoolean(KEY_UNFROZEN_RECENTS_ON, on).apply();
+                refreshUnfrozenDock();
                 break;
             }
             case "bg_freeze": {
@@ -28044,6 +29061,8 @@ public class FreezeListActivity extends BaseActivity {
                 return R.drawable.ic_qp_half;
             case "recent_icons":
                 return R.drawable.ic_qp_recents;
+            case "unfrozen_recents":
+                return R.drawable.ic_qp_recents;
             case "gesture_enabled":
                 return R.drawable.ic_qp_hold;
             case "quick_panel_enabled":
@@ -28168,17 +29187,12 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
+    /** 打开快面板：仅使用当前记忆高度/默认高度，不再提供长按直接展开。 */
     private void showQuickPanel() {
-        showQuickPanel(false);
-    }
-
-    /** @param expandOnOpen 长按入口：打开后直接切到展开高度，省去再点一次底部箭头 */
-    private void showQuickPanel(boolean expandOnOpen) {
         if (isFinishing() || quickPanelDialog != null) {
             return;
         }
-        // 新开的面板一律从未展开起步（长按入口的那次展开会在下面真实点一次箭头）
-        quickPanelExpandedNow = false;
+        // 新开的面板一律按记忆高度/默认高度显示，没有单独的展开态
         // 全屏快面板是从列表调起的浮层：设置页还开着就先关掉，
         // 否则快面板和「白名单/关联应用」来回切时，自动隐藏逻辑会把设置页重新弹出来
         if (!panelMode) {
@@ -39677,6 +40691,10 @@ public class FreezeListActivity extends BaseActivity {
                         dismissAfterReload = true;
                     }
                 }
+                // 一键解冻成功的应用同样记入底部悬浮条（仍冻结的失败项会被 dockItemsSnapshot 过滤）
+                if (!freeze) {
+                    recordUnfrozenRecents(targets);
+                }
                 // 执行完按系统真值重新读；自定义顺序保持不变，只更新灰度
                 reload();
             });
@@ -40121,6 +41139,8 @@ public class FreezeListActivity extends BaseActivity {
             // 从列表打开即记一次「最近打开」，顶部最近图标行按这个顺序排
             recordRecentOpen(it);
         }
+        // 「已解冻最近任务」底部浮条：只要这次真的以未冻结状态打开就记下来
+        recordUnfrozenRecent(it);
         String name = packagePart(it.pkg);
         // 分身不能用主用户的 getLaunchIntentForPackage：主应用被冻结（disabled）时
         // PackageManager 会返回 null，表现为「该应用没有可启动的界面」，而桌面能正常打开。

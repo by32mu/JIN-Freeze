@@ -26,6 +26,8 @@ public class BaseActivity extends AppCompatActivity {
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Activity 实际语境已应用系统 / AppCompat 语言：校准一次兜底翻译开关（事件驱动，不轮询）
+        com.jin.freeze.core.LangManager.syncFromContext(this);
         Window window = getWindow();
         WindowCompat.setDecorFitsSystemWindows(window, false);
         window.setStatusBarColor(Color.TRANSPARENT);

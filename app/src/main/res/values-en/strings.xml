@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">凚</string>
+    <string name="module_description">Activate LSPosed privileged features for Jin</string>
+    <string name="zone_title">Modding Assistant</string>
+    <string name="open_apk_label">Install APK with Assistant</string>
+    <string name="sc_open_list">Open list</string>
+    <string name="sc_open_list_long">Open frozen list</string>
+    <string name="sc_freeze_all">Freeze all</string>
+    <string name="sc_freeze_all_long">Freeze all apps in the list</string>
+    <string name="sc_unfreeze_all">Unfreeze all</string>
+    <string name="sc_unfreeze_all_long">Unfreeze all apps in the list</string>
+    <string name="tile_whitelist">Jin whitelist</string>
+    <string name="tile_hide_mode">Jin hidden apps</string>
+    <string name="tile_freeze_all">Jin freeze all</string>
+    <string name="tile_unfreeze_all">Jin unfreeze all</string>
+</resources>

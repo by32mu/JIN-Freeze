@@ -3,16 +3,16 @@ package com.jin.freeze.core;
 import android.app.Application;
 import android.app.Activity;
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.content.res.AssetManager;
+import android.content.res.Configuration;
 import android.os.Bundle;
+import android.os.LocaleList;
 import android.text.Editable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.style.ImageSpan;
-import android.view.Choreographer;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
@@ -33,16 +33,13 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * 英文界面支持：应用内手动二选一（默认简体中文），切换语言后重建界面。
- * 中文模式不加载词典、不注册任何监听；英文模式只对文本发生变化的节点做翻译。
+ * 应用内英文兜底翻译：语言归属由 {@link AppLanguage} 交给系统 / AppCompat，
+ * 这里只在最终语言为英文时，把仍硬编码在 Java 里的中文节点翻译成英文。
+ * 中文模式不加载词典、不注册任何监听；英文模式只对文本发生变化的节点做翻译，
+ * 不注册前台逐帧循环或任何后台常驻 / 定时轮询。
  */
 public final class LangManager {
-    public static final String PREFS = "freeze_list";
     public static final String SKIP_TAG = "jin_skip_translate";
-    private static final String KEY_LANG = "manual_language";
-    private static final String LANG_ZH = "zh";
-    private static final String LANG_EN = "en";
-
     private static final Map<String, String> MAP = new HashMap<>();
     private static final Map<String, String> CACHE = new HashMap<>();
     private static final Map<Character, List<String[]>> FRAGMENTS_BY_CHAR = new HashMap<>();
@@ -50,6 +47,7 @@ public final class LangManager {
     private static final Map<View, Boolean> WATCHED = new WeakHashMap<>();
     private static final Map<View, Boolean> HOOKED_GROUPS = new WeakHashMap<>();
     private static final Map<View, Boolean> ROOTS = new WeakHashMap<>();
+    private static final Map<View, Boolean> FOCUS_HOOKED = new WeakHashMap<>();
     private static final Map<View, Boolean> IN_TRANSLATE = new WeakHashMap<>();
     private static final Map<View, String> LAST_TEXT = new WeakHashMap<>();
 
@@ -59,8 +57,6 @@ public final class LangManager {
     private static Application appRef;
     private static Context appCtx;
     private static Application.ActivityLifecycleCallbacks lifecycleCallbacks;
-    private static Choreographer.FrameCallback frameCallback;
-    private static boolean framePosted;
 
     private LangManager() {
     }
@@ -72,35 +68,40 @@ public final class LangManager {
         appRef = app;
         appCtx = app.getApplicationContext();
         initialized = true;
-        english = readPref(appCtx);
+        // 旧版本手动二选一偏好迁移到系统 / AppCompat 的应用语言存储
+        String mode = AppLanguage.currentMode(appCtx);
+        String legacy = AppLanguage.migrateLegacyPrefs(appCtx);
+        if (legacy != null && AppLanguage.MODE_SYSTEM.equals(mode)) {
+            AppLanguage.applyMode(appCtx, legacy);
+            mode = legacy;
+        }
+        english = AppLanguage.resolveEnglish(mode);
         if (english) {
             activate(app);
         }
     }
 
-    private static boolean readPref(Context c) {
-        try {
-            SharedPreferences sp = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-            return LANG_EN.equals(sp.getString(KEY_LANG, LANG_ZH));
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
     public static boolean isEnglish(Context c) {
-        if (!initialized && c != null) {
-            appCtx = c.getApplicationContext();
-            english = readPref(appCtx);
+        if (!initialized) {
+            if (c != null) {
+                appCtx = c.getApplicationContext();
+            }
+            english = AppLanguage.resolveEnglish(AppLanguage.currentMode(appCtx));
+            initialized = true;
         }
         return english;
     }
 
     public static String currentLabel(Context c) {
-        return isEnglish(c) ? "English" : "简体中文";
+        Context ctx = c == null ? appCtx : c.getApplicationContext();
+        return AppLanguage.labelOf(AppLanguage.currentMode(ctx));
     }
 
-    /** 手动切换语言：保存偏好并启停翻译机制；调用方随后重建 Activity。 */
-    public static void setEnglish(Context c, boolean en) {
+    /**
+     * 切换 跟随系统 / 简体中文 / English。语言存储和 Activity 重建交给系统 / AppCompat，
+     * 这里只同步兜底翻译是否需要启用。
+     */
+    public static void setMode(Context c, String mode) {
         if (c == null) {
             return;
         }
@@ -111,24 +112,86 @@ public final class LangManager {
         if (app instanceof Application) {
             appRef = (Application) app;
         }
-        boolean changed = initialized && english != en;
-        try {
-            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .edit().putString(KEY_LANG, en ? LANG_EN : LANG_ZH).apply();
-        } catch (Throwable ignored) {
+        if (mode == null) {
+            mode = AppLanguage.MODE_SYSTEM;
         }
-        english = en;
+        boolean newEnglish = AppLanguage.resolveEnglish(mode);
+        boolean changed = (english != newEnglish);
+        english = newEnglish;
         initialized = true;
-        if (!changed) {
-            if (en && lifecycleCallbacks == null) {
+        if (changed) {
+            clearHooks();
+            if (newEnglish) {
                 if (appRef != null) {
                     activate(appRef);
                 }
+            } else {
+                deactivate();
+            }
+        } else if (newEnglish && lifecycleCallbacks == null) {
+            if (appRef != null) {
+                activate(appRef);
+            }
+        }
+        AppLanguage.applyMode(app, mode);
+    }
+
+    /** 兼容旧调用点：只切简体中文 / English。 */
+    public static void setEnglish(Context c, boolean en) {
+        setMode(c, en ? AppLanguage.MODE_EN : AppLanguage.MODE_ZH);
+    }
+
+    /** 用 Activity 实际拿到的资源配置校准一次（AppCompat 是在 Activity attach 阶段才下发旧系统语言）。 */
+    public static void syncFromContext(Context context) {
+        if (context == null) {
+            return;
+        }
+        boolean actual = false;
+        try {
+            LocaleList locales = context.getResources().getConfiguration().getLocales();
+            if (locales != null && !locales.isEmpty()) {
+                actual = "en".equals(locales.get(0).getLanguage());
+            }
+        } catch (Throwable ignored) {
+            return;
+        }
+        initialized = true;
+        if (appCtx == null) {
+            appCtx = context.getApplicationContext();
+        }
+        if (appRef == null && appCtx instanceof Application) {
+            appRef = (Application) appCtx;
+        }
+        if (english == actual) {
+            if (actual && lifecycleCallbacks == null && appRef != null) {
+                activate(appRef);
             }
             return;
         }
+        english = actual;
         clearHooks();
-        if (en) {
+        if (actual) {
+            if (appRef != null) {
+                activate(appRef);
+            }
+        } else {
+            deactivate();
+        }
+    }
+
+    /** 系统语言变化时由 Application.onConfigurationChanged 事件驱动调用。 */
+    public static void onConfigurationChanged(Configuration config) {
+        if (!initialized) {
+            return;
+        }
+        String mode = AppLanguage.currentMode(appCtx);
+        boolean newEnglish = AppLanguage.isEnglish(mode, config);
+        if (english == newEnglish) {
+            return;
+        }
+        english = newEnglish;
+        clearHooks();
+        if (newEnglish) {
             if (appRef != null) {
                 activate(appRef);
             }
@@ -165,8 +228,12 @@ public final class LangManager {
                     }
                     try {
                         View d = activity.getWindow().getDecorView();
+                        // 焦点变化是弹窗 / 对话框出现的系统回调：只在窗口切换时扫一次新窗口，
+                        // 不再用 Choreographer 逐帧轮询。
+                        hookWindowFocus(d);
                         ROOTS.put(d, Boolean.TRUE);
                         translateTree(d);
+                        scanNewWindows();
                     } catch (Throwable ignored) {
                     }
                 }
@@ -193,7 +260,6 @@ public final class LangManager {
                 lifecycleCallbacks = null;
             }
         }
-        startFrameWatch();
     }
 
     private static void deactivate() {
@@ -204,7 +270,6 @@ public final class LangManager {
         } catch (Throwable ignored) {
         }
         lifecycleCallbacks = null;
-        stopFrameWatch();
         clearHooks();
         loaded = false;
         MAP.clear();
@@ -218,6 +283,7 @@ public final class LangManager {
         WATCHED.clear();
         HOOKED_GROUPS.clear();
         ROOTS.clear();
+        FOCUS_HOOKED.clear();
         IN_TRANSLATE.clear();
     }
 
@@ -372,51 +438,7 @@ public final class LangManager {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
     }
 
-    private static void startFrameWatch() {
-        if (!english || framePosted) {
-            return;
-        }
-        framePosted = true;
-        try {
-            frameCallback = new Choreographer.FrameCallback() {
-                @Override
-                public void doFrame(long frameTimeNanos) {
-                    if (!english) {
-                        framePosted = false;
-                        frameCallback = null;
-                        return;
-                    }
-                    try {
-                        hookNewWindows();
-                    } catch (Throwable ignored) {
-                    }
-                    if (english) {
-                        Choreographer.getInstance().postFrameCallback(this);
-                    } else {
-                        framePosted = false;
-                        frameCallback = null;
-                    }
-                }
-            };
-            Choreographer.getInstance().postFrameCallback(frameCallback);
-        } catch (Throwable t) {
-            framePosted = false;
-            frameCallback = null;
-        }
-    }
-
-    private static void stopFrameWatch() {
-        if (frameCallback != null) {
-            try {
-                Choreographer.getInstance().removeFrameCallback(frameCallback);
-            } catch (Throwable ignored) {
-            }
-        }
-        frameCallback = null;
-        framePosted = false;
-    }
-
-    /** 每帧只检查有没有新窗口（弹窗 / Toast）；已有窗口的文本变化由 TextWatcher 驱动。 */
+    /** 在窗口焦点变化 / 页面恢复等事件点检查有没有新窗口（弹窗）；已有窗口的文本变化由 TextWatcher 驱动。 */
     private static java.lang.reflect.Method sGetWmg;
     private static Field sViewsField;
 
@@ -432,7 +454,7 @@ public final class LangManager {
         return (List<View>) sViewsField.get(inst);
     }
 
-    private static void hookNewWindows() {
+    private static void scanNewWindows() {
         if (!english) {
             return;
         }
@@ -451,6 +473,26 @@ public final class LangManager {
                     translateTree(v);
                 }
             }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void hookWindowFocus(View decor) {
+        if (decor == null || FOCUS_HOOKED.containsKey(decor)) {
+            return;
+        }
+        FOCUS_HOOKED.put(decor, Boolean.TRUE);
+        try {
+            decor.getViewTreeObserver().addOnWindowFocusChangeListener(hasFocus -> {
+                if (!english) {
+                    return;
+                }
+                try {
+                    scanNewWindows();
+                    translateTree(decor);
+                } catch (Throwable ignored) {
+                }
+            });
         } catch (Throwable ignored) {
         }
     }

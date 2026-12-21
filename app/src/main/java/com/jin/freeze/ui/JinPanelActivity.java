@@ -103,6 +103,14 @@ public abstract class JinPanelActivity extends BaseActivity {
         // 窗口本身全透明，只有底部那块圆角面板有底色
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         setContentView(R.layout.activity_jin_panel);
+        // 半屏小白条与快面板把手同色，不拖动时同档淡化
+        View panelHandleBar = findViewById(R.id.panel_handle_bar);
+        if (panelHandleBar != null) {
+            panelHandleBar.setBackgroundResource(R.drawable.bg_sheet_handle);
+            panelHandleBar.setBackgroundTintList(
+                    android.content.res.ColorStateList.valueOf(0xFFB4BAC2));
+            panelHandleBar.setAlpha(0.28f);
+        }
 
         panel = findViewById(R.id.panel);
         panelTitle = findViewById(R.id.panel_title);

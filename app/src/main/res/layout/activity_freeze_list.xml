@@ -102,7 +102,7 @@
                     style="@style/PageHeaderActionIcon"
                     android:layout_marginEnd="0dp"
                     android:contentDescription="快面板"
-                    android:src="@drawable/ic_qp_layers"
+                    android:src="@drawable/ic_qp_swirl"
                     android:visibility="gone" />
             </LinearLayout>
         </FrameLayout>

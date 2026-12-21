@@ -34,9 +34,20 @@ public class LaunchActivity extends androidx.appcompat.app.AppCompatActivity {
         super.onCreate(savedInstanceState);
         // 入口壳本身不显示内容：这层半透明底只管分流这一两帧的观感（背后是桌面壁纸）。
         // 隐私模式的验证/锁罩已挪到目标页面（BaseActivity），这里不再弹验证框。
-        boolean donghuaPanel = DonghuaConfig.ENABLED
-                && !getSharedPreferences(PREFS, MODE_PRIVATE)
-                        .getBoolean(KEY_FULLSCREEN_OPEN, true);
+        android.content.SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        boolean fullscreen = sp.getBoolean(KEY_FULLSCREEN_OPEN, true);
+        boolean hideRecents = sp.getBoolean(KEY_HIDE_RECENTS, false);
+        // 借鉴冰箱：半屏实例还活着时直接把旧窗口拉到前台，不重建任务、不走欢迎页、不清栈；
+        // 窗口内容始终停在退出时的标签，系统打开动画也不会拿到旧任务快照。
+        if (!fullscreen) {
+            Class<?> panelClass = hideRecents
+                    ? FreezePanelHiddenActivity.class : FreezePanelActivity.class;
+            if (FreezePanelActivity.isAliveFor(panelClass)) {
+                enter();
+                return;
+            }
+        }
+        boolean donghuaPanel = DonghuaConfig.ENABLED && !fullscreen;
         if (donghuaPanel) {
             // 2.10.63：完全照 IceBox MainAppActivity 的做法——入口壳是透明主题、不画任何内容，
             // 在 onCreate 里立刻用 NEW_TASK|CLEAR_TASK 在同任务切到欢迎 Splash 并 finish，
@@ -124,7 +135,8 @@ public class LaunchActivity extends androidx.appcompat.app.AppCompatActivity {
         target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         target.putExtra(FreezeListActivity.EXTRA_CHECK_PRIV, true);
         if (!fullscreen) {
-            target.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            // 冰箱式单实例复用：不再 CLEAR_TASK 重建任务，已有面板由 singleTask 直接
+            // onNewIntent 拉到前台；只有冷启动时才是新任务。
             target.putExtra(FreezeListActivity.EXTRA_PLAY_INTRO, true);
         }
         startActivity(target);

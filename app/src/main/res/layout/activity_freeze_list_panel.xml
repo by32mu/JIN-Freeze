@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 半屏浮层形态：透明背景，底部圆角面板占屏幕下方约七成 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/page_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
@@ -63,6 +64,7 @@
             android:layout_marginTop="4dp">
 
             <View
+                android:id="@+id/panel_handle_bar"
                 android:layout_width="36dp"
                 android:layout_height="4dp"
                 android:layout_gravity="center"
