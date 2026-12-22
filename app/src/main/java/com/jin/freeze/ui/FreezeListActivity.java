@@ -33752,8 +33752,8 @@ public class FreezeListActivity extends BaseActivity {
             if (subTop != null && subTop.getVisibility() == View.VISIBLE && subTop.getWidth() > 0) {
                 int[] loc = new int[2];
                 subTop.getLocationOnScreen(loc);
-                // 参考图里胶囊中心比副标题中心低约 9px(3dp)；用户 2026-12-12 10:11 再让下移 0.5dp
-                int down = Ui.dp(FreezeListActivity.this, 3)
+                // 参考图里胶囊中心比副标题中心低约 9px(3dp)；用户 2026-12-12 10:11 再让下移 0.5dp；再整体下移 2dp
+                int down = Ui.dp(FreezeListActivity.this, 5)
                         + Math.round(getResources().getDisplayMetrics().density * 0.5f);
                 return new int[]{right - ww,
                         loc[1] + (subTop.getHeight() - hh) / 2 + down};
