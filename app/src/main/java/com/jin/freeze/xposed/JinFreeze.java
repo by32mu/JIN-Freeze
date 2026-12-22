@@ -1,6 +1,7 @@
 package com.jin.freeze.xposed;
 
 import android.content.ComponentName;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -683,6 +684,110 @@ final class JinFreeze {
                 }
             } catch (Throwable ignored) {
             }
+        }
+        return null;
+    }
+
+    /**
+     * 解析隐式 / 只带 package 的 Intent（例如淘宝 scheme 拉起、流体云跳转）。
+     * 冻结包处于 disabled 状态，普通解析会被过滤掉，这里带 MATCH_DISABLED_COMPONENTS 去找目标 Activity。
+     */
+    static ActivityInfo resolveIntent(Intent intent, int userId) {
+        if (intent == null) {
+            return null;
+        }
+        long longFlags = PackageManager.MATCH_DISABLED_COMPONENTS;
+        int intFlags = PackageManager.MATCH_DISABLED_COMPONENTS;
+        Object pmi = packageManagerInternal();
+        if (pmi != null) {
+            for (Method m : pmi.getClass().getMethods()) {
+                if (!"resolveIntent".equals(m.getName())) {
+                    continue;
+                }
+                Class<?>[] types = m.getParameterTypes();
+                if (types.length != 4 || types[0] != Intent.class || types[1] != String.class
+                        || types[3] != int.class) {
+                    continue;
+                }
+                Object flags;
+                if (types[2] == long.class) {
+                    flags = Long.valueOf(longFlags);
+                } else if (types[2] == int.class) {
+                    flags = Integer.valueOf(intFlags);
+                } else {
+                    continue;
+                }
+                try {
+                    ActivityInfo ai = activityInfoOf(m.invoke(pmi, intent, intent.getType(), flags, userId));
+                    if (ai != null) {
+                        return ai;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        Object manager = packageManager();
+        if (manager != null) {
+            for (Method m : manager.getClass().getMethods()) {
+                if (!"resolveIntent".equals(m.getName())) {
+                    continue;
+                }
+                Class<?>[] types = m.getParameterTypes();
+                if (types.length != 4 || types[0] != Intent.class || types[1] != String.class
+                        || types[3] != int.class) {
+                    continue;
+                }
+                Object flags;
+                if (types[2] == long.class) {
+                    flags = Long.valueOf(longFlags);
+                } else if (types[2] == int.class) {
+                    flags = Integer.valueOf(intFlags);
+                } else {
+                    continue;
+                }
+                try {
+                    ActivityInfo ai = activityInfoOf(m.invoke(manager, intent, intent.getType(), flags, userId));
+                    if (ai != null) {
+                        return ai;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private static ActivityInfo activityInfoOf(Object resolved) {
+        if (resolved == null) {
+            return null;
+        }
+        if (resolved instanceof ActivityInfo) {
+            return (ActivityInfo) resolved;
+        }
+        try {
+            Method get = resolved.getClass().getMethod("getActivityInfo");
+            Object v = get.invoke(resolved);
+            if (v instanceof ActivityInfo) {
+                return (ActivityInfo) v;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Field f = resolved.getClass().getField("activityInfo");
+            Object v = f.get(resolved);
+            if (v instanceof ActivityInfo) {
+                return (ActivityInfo) v;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Field f = resolved.getClass().getDeclaredField("activityInfo");
+            f.setAccessible(true);
+            Object v = f.get(resolved);
+            if (v instanceof ActivityInfo) {
+                return (ActivityInfo) v;
+            }
+        } catch (Throwable ignored) {
         }
         return null;
     }

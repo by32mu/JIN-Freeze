@@ -684,12 +684,17 @@ public final class JinHookConfig {
         Set<String> tombExempt = readIds(root, "tomb_exempt");
         Set<String> tombSystem = readIds(root, "tomb_sys");
         boolean silentOpen = root.optBoolean("silent_open", false);
-        boolean linkThaw = root.optBoolean("link_thaw", false);
-        int linkRefreeze = clampRefreeze(root.optInt("link_refreeze", -1));
-        boolean jumpThaw = root.optBoolean("jump_thaw", false);
-        int jumpRefreeze = clampRefreeze(root.optInt("jump_refreeze", 120));
-        boolean shortcutThaw = root.optBoolean("shortcut_thaw", false);
-        int shortcutRefreeze = clampRefreeze(root.optInt("shortcut_refreeze", 0));
+        boolean linkRaw = root.optBoolean("link_thaw", false);
+        boolean jumpRaw = root.optBoolean("jump_thaw", false);
+        boolean shortcutRaw = root.optBoolean("shortcut_thaw", false);
+        // 网页免解与无感跳转（含快捷方式/磁贴）合并：任意一个开启即全部视为开启
+        boolean linkThaw = linkRaw || jumpRaw || shortcutRaw;
+        int linkRefreeze = clampRefreeze(root.optInt("link_refreeze",
+                root.optInt("jump_refreeze", root.optInt("shortcut_refreeze", 120))));
+        boolean jumpThaw = linkThaw;
+        int jumpRefreeze = clampRefreeze(root.optInt("jump_refreeze", linkRefreeze));
+        boolean shortcutThaw = linkThaw;
+        int shortcutRefreeze = clampRefreeze(root.optInt("shortcut_refreeze", linkRefreeze));
         boolean suspend = root.optBoolean("suspend", false);
         boolean bgEnabled = root.optBoolean("bg_enabled", false);
         int bgDelaySeconds = Math.max(0, Math.min(300, root.optInt("bg_delay", 0)));

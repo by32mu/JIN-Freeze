@@ -76,6 +76,11 @@ final class QueryShield {
     private static int nSkipSwitchOff;
     private static int nSkipTypeFail;
     private static int nSkipNoManaged;
+    private static int nResolveNull;
+    private static int nResolveFilled;
+    private static int nResolveRequeryNull;
+    private static int nResolveReject;
+    private static String lastResolveInfo = "";
     private static long lastQueryAt;
 
     private QueryShield() {
@@ -94,6 +99,10 @@ final class QueryShield {
         // resolveIntent 是桌面恢复工作区条目 / 解析单入口的通道，漏掉它死图标照样复活。
         for (String name : new String[]{
                 "com.android.server.pm.PackageManagerService$IPackageManagerImpl",
+                // Android 16 起 AIDL 的 resolveIntent/queryIntentActivities 实现在
+                // IPackageManagerBase（IPackageManagerImpl 的父类），只扫 Impl 会 0 命中，
+                // 超级岛/智慧文本解析停用包深链时拿不到入口，DoL 根本没机会启动。
+                "com.android.server.pm.IPackageManagerBase",
                 "com.android.server.pm.PackageManagerService",
                 "com.android.server.pm.ComputerEngine"}) {
             Class<?> clazz;
@@ -126,7 +135,7 @@ final class QueryShield {
                         Object result = proceed.run();
                         try {
                             return singleHook
-                                    ? onResolve(result, args)
+                                    ? onResolve(result, args, method, proceed)
                                     : onQuery(result, args, method, proceed);
                         } catch (Throwable t) {
                             // 改写出错绝不影响桌面：维持原结果
@@ -264,21 +273,26 @@ final class QueryShield {
         final boolean appendOnly = !isEmptyResult(result);
         Intent intent = firstIntent(args);
         boolean launcherScan = isLauncherScan(intent);
+        boolean linkOn = JinHookConfig.linkThawEnabled();
+        // getLaunchIntentForPackage 等按包定向查 LAUNCHER 入口：不是桌面全量扫描，
+        // 网页免解链开启时允许补回目标冻结包；桌面扫描仍只受「在桌面显示」控制。
+        boolean targetedLink = intent != null && intent.getPackage() != null && linkOn;
+        boolean desktopScan = launcherScan && !targetedLink;
         lastQueryAt = System.currentTimeMillis();
-        // 诊断请求戳：只在导出诊断包后第一次被调用时多一次 stat + 一次小文件写
+        // 诊断请求戳：只在导出诊断包后第一次被调用时多一次 stat + 一次小写盘
         flushDiagIfRequested();
-        // 非空结果只在桌面扫描时补：分享面板 / 打开方式多出幽灵条目风险更高，收益为零
-        if (appendOnly && !launcherScan) {
+        // 非空结果只对桌面扫描 / 按包定向的链接解析补：普通分享面板多出幽灵条目风险更高
+        if (appendOnly && !launcherScan && !targetedLink) {
             nSkipNotLauncher++;
             return result;
         }
-        // 桌面图标走「在桌面显示」开关；分享面板 / 打开方式 / 网页链接走「网页免解链启动」开关
-        if (launcherScan) {
+        // 桌面图标走「在桌面显示」开关；分享面板 / 打开方式 / 网页链接 / 定向链接走「网页免解链启动」开关
+        if (desktopScan) {
             if (!JinHookConfig.launcherShowEnabled()) {
                 nSkipSwitchOff++;
                 return result;
             }
-        } else if (!JinHookConfig.linkThawEnabled()) {
+        } else if (!linkOn) {
             nSkipSwitchOff++;
             return result;
         }
@@ -446,6 +460,11 @@ final class QueryShield {
                     + ",\"skip_switch_off\":" + nSkipSwitchOff
                     + ",\"skip_type_fail\":" + nSkipTypeFail
                     + ",\"skip_no_config\":" + nSkipNoManaged
+                    + ",\"resolve_null\":" + nResolveNull
+                    + ",\"resolve_filled\":" + nResolveFilled
+                    + ",\"resolve_requery_null\":" + nResolveRequeryNull
+                    + ",\"resolve_reject\":" + nResolveReject
+                    + ",\"last_resolve\":\"" + lastResolveInfo.replace("\"", "") + "\""
                     + ",\"last_query_at\":" + lastQueryAt
                     + ",\"req_stamp\":" + stamp + "}";
             File f = new File(DIAG_STATS_PATH);
@@ -466,9 +485,69 @@ final class QueryShield {
      * 系统真把这个入口解析出来了，只是带着 enabled=false，桌面就当成它不存在；
      * 把启用态伪造掉，调用方照常接受。
      */
-    private static Object onResolve(Object result, Object[] args) {
+    private static Object onResolve(Object result, Object[] args, Method method,
+                                    HookKit.Proceed proceed) {
+        Intent intent = firstIntent(args);
         if (result == null) {
-            return null;
+            // resolveIntent 对停用包直接返回 null：ColorOS 超级岛/智慧文本解析淘口令
+            // （tbopen:// 隐式链接）时拿不到入口就不会发起 startActivity，DoL 根本没机会解冻。
+            // 这里在网页免解链开启时补 MATCH_DISABLED_COMPONENTS 重查，把名单内停用包伪造回可用入口。
+            if (Boolean.TRUE.equals(RESTORING.get())) {
+                return null;
+            }
+            if (!JinHookConfig.linkThawEnabled()) {
+                return null;
+            }
+            if (intent == null) {
+                return null;
+            }
+            nResolveNull++;
+            // getLaunchIntentForPackage(pkg) 等按包定向查桌面入口：允许在免解链开启时补回；
+            // 真正桌面全量扫描（未指定 package）仍保持隐藏语义。
+            if (isLauncherScan(intent) && intent.getPackage() == null) {
+                return null;
+            }
+            JinHookConfig.Snapshot snap = JinHookConfig.snapshot();
+            if (snap == null || snap.packages.isEmpty()) {
+                return null;
+            }
+            if (args == null || method == null) {
+                return null;
+            }
+            Object[] patched = args.clone();
+            if (orDisabledFlag(method.getParameterTypes(), patched) < 0) {
+                return null;
+            }
+            Object second;
+            try {
+                RESTORING.set(Boolean.TRUE);
+                second = proceed.run(patched);
+            } catch (Throwable t) {
+                return null;
+            } finally {
+                RESTORING.remove();
+            }
+            if (second == null) {
+                nResolveRequeryNull++;
+                lastResolveInfo = "requery-null " + method.getName();
+                return null;
+            }
+            String pkg0 = itemPackage(second);
+            int userId = currentUserId();
+            if (pkg0 == null || !LauncherHideHook.isManaged(pkg0, userId)
+                    || !isDisabledByUser(pkg0, userId)) {
+                nResolveReject++;
+                lastResolveInfo = "reject " + pkg0 + " " + method.getName();
+                return null;
+            }
+            fakeEnabled(second);
+            nResolveFilled++;
+            lastResolveInfo = "filled " + pkg0 + " " + method.getName();
+            HookKit kit = kitRef;
+            if (kit != null) {
+                kit.log("QueryShield resolve补入口 pkg=" + pkg0 + " method=" + method.getName());
+            }
+            return second;
         }
         String pkg = itemPackage(result);
         if (pkg == null) {
@@ -478,7 +557,8 @@ final class QueryShield {
         if (!LauncherHideHook.isManaged(pkg, userId)) {
             return result;
         }
-        if (isLauncherScan(firstIntent(args))) {
+        if (isLauncherScan(intent) && !(intent != null && intent.getPackage() != null
+                && JinHookConfig.linkThawEnabled())) {
             // 桌面：显示开关开 → 伪造启用态；关 → 保持 2.10.44 的隐藏语义（返回 null）
             if (JinHookConfig.launcherShowEnabled()) {
                 if (isDisabledByUser(pkg, userId)) {
@@ -595,10 +675,11 @@ final class QueryShield {
         if (resolveInfo == null) {
             return;
         }
-        setField(resolveInfo, "labelRes", 0);
-        setField(resolveInfo, "nonLocalizedLabel", null);
-        setField(resolveInfo, "icon", 0);
-        Object ai = activityInfoOf(resolveInfo);
+        Object target = unwrapItem(resolveInfo);
+        setField(target, "labelRes", 0);
+        setField(target, "nonLocalizedLabel", null);
+        setField(target, "icon", 0);
+        Object ai = activityInfoOf(target);
         if (ai == null) {
             return;
         }
@@ -656,7 +737,29 @@ final class QueryShield {
 
     /** 条目对应的 ActivityInfo：ResolveInfo 的 public 字段，反射取以免依赖具体实现类。 */
     private static Object activityInfoOf(Object item) {
-        return item == null ? null : field(item, "activityInfo");
+        Object target = unwrapItem(item);
+        return target == null ? null : field(target, "activityInfo");
+    }
+
+    private static Object unwrapItem(Object item) {
+        if (item == null) {
+            return null;
+        }
+        if (field(item, "activityInfo") != null) {
+            return item;
+        }
+        Object ri = field(item, "resolveInfo");
+        if (ri != null && field(ri, "activityInfo") != null) {
+            return ri;
+        }
+        try {
+            Object v = item.getClass().getMethod("getResolveInfo").invoke(item);
+            if (v != null && field(v, "activityInfo") != null) {
+                return v;
+            }
+        } catch (Throwable ignored) {
+        }
+        return item;
     }
 
     private static String itemPackage(Object item) {

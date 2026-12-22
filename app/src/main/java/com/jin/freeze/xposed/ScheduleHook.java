@@ -108,6 +108,7 @@ final class ScheduleHook {
             if (registerRetry > 0 && kitRef != null) {
                 kitRef.log("计划任务：注册广播成功（重试 " + registerRetry + " 次后）");
             }
+            JinModule.markFeatureReady("schedule", "广播接收器已注册");
             return true;
         } catch (Throwable t) {
             if (registerRetry == 0 && kitRef != null) {

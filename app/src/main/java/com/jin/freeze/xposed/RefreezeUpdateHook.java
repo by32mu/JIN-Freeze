@@ -103,6 +103,10 @@ final class RefreezeUpdateHook {
         }
     }
 
+    static boolean isRegistered() {
+        return registered;
+    }
+
     private static boolean tryRegister() {
         if (registered) {
             return true;
@@ -116,6 +120,7 @@ final class RefreezeUpdateHook {
             appContext.registerReceiver(RECEIVER, filter, null, handler, Context.RECEIVER_EXPORTED);
             registered = true;
             writeHeartbeat();
+            JinModule.markFeatureReady("refreeze", "接收器注册成功");
             if (kitRef != null) {
                 kitRef.log("更新重新压制：system_server 接收器注册成功");
             }

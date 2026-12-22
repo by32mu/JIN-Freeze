@@ -25,9 +25,9 @@ final class FreezeProbe {
             return;
         }
         installed = true;
-        // AOSP 末端入口
+        // AOSP 末端入口（ColorOS 等非小米 ROM 上真正可挂的入口，挂 thaw 供解冻统计）
         hookClass(cl, kit, "com.android.server.am.Freezer",
-                new String[]{"freeze", "thaw", "unfreeze"}, true);
+                new String[]{"freeze", "thaw", "unfreeze"}, true, true);
         // HyperOS 真正的冻结服务（运行时确认存在，thawUid 就是解冻入口）。
         // 这里的解冻回调同时喂给 ThawStats，作为「系统解冻次数」的唯一数据源。
         hookClass(cl, kit, "com.miui.server.greeze.GreezeManagerService",
@@ -39,7 +39,7 @@ final class FreezeProbe {
         hookClass(cl, kit, "miui.greeze.IGreezeManager$Stub$Proxy",
                 new String[]{"freeze", "thaw", "greeze", "quick"}, false);
         hookClass(cl, kit, "com.android.server.am.CachedAppOptimizer",
-                new String[]{"freeze", "thaw"}, false);
+                new String[]{"freeze", "thaw"}, false, true);
         hookClass(cl, kit, "com.android.server.am.OomAdjusterModernImpl",
                 new String[]{"freeze", "thaw"}, false);
         hookClass(cl, kit, "com.android.server.am.ActivityManagerService",

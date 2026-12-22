@@ -266,6 +266,7 @@
  "· 底部按钮：点击按当前列表冻结、暂停或隐藏，长按弹出解冻选项；默认仅处理当前列表，关闭后处理全部；\n": "· Bottom button: Click to freeze, pause, or hide the current list; long press to open the unfreeze option; By default, only the current list is processed; after closing, it handles everything;",
  "· 当前方式：": "· Current Method:",
  "· 快捷方式免解打开：凚创建的无需解冻可打开；\n": "· Shortcut unzip open: Created by ��, can be opened without extraction;",
+ "· 网页免解与无感跳转：网页、口令、应用间跳转及凚创建的快捷方式/磁贴可唤醒冻结应用；\n": "· Web link & seamless jump: web pages, codes, app-to-app jumps, and shortcuts/tiles created by 凚 can wake frozen apps;\n",
  "· 快面板：自由添加项目，一眼掌握数据状态；\n": "· Quick panel: freely add items to instantly grasp data status;",
  "· 手势功能：长按底栏空白处打开快面板，长按空白处滑动可左右切换标签、上滑进全屏、下滑回半屏；\n": "· Gesture functions: Long-press on a blank area of the bottom bar to open the Quick Panel; swipe on a blank area to switch tabs left or right, swipe up to full screen, swipe back to half screen;",
  "· 执行模式：极客/普通、冻结/暂停、授权模式的切换；\n": "· Execution modes: Geek/Normal, Frozen/Pause, Authorization mode switching;",

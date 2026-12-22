@@ -148,11 +148,40 @@ final class DoLHook {
         }
         Object request = args[0];
         Intent intent = (Intent) getField(request, "intent");
-        if (intent == null || intent.getComponent() == null) {
+        if (intent == null) {
             return;
         }
-        int userId = (Integer) getField(request, "userId");
-        String pkg = intent.getComponent().getPackageName();
+        Object userObj = getField(request, "userId");
+        int userId = userObj instanceof Integer ? (Integer) userObj : 0;
+        ActivityInfo activityInfo = (ActivityInfo) getField(request, "activityInfo");
+        // 不再只认显式 component：流体云/网页/应用间跳转很多是只带 package 或隐式 scheme，
+        // executeRequest 之前 component 仍是 null，只认 component 会直接跳过导致冻结应用拉不起来。
+        String pkg = null;
+        ComponentName cn = intent.getComponent();
+        if (cn != null) {
+            pkg = cn.getPackageName();
+        }
+        if (isEmptyPkg(pkg)) {
+            pkg = intent.getPackage();
+        }
+        if (isEmptyPkg(pkg) && activityInfo != null) {
+            pkg = activityInfo.packageName;
+        }
+        ActivityInfo resolvedEarly = null;
+        if (isEmptyPkg(pkg) && (intent.getData() != null || intent.getDataString() != null
+                || intent.getAction() == Intent.ACTION_VIEW
+                || intent.getPackage() != null)) {
+            resolvedEarly = JinFreeze.resolveIntent(intent, userId);
+            if (resolvedEarly != null) {
+                pkg = resolvedEarly.packageName;
+            }
+        }
+        if (isEmptyPkg(pkg)) {
+            return;
+        }
+        if (activityInfo == null && resolvedEarly != null) {
+            activityInfo = resolvedEarly;
+        }
         List<Integer> users = JinHookConfig.listedUsers(pkg);
         if (users.isEmpty()) {
             return;
@@ -172,10 +201,12 @@ final class DoLHook {
         // 与网页免解链的「任意来源」区分开。命中后解冻并在退后台时自动回冻。
         boolean appJump = JinHookConfig.jumpThawEnabled() && !launcherStart
                 && isThirdPartyCaller(request, intent);
-        // 快捷方式免解打开：桌面图标 / 磁贴都由凚的中转壳（QuickLaunchActivity）发起，
-        // callingPackage 是凚自己。开启后走同一套 DoL 解冻 + 回冻登记，
-        // 回冻延时用「快捷方式」那条独立滑块，不和跳转唤醒共用。
-        boolean shortcutStart = JinHookConfig.shortcutThawEnabled() && isJinSelf(request);
+        // 快捷方式免解已并入无感跳转：桌面图标 / 磁贴由 QuickLaunchActivity 中转并带 EXTRA_SHORTCUT_LAUNCH，
+// 与凚列表自身打开区分；回冻延时不单独设档，统一走合并后的回冻滑块。
+        boolean shortcutLaunch = intent != null && intent.getBooleanExtra(
+                com.jin.freeze.core.LaunchTarget.EXTRA_SHORTCUT_LAUNCH, false);
+        boolean shortcutStart = JinHookConfig.shortcutThawEnabled()
+                && shortcutLaunch && isJinSelf(request);
         // 免解中继：拼多多等应用用显式组件（如 AlipayGphone/TransProcessPayActivity）拉起冻结应用，
         // 这类 Intent 带 component，无法由凚的 Manifest 入口接收；在系统启动前真解冻并保留原 Intent，
         // 既能让支付页直接打开，也能把结果正常回传给调用方。桥接例外里的包不处理。
@@ -187,7 +218,6 @@ final class DoLHook {
         boolean silentOpen = JinHookConfig.silentOpenEnabled();
         boolean linkThaw = JinHookConfig.linkThawEnabled();
         boolean launcherShow = JinHookConfig.launcherShowEnabled();
-        ActivityInfo activityInfo = (ActivityInfo) getField(request, "activityInfo");
         // 暂停态判定：真实状态查询或本次解析出的 ApplicationInfo 带 FLAG_SUSPENDED。
         // （system_server 内经 IPackageManager 查回的 flags 可能被裁剪，所以两路都认。）
         boolean suspendedNow = JinFreeze.isSuspendedNow(pkg, targetUser)
@@ -288,11 +318,16 @@ final class DoLHook {
         // 直接取 IPackageManager 的 ActivityInfo 写回请求，保证首次启动即可放行。
         ActivityInfo resolvedInfo = (ActivityInfo) getField(request, "activityInfo");
         if (resolvedInfo == null) {
-            ActivityInfo direct = JinFreeze.resolveComponent(intent.getComponent(), targetUser);
+            ActivityInfo direct = intent.getComponent() != null
+                    ? JinFreeze.resolveComponent(intent.getComponent(), targetUser)
+                    : JinFreeze.resolveIntent(intent, targetUser);
             if (direct != null) {
                 makeLaunchable(direct);
                 setField(request, "activityInfo", direct);
-                kit.log("DoL 直取 activityInfo 成功: " + pkg + " " + intent.getComponent().getClassName());
+                if (intent.getComponent() == null && direct.name != null) {
+                    intent.setComponent(new ComponentName(direct.packageName, direct.name));
+                }
+                kit.log("DoL 直取 activityInfo 成功: " + pkg + " " + direct.name);
             } else {
                 kit.log("DoL 直取 activityInfo 失败: " + pkg);
             }
@@ -323,7 +358,15 @@ final class DoLHook {
         }
         makeLaunchable(fresh);
         setField(request, "activityInfo", fresh);
-        kit.log("DoL 启用后刷新 activityInfo: " + cn.getPackageName());
+        if (intent != null && intent.getComponent() == null && fresh.name != null) {
+            // 隐式 / 只带 package 的跳转（如流体云拉淘宝）解析成功后补成显式组件，防止放行后系统再解析失败
+            intent.setComponent(new ComponentName(fresh.packageName, fresh.name));
+        }
+        kit.log("DoL 启用后刷新 activityInfo: " + (cn != null ? cn.getPackageName() : fresh.packageName));
+    }
+
+    private static boolean isEmptyPkg(String pkg) {
+        return pkg == null || pkg.isEmpty();
     }
 
     /** 等 enable 生效：先轮询真值，再留一点缓冲让 PMS 把新状态同步到解析缓存。 */

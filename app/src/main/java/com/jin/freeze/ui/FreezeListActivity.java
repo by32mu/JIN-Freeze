@@ -1182,6 +1182,7 @@ public class FreezeListActivity extends BaseActivity {
             java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
     /** 「Root极速特权」栏目头与内容：只在当前授权方式为 Root（极速）时显示，排在 LSPosed特权上面。 */
     private LinearLayout rootFastSectionHead;
+    private LinearLayout rfStatusRow;
     private LinearLayout rootFastSectionBody;
     /** 「LSPosed特权」栏目头与内容：位置在「隐藏应用列表」之后，这里留着引用好重排。 */
     private LinearLayout lspSectionHead;
@@ -1211,9 +1212,7 @@ public class FreezeListActivity extends BaseActivity {
     /** 定时任务行：RootFlash / LSPosed / Shizuku 特权各一份，状态同步刷新。 */
     private final java.util.List<LinearLayout> planRows = new ArrayList<>();
     /** RootFlash / Shizuku 快捷方式免解打开与回冻延时：与免解中转一样挂到当前特权区块。 */
-    private LinearLayout shortcutLiteRow;
-    private LinearLayout shortcutLiteDelayRow;
-    /** 「列表应用更新重新压制」行：挂 LSPosed特权 / RootFlash特权 / Shizuku特权，Dhizuku 下不显示也不生效。 */
+        /** 「列表应用更新重新压制」行：挂 LSPosed特权 / RootFlash特权 / Shizuku特权，Dhizuku 下不显示也不生效。 */
     private final java.util.List<LinearLayout> refreezeUpdateRows = new ArrayList<>();
     private boolean relayExHintAccepted;
     /** 设置面板里「列表标签栏：显示/隐藏」（原隐藏标签页文字，2026-12-21 移到界面调节）。 */
@@ -10020,18 +10019,12 @@ public class FreezeListActivity extends BaseActivity {
                 "使用暂停模式的用户，可以直接打开置灰图标，无需二次确认。");
     }
 
-    private String lspLinkThawHint() {
-        return lspFeatureHint("网页免解链启动",
-                "网页可直接唤起冻结中的应用，比如：夸克网盘下载链接可以直接唤起"
-                        + "冻结中的夸克进行打开，省去先去列表打开夸克的操作；"
-                        + "下方「回冻延时」设为不回冻则用完保持解冻，否则到点自动回冻。");
-    }
-
-    /** 无感跳转唤醒：应用间跳转拉起冻结应用时的提示。 */
-    private String lspJumpThawHint() {
-        return lspFeatureHint("无感跳转",
-                "应用之间跳转时自动临时唤醒被冻结的应用，比如购物软件拉起支付宝支付，"
-                        + "用毕退回后台按下方「回冻延时」自动回冻；需激活 LSPosed 模块。");
+    private String lspAutoJumpHint() {
+        return lspFeatureHint("网页免解与无感跳转",
+                "网页、口令、消息卡片可直接唤起冻结应用（如夸克链接唤起冻结中的夸克），"
+                        + "应用之间跳转也会自动临时唤醒被冻结应用（如购物软件拉起支付宝），"
+                        + "凚创建的快捷方式 / 磁贴也能直接打开冻结应用；"
+                        + "用毕退回后台按下方「回冻延时」自动回冻，设为不回冻则用完保持解冻；需激活 LSPosed 模块。");
     }
 
     private boolean relayHintShizuku() {
@@ -10053,7 +10046,8 @@ public class FreezeListActivity extends BaseActivity {
 
     private String relayJumpHint() {
         return relayFeatureHint("无感跳转",
-                "应用之间跳转时自动临时唤醒被冻结的应用，比如购物软件拉起支付宝支付，"
+                "应用之间跳转时自动临时唤醒被冻结的应用（如购物软件拉起支付宝支付），"
+                        + "凚创建的快捷方式 / 磁贴也能直接打开冻结应用；"
                         + "用毕退回后台按下方「回冻延时」自动回冻。");
     }
 
@@ -10078,12 +10072,7 @@ public class FreezeListActivity extends BaseActivity {
         return relayToggleHintRootFlash();
     }
 
-    private String relayShortcutHint() {
-        return relayFeatureHint("快捷方式免解打开",
-                "凚创建的桌面快捷方式 / 磁贴直接打开冻结应用，用毕退回后台按下方「快捷方式回冻」自动回冻；"
-                        + "仅支持凚创建的快捷方式 / 磁贴，桌面原始应用图标不支持。");
-    }
-
+    
     private String privilegeBackendTip(boolean lspCopy) {
         if (lspCopy) {
             return "该功能走LSPosed通道，在系统内执行";
@@ -10210,11 +10199,7 @@ public class FreezeListActivity extends BaseActivity {
                 row.setVisibility(relayOn ? View.VISIBLE : View.GONE);
             }
         }
-        if (shortcutLiteDelayRow != null) {
-            shortcutLiteDelayRow.setVisibility(
-                    SwipeFreeze.liteShortcutThawEnabled(this) ? View.VISIBLE : View.GONE);
         }
-    }
 
     private SeekBar findSeekBar(View v) {
         if (v instanceof SeekBar) {
@@ -10243,14 +10228,7 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
-    /** 快捷方式免解打开：桌面图标 / 磁贴直接拉起冻结应用时的提示。 */
-    private String lspShortcutThawHint() {
-        return lspFeatureHint("快捷方式免解打开",
-                "桌面图标、磁贴点开就进冻结中的应用，不用先去凚里解冻；"
-                        + "用毕退回后台按下方「快捷方式回冻」自动冻回去，"
-                        + "设为不回冻则一直保持解冻。需激活 LSPosed 模块。");
-    }
-
+    
     /** 回冻延时滑块标签：-1 不回冻 / 0 立即 / 1-300 秒（复用 lockDelayLabel 的秒数文案）。 */
     private static String refreezeDelayLabel(int seconds) {
         if (seconds < 0) {
@@ -22302,6 +22280,15 @@ public class FreezeListActivity extends BaseActivity {
      * 执行者是后台 uid=0 的 jin_fast 守护进程，不需要凚在后台。
      */
     private void addRootFastZoneSection(LinearLayout box) {
+        // 服务状态行：绿点=守护健康运行中，黄点=版本/心跳异常，红点=未运行；点击看逐项自检
+        rfStatusRow = statusRow(DOT_YELLOW);
+        final View rfStatusDot = rfStatusRow.getChildAt(0);
+        final TextView rfStatus = (TextView) rfStatusRow.getChildAt(1);
+        rfStatus.setText("服务：读取中…");
+        rfStatusRow.setOnClickListener(v -> showRootFastStatusDialog());
+        box.addView(rfStatusRow);
+        rfStatus.postDelayed(() -> refreshRootFastStatus(rfStatus, rfStatusDot, 0), 200);
+
         // 划卡冻结
         final boolean swipeOn = com.jin.freeze.core.RootFastLite.swipeEnabled(this);
         final LinearLayout swipeRow = okRow(R.drawable.ic_plan_time,
@@ -22332,6 +22319,7 @@ public class FreezeListActivity extends BaseActivity {
                 SwipeFreeze.syncAsync(this);
                 okSetValue(v, next ? "已开启" : "已关闭", null);
                 swipeChild.setVisibility(next ? View.VISIBLE : View.GONE);
+                rfStatus.postDelayed(() -> refreshRootFastStatus(rfStatus, rfStatusDot, 0), 1200);
             };
             if (next) {
                 showEnableHint("lsp_swipe", rootFastSwipeHint(), apply, null);
@@ -22380,6 +22368,7 @@ public class FreezeListActivity extends BaseActivity {
                 SwipeFreeze.syncAsync(this);
                 okSetValue(v, next ? "已开启" : "已关闭", null);
                 lockChild.setVisibility(next ? View.VISIBLE : View.GONE);
+                rfStatus.postDelayed(() -> refreshRootFastStatus(rfStatus, rfStatusDot, 0), 1200);
             };
             if (next) {
                 showEnableHint("lsp_lock", rootFastLockHint(), apply, null);
@@ -22425,6 +22414,7 @@ public class FreezeListActivity extends BaseActivity {
                 SwipeFreeze.syncAsync(this);
                 okSetValue(v, next ? "已开启" : "已关闭", null);
                 bgChild.setVisibility(next ? View.VISIBLE : View.GONE);
+                rfStatus.postDelayed(() -> refreshRootFastStatus(rfStatus, rfStatusDot, 0), 1200);
             };
             if (next) {
                 showEnableHint("lsp_bg", rootFastBgHint(), apply, null);
@@ -22447,6 +22437,7 @@ public class FreezeListActivity extends BaseActivity {
         final View statusDot = statusBox.getChildAt(0);
         final TextView status = (TextView) statusBox.getChildAt(1);
         status.setText("服务：读取中…");
+        statusBox.setOnClickListener(v -> showShizukuStatusDialog());
         box.addView(statusBox);
 
         // 划卡冻结 / 暂停
@@ -23808,6 +23799,7 @@ public class FreezeListActivity extends BaseActivity {
         final View lspStatusDot = lspStatusRow.getChildAt(0);
         final TextView lspStatus = (TextView) lspStatusRow.getChildAt(1);
         lspStatus.setText("服务：读取中…");
+        lspStatusRow.setOnClickListener(v -> showLspHookStatusDialog());
         lspBody.addView(lspStatusRow);
         // 划卡 / 锁屏 / 后台定时 / 定时任务始终显示（已去掉长按「LSPosed特权」标题显示/隐藏的逻辑）
         lspHiddenBody = new LinearLayout(this);
@@ -23895,98 +23887,50 @@ public class FreezeListActivity extends BaseActivity {
                 }
             });
         });
-        // 网页免解链启动：网页/scheme/推送等任意来源启动冻结应用都先解冻再放行。
-        // 凚的 DoL 直接 hook system_server 的 startActivity，天生全局免适配，
-        // 不需要像冻结管家那样逐应用登记 scheme 入口
-        final boolean linkThawInit = SwipeFreeze.linkThawEnabled(this);
-        // 回冻滑块：与「后台定时冻结」同款样式（11sp、标题 text_primary / 数值 text_secondary），
-        // 行距也一致（ok_raw 容器 padding 42/0/0/4）。只有开关开启时才显示，与后台定时同口径。
-        final LinearLayout linkRefreezeRow = refreezeSliderRow(
-                SwipeFreeze.linkRefreezeSeconds(this),
-                s -> SwipeFreeze.setLinkRefreezeSeconds(FreezeListActivity.this, s));
-        linkRefreezeRow.setVisibility(linkThawInit ? View.VISIBLE : View.GONE);
-        final LinearLayout linkThawBox = okRow(R.drawable.ic_qp_link,
-                "网页免解链启动",
-                "网页可直接唤起冻结中的应用，比如夸克网盘链接直接唤起冻结中的夸克打开",
-                linkThawInit ? "已开启" : "已关闭",
-                linkThawInit ? getColor(R.color.blue) : null, v -> {
-                    boolean to = !SwipeFreeze.linkThawEnabled(this);
+        // 网页免解与无感跳转：合并原「网页免解链启动」「无感跳转」「快捷方式免解打开」。
+        // 底层仍同时写入 link_thaw / jump_thaw / shortcut_thaw，兼容旧配置与 Xposed 读取。
+        final boolean autoJumpInit = SwipeFreeze.linkThawEnabled(this)
+                || SwipeFreeze.jumpThawEnabled(this)
+                || SwipeFreeze.shortcutThawEnabled(this);
+        final int autoJumpRefreezeInit = SwipeFreeze.linkThawEnabled(this)
+                ? SwipeFreeze.linkRefreezeSeconds(this)
+                : (SwipeFreeze.jumpThawEnabled(this)
+                        ? SwipeFreeze.jumpRefreezeSeconds(this)
+                        : SwipeFreeze.shortcutRefreezeSeconds(this));
+        final LinearLayout autoJumpRefreezeRow = refreezeSliderRow(
+                autoJumpRefreezeInit,
+                s -> {
+                    SwipeFreeze.setLinkRefreezeSeconds(FreezeListActivity.this, s);
+                    SwipeFreeze.setJumpRefreezeSeconds(FreezeListActivity.this, s);
+                    SwipeFreeze.setShortcutRefreezeSeconds(FreezeListActivity.this, s);
+                });
+        autoJumpRefreezeRow.setVisibility(autoJumpInit ? View.VISIBLE : View.GONE);
+        final LinearLayout autoJumpBox = okRow(R.drawable.ic_qp_link,
+                "网页免解与无感跳转",
+                "网页、口令、消息卡片、应用间跳转及凚创建的快捷方式/磁贴都能直接唤醒冻结应用，用毕退回后台自动回冻",
+                autoJumpInit ? "已开启" : "已关闭",
+                autoJumpInit ? getColor(R.color.blue) : null, v -> {
+                    boolean to = !(SwipeFreeze.linkThawEnabled(this)
+                            || SwipeFreeze.jumpThawEnabled(this)
+                            || SwipeFreeze.shortcutThawEnabled(this));
                     Runnable apply = () -> {
                         SwipeFreeze.setLinkThawEnabled(this, to);
-                        SwipeFreeze.syncAsync(this);
-                        okSetValue(v, to, null);
-                        linkRefreezeRow.setVisibility(to ? View.VISIBLE : View.GONE);
-                    };
-                    if (to) {
-                        showEnableHint("lsp_link_thaw", lspLinkThawHint(), apply, null);
-                    } else {
-                        apply.run();
-                    }
-                });
-        // 与另外几个开关一致：只有 root 通道能写系统配置，没授权前整行禁用
-        linkThawBox.setEnabled(false);
-        linkThawBox.setAlpha(0.45f);
-        lspBody.addView(linkThawBox);
-        lspBody.addView(linkRefreezeRow);
-
-        // 无感跳转唤醒：应用间 Activity 跳转（购物拉起支付等）自动临时解冻目标，退后台自动回冻。
-        final boolean jumpThawInit = SwipeFreeze.jumpThawEnabled(this);
-        final LinearLayout jumpRefreezeRow = refreezeSliderRow(
-                SwipeFreeze.jumpRefreezeSeconds(this),
-                s -> SwipeFreeze.setJumpRefreezeSeconds(FreezeListActivity.this, s));
-        jumpRefreezeRow.setVisibility(jumpThawInit ? View.VISIBLE : View.GONE);
-        final LinearLayout jumpThawBox = okRow(R.drawable.ic_qp_link,
-                "无感跳转",
-                "应用间跳转自动临时唤醒被冻结的应用，用毕退回后台自动回冻",
-                jumpThawInit ? "已开启" : "已关闭",
-                jumpThawInit ? getColor(R.color.blue) : null, v -> {
-                    boolean to = !SwipeFreeze.jumpThawEnabled(this);
-                    Runnable apply = () -> {
                         SwipeFreeze.setJumpThawEnabled(this, to);
-                        SwipeFreeze.syncAsync(this);
-                        okSetValue(v, to, null);
-                        jumpRefreezeRow.setVisibility(to ? View.VISIBLE : View.GONE);
-                    };
-                    if (to) {
-                        showEnableHint("lsp_jump_thaw", lspJumpThawHint(), apply, null);
-                    } else {
-                        apply.run();
-                    }
-                });
-        jumpThawBox.setEnabled(false);
-        jumpThawBox.setAlpha(0.45f);
-        lspBody.addView(jumpThawBox);
-        lspBody.addView(jumpRefreezeRow);
-
-        // 快捷方式免解打开：桌面图标 / 磁贴拉起冻结应用时由 hook 解冻，用毕按滑块回冻。
-        // 与跳转唤醒分开一档：快捷方式多半是「点开用一下就走」，默认立即回冻。
-        final boolean shortcutThawInit = SwipeFreeze.shortcutThawEnabled(this);
-        final LinearLayout shortcutRefreezeRow = refreezeSliderRow(
-                "快捷方式回冻", SwipeFreeze.shortcutRefreezeSeconds(this),
-                s -> SwipeFreeze.setShortcutRefreezeSeconds(FreezeListActivity.this, s));
-        shortcutRefreezeRow.setVisibility(shortcutThawInit ? View.VISIBLE : View.GONE);
-        final LinearLayout shortcutThawBox = okRow(R.drawable.ic_shortcut_entry,
-                "快捷方式免解打开",
-                "桌面图标 / 磁贴直接打开冻结的应用，用毕退回后台自动回冻",
-                shortcutThawInit ? "已开启" : "已关闭",
-                shortcutThawInit ? getColor(R.color.blue) : null, v -> {
-                    boolean to = !SwipeFreeze.shortcutThawEnabled(this);
-                    Runnable apply = () -> {
                         SwipeFreeze.setShortcutThawEnabled(this, to);
                         SwipeFreeze.syncAsync(this);
                         okSetValue(v, to, null);
-                        shortcutRefreezeRow.setVisibility(to ? View.VISIBLE : View.GONE);
+                        autoJumpRefreezeRow.setVisibility(to ? View.VISIBLE : View.GONE);
                     };
                     if (to) {
-                        showEnableHint("lsp_shortcut_thaw", lspShortcutThawHint(), apply, null);
+                        showEnableHint("lsp_auto_jump", lspAutoJumpHint(), apply, null);
                     } else {
                         apply.run();
                     }
                 });
-        shortcutThawBox.setEnabled(false);
-        shortcutThawBox.setAlpha(0.45f);
-        lspBody.addView(shortcutThawBox);
-        lspBody.addView(shortcutRefreezeRow);
+        autoJumpBox.setEnabled(false);
+        autoJumpBox.setAlpha(0.45f);
+        lspBody.addView(autoJumpBox);
+        lspBody.addView(autoJumpRefreezeRow);
 
         JinApp.IO.execute(() -> {
             boolean root = SwipeFreeze.hasRoot();
@@ -23994,19 +23938,11 @@ public class FreezeListActivity extends BaseActivity {
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
-                linkThawBox.setEnabled(root);
-                linkThawBox.setAlpha(root ? 1f : 0.45f);
-                jumpThawBox.setEnabled(root);
-                jumpThawBox.setAlpha(root ? 1f : 0.45f);
-                shortcutThawBox.setEnabled(root);
-                shortcutThawBox.setAlpha(root ? 1f : 0.45f);
+                autoJumpBox.setEnabled(root);
+                autoJumpBox.setAlpha(root ? 1f : 0.45f);
                 if (!root) {
-                    okSetValue(linkThawBox, false, null);
-                    okSetValue(jumpThawBox, false, null);
-                    okSetValue(shortcutThawBox, false, null);
-                    linkRefreezeRow.setVisibility(View.GONE);
-                    jumpRefreezeRow.setVisibility(View.GONE);
-                    shortcutRefreezeRow.setVisibility(View.GONE);
+                    okSetValue(autoJumpBox, false, null);
+                    autoJumpRefreezeRow.setVisibility(View.GONE);
                 }
             });
         });
@@ -24688,7 +24624,7 @@ public class FreezeListActivity extends BaseActivity {
 
         final LinearLayout[] relayExRow = new LinearLayout[1];
         relayExRow[0] = okRow(R.drawable.ic_qp_link, "无感跳转",
-                "开启后所有冻结应用均可自动解冻跳转",
+                "开启后所有冻结应用均可自动解冻跳转，凚创建的快捷方式 / 磁贴同样免解打开",
                 SwipeFreeze.relayJumpEnabled(this) ? "已开启" : "已关闭", null,
                 v -> {
                     boolean on = !SwipeFreeze.relayJumpEnabled(this);
@@ -24697,7 +24633,7 @@ public class FreezeListActivity extends BaseActivity {
                         SwipeFreeze.syncAsync(this);
                         okSetValue(relayExRow[0], on ? "已开启" : "已关闭", null);
                         updateRelayRefreezeRowsVisibility();
-                        toast(on ? "已开启无感跳转（全部应用）" : "已关闭无感跳转");
+                        toast(on ? "已开启无感跳转（应用间跳转及快捷方式）" : "已关闭无感跳转");
                     };
                     if (on) {
                         showEnableHint("jump_toggle_" + (relayHintShizuku() ? "sz" : "rf"),
@@ -24726,34 +24662,7 @@ public class FreezeListActivity extends BaseActivity {
         relayToggleDelayRows.add(relayToggleDelayRowLsp);
         updateRelayRefreezeRowsVisibility();
 
-        // RootFlash / Shizuku 快捷方式免解打开：仅凚创建的快捷方式 / 磁贴，回冻延时独立一条
-        final LinearLayout[] shortcutLiteRowRef = new LinearLayout[1];
-        shortcutLiteRowRef[0] = okRow(R.drawable.ic_shortcut_entry, "快捷方式免解打开",
-                "凚创建的快捷方式 / 磁贴直接打开冻结应用，用毕按延时回冻",
-                SwipeFreeze.liteShortcutThawEnabled(this) ? "已开启" : "已关闭", null,
-                v -> {
-                    boolean on = !SwipeFreeze.liteShortcutThawEnabled(this);
-                    Runnable apply = () -> {
-                        SwipeFreeze.setLiteShortcutThawEnabled(this, on);
-                        SwipeFreeze.syncAsync(this);
-                        okSetValue(shortcutLiteRowRef[0], on ? "已开启" : "已关闭", null);
-                        updateRelayRefreezeRowsVisibility();
-                    };
-                    if (on) {
-                        showEnableHint("lite_shortcut_" + (relayHintShizuku() ? "sz" : "rf"),
-                                relayShortcutHint(), apply, null);
-                    } else {
-                        apply.run();
-                    }
-                });
-        okRowSmallTitle(shortcutLiteRowRef[0]);
-        shortcutLiteRow = shortcutLiteRowRef[0];
-        shortcutLiteDelayRow = refreezeSliderRow("快捷方式回冻",
-                SwipeFreeze.liteShortcutRefreezeSeconds(this), seconds -> {
-                    SwipeFreeze.setLiteShortcutRefreezeSeconds(this, seconds);
-                    mirrorRelayRefreezeSlider(shortcutLiteDelayRow, seconds);
-                });
-        updateRelayRefreezeRowsVisibility();
+        // RootFlash / Shizuku 快捷方式免解已并入「无感跳转」：共用 relay_jump_enabled 与回冻延时，不再单独设开关。
 
         // 列表应用更新重新压制：挂 LSPosed特权 / RootFlash特权 / Shizuku特权；
         // Dhizuku 模式下三块特权都不挂，整行不显示也不生效。
@@ -25460,8 +25369,6 @@ public class FreezeListActivity extends BaseActivity {
                 attachRelayRow(relayToggleDelayRow, rootFastSectionBody, 1);
                 attachRelayRow(relayExceptionRow, rootFastSectionBody, 2);
                 attachRelayRow(relayExceptionDelayRow, rootFastSectionBody, 3);
-                attachRelayRow(shortcutLiteRow, rootFastSectionBody, 4);
-                attachRelayRow(shortcutLiteDelayRow, rootFastSectionBody, 5);
                 if (refreezeUpdateRowRf != null) {
                     attachRelayRow(refreezeUpdateRowRf, rootFastSectionBody,
                             rootFastSectionBody.getChildCount());
@@ -25485,9 +25392,9 @@ public class FreezeListActivity extends BaseActivity {
                     lspHiddenBody.setVisibility(View.VISIBLE);
                     attachRelayRow(layoutPlanRowLsp, lspHiddenBody, 0);
                 }
-                // LSPosed特权也放一份免解中转（放在无感跳转上面），与 Shizuku/RootFlash 共用状态
-                if (jumpThawBox != null) {
-                    int relayIdx = lspSectionBody.indexOfChild(jumpThawBox);
+                // LSPosed特权也放一份免解中转（放在网页免解与无感跳转上面），与 Shizuku/RootFlash 共用状态
+                if (autoJumpBox != null) {
+                    int relayIdx = lspSectionBody.indexOfChild(autoJumpBox);
                     if (relayIdx < 0) relayIdx = lspSectionBody.getChildCount();
                     attachRelayRow(relayToggleRowLsp, lspSectionBody, relayIdx);
                     attachRelayRow(relayToggleDelayRowLsp, lspSectionBody, relayIdx + 1);
@@ -25522,7 +25429,8 @@ public class FreezeListActivity extends BaseActivity {
                 int planIndex = -1;
                 if (rootFastMounted) {
                     planTarget = rootFastSectionBody;
-                    planIndex = 0;
+                    // 第 0 行固定是「服务运行中」状态行，定时任务放到它后面
+                    planIndex = rootFastSectionBody.getChildCount() > 0 ? 1 : 0;
                 } else if (szMounted && shizukuChannel) {
                     planTarget = szSectionBody;
                     planIndex = 1;
@@ -25539,14 +25447,28 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 }
             }
+            // RootFlash 特权排序：服务状态必须固定第一行（免解中转/定时任务等在挂载时都曾按 index 0 插入把它顶下去）
+            if (rootFastMounted && rfStatusRow != null && rootFastSectionBody != null) {
+                android.view.ViewGroup sp = (android.view.ViewGroup) rfStatusRow.getParent();
+                if (sp != null) {
+                    sp.removeView(rfStatusRow);
+                }
+                rootFastSectionBody.addView(rfStatusRow, 0);
+                // 定时任务紧跟「服务运行中」之后，排第 2 行
+                if (layoutPlanRow != null) {
+                    android.view.ViewGroup lp = (android.view.ViewGroup) layoutPlanRow.getParent();
+                    if (lp == rootFastSectionBody) {
+                        rootFastSectionBody.removeView(layoutPlanRow);
+                        rootFastSectionBody.addView(layoutPlanRow, 1);
+                    }
+                }
+            }
             // Shizuku 特权排序：服务状态 → 定时任务 → 划卡 → 锁屏 → 后台定时 → 免解中转 → 无感跳转
             if (szMounted && szSectionBody != null) {
                 attachRelayRow(relayToggleRow, szSectionBody, szSectionBody.getChildCount());
                 attachRelayRow(relayToggleDelayRow, szSectionBody, szSectionBody.getChildCount());
                 attachRelayRow(relayExceptionRow, szSectionBody, szSectionBody.getChildCount());
                 attachRelayRow(relayExceptionDelayRow, szSectionBody, szSectionBody.getChildCount());
-                attachRelayRow(shortcutLiteRow, szSectionBody, szSectionBody.getChildCount());
-                attachRelayRow(shortcutLiteDelayRow, szSectionBody, szSectionBody.getChildCount());
                 if (refreezeUpdateRowSz != null) {
                     attachRelayRow(refreezeUpdateRowSz, szSectionBody, szSectionBody.getChildCount());
                 }
@@ -27049,6 +26971,374 @@ public class FreezeListActivity extends BaseActivity {
     private static final int DOT_GREEN = 0xFF34C759;
     private static final int DOT_RED = 0xFFFF453A;
     private static final int DOT_YELLOW = 0xFFFFC53D;
+
+    // ===== 服务状态弹窗：点「服务运行中」查看逐项 Hook 注入 / 自检结果 =====
+
+    private static final int CHECK_OK = 1;
+    private static final int CHECK_FAIL = 0;
+    private static final int CHECK_WARN = 2;
+
+    /** 状态弹窗里的一行：✓/✗ + 名称 + 右侧结果；note 非空时在名称下方显示灰色小字。 */
+    private void addCheckRow(LinearLayout parent, int state, String name, String value, String note) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.TOP);
+        row.setPadding(0, Ui.dp(this, 7), 0, Ui.dp(this, 7));
+
+        TextView mark = new TextView(this);
+        mark.setText(state == CHECK_OK ? "✓" : state == CHECK_WARN ? "!" : "✗");
+        mark.setTextSize(13);
+        mark.setTextColor(state == CHECK_OK ? 0xFF34C759
+                : state == CHECK_WARN ? DOT_YELLOW : 0xFFFF453A);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 18), ViewGroup.LayoutParams.WRAP_CONTENT);
+        row.addView(mark, mlp);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView tvName = new TextView(this);
+        tvName.setText(name);
+        tvName.setTextSize(13);
+        tvName.setTextColor(getColor(R.color.text_primary));
+        texts.addView(tvName);
+        if (note != null && !note.isEmpty()) {
+            TextView tvNote = new TextView(this);
+            tvNote.setText(note);
+            tvNote.setTextSize(10);
+            tvNote.setTextColor(getColor(R.color.text_secondary));
+            tvNote.setPadding(0, Ui.dp(this, 1), 0, 0);
+            texts.addView(tvNote);
+        }
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        row.addView(texts, tlp);
+
+        TextView tvValue = new TextView(this);
+        tvValue.setText(value == null ? "" : value);
+        tvValue.setTextSize(11);
+        tvValue.setGravity(Gravity.END);
+        tvValue.setTextColor(state == CHECK_OK ? getColor(R.color.blue)
+                : state == CHECK_WARN ? DOT_YELLOW : 0xFFFF453A);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vlp.leftMargin = Ui.dp(this, 8);
+        row.addView(tvValue, vlp);
+        parent.addView(row);
+    }
+
+    private void addDialogSectionText(LinearLayout parent, String text, int color, float sizeSp) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(sizeSp);
+        tv.setLineSpacing(Ui.dp(this, 2), 1f);
+        tv.setTextColor(color);
+        tv.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 4));
+        parent.addView(tv);
+    }
+
+    private void showStatusCheckDialog(String title, LinearLayout col) {
+        ScrollView sc = new ScrollView(this);
+        sc.addView(col);
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(sc)
+                .setNegativeButton("确认", null)
+                .create();
+        d.show();
+        Ui.roundAlertDialog(d);
+        applySettingsAlignment(d);
+    }
+
+    private LinearLayout newCheckColumn() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        int side = Ui.dp(this, 16);
+        col.setPadding(side, Ui.dp(this, 2), side, Ui.dp(this, 4));
+        return col;
+    }
+
+    /** 点 LSPosed特权 的服务状态行：读 /data/system/jin_hook_status，逐项列出 Hook 注入结果。 */
+    private void showLspHookStatusDialog() {
+        JinApp.IO.execute(() -> {
+            PrivShell.Result r = PrivShell.exec("cat /data/system/jin_hook_status 2>/dev/null", 8);
+            String raw = r.out == null ? "" : r.out.trim();
+            boolean active = SwipeFreeze.moduleActive();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                showLspHookStatusDialogUi(raw, active);
+            });
+        });
+    }
+
+    private void showLspHookStatusDialogUi(String raw, boolean active) {
+        LinearLayout col = newCheckColumn();
+        java.util.Map<String, String> kv = new java.util.HashMap<>();
+        if (raw != null && !raw.isEmpty()) {
+            for (String seg : raw.split("\\|")) {
+                int eq = seg.indexOf('=');
+                if (eq > 0) {
+                    kv.put(seg.substring(0, eq), seg.substring(eq + 1));
+                }
+            }
+        }
+        String okStr = kv.containsKey("ok") ? kv.get("ok") : "0";
+        String failStr = kv.containsKey("fail") ? kv.get("fail") : "0";
+        String detail = kv.containsKey("detail") ? kv.get("detail") : "";
+        String feats = kv.containsKey("features") ? kv.get("features") : "";
+
+        addDialogSectionText(col, active
+                ? "system_server 模块已在线：Hook 成功 " + okStr + " 项，失败 " + failStr + " 项"
+                : "服务未运行（需在 LSPosed 里启用凚并重启）", active
+                ? getColor(R.color.text_primary) : 0xFFFF453A, 12);
+
+        if (feats == null || feats.isEmpty()) {
+            addDialogSectionText(col,
+                    "当前 system_server 里运行的还是旧版模块，状态文件没有逐项记录。\n"
+                            + "更新凚后重启手机，再点这里就能看到每个功能 Hook 的注入结果。",
+                    getColor(R.color.text_secondary), 12);
+            if (detail != null && !detail.isEmpty()) {
+                addDialogSectionText(col, "错误信息：" + detail, 0xFFFF453A, 11);
+            }
+            showStatusCheckDialog("LSPosed特权 · Hook 注入状态", col);
+            return;
+        }
+
+        int okCount = 0;
+        int total = 0;
+        for (String item : feats.split(";")) {
+            if (item == null || item.trim().isEmpty()) {
+                continue;
+            }
+            String[] p = item.split("~", 5);
+            if (p.length < 4) {
+                continue;
+            }
+            total++;
+            String name = p.length > 1 ? p[1] : p[0];
+            int dok;
+            int dfail;
+            try {
+                dok = Integer.parseInt(p[2].trim());
+                dfail = Integer.parseInt(p[3].trim());
+            } catch (Throwable t) {
+                dok = 0;
+                dfail = 0;
+            }
+            String note = p.length > 4 ? p[4] : "";
+            boolean isRefreeze = "refreeze".equals(p[0]);
+            int state;
+            String value;
+            if (dok > 0 && dfail == 0) {
+                state = CHECK_OK;
+                okCount++;
+                value = isRefreeze ? "已注入" : "已注入 " + dok + " 个";
+            } else if (dok > 0) {
+                state = CHECK_WARN;
+                okCount++;
+                value = "部分成功 " + dok + "/" + (dok + dfail);
+            } else if (note != null && note.startsWith("等待")) {
+                state = CHECK_WARN;
+                value = "等待注册";
+            } else {
+                state = CHECK_FAIL;
+                value = "未注入";
+            }
+            // 失败/部分成功时保留安装函数最后一条日志（找不到方法、异常等），成功时去掉“DoL Hook: xx”这类噪音
+            if (state == CHECK_OK && !isRefreeze) {
+                note = "";
+            }
+            addCheckRow(col, state, name, value, note);
+        }
+        showStatusCheckDialog("LSPosed特权 · Hook 注入状态", col);
+    }
+
+    /** 点 Shizuku特权 的服务状态行：Shizuku 没有 Xposed Hook，这里展示服务自检的功能项。 */
+    private void showShizukuStatusDialog() {
+        JinApp.IO.execute(() -> {
+            String raw = ShizukuLite.statusBlocking();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                showShizukuStatusDialogUi(raw);
+            });
+        });
+    }
+
+    private void showShizukuStatusDialogUi(String raw) {
+        LinearLayout col = newCheckColumn();
+        if (raw == null || !raw.startsWith("listener=")) {
+            addDialogSectionText(col, "服务未运行或未启用，读不到自检项。\n当前状态：" + (raw == null ? "未知" : raw),
+                    0xFFFF453A, 12);
+            showStatusCheckDialog("Shizuku特权 · 功能状态", col);
+            return;
+        }
+        java.util.Map<String, String> kv = new java.util.HashMap<>();
+        for (String seg : raw.split(";")) {
+            int eq = seg.indexOf('=');
+            if (eq > 0) {
+                kv.put(seg.substring(0, eq), seg.substring(eq + 1));
+            }
+        }
+        addDialogSectionText(col, "Shizuku 常驻服务已连接，以下为各项功能注入/监听自检结果",
+                getColor(R.color.text_primary), 12);
+        addDialogSectionText(col, "免解中转、更新重新压制：打开开关后能用显示已支持，打开仍不能用才显示未注入",
+                getColor(R.color.text_secondary), 11);
+        addSelfCheckRows(col, kv);
+        showStatusCheckDialog("Shizuku特权 · 功能状态", col);
+    }
+
+    /** RootFlash / Shizuku 共用的 status 自检项渲染：listener/screen/swipe/lock/bg/relay/refreeze/last。 */
+    private void addSelfCheckRows(LinearLayout col, java.util.Map<String, String> kv) {
+        String listener = kv.containsKey("listener") ? kv.get("listener") : "";
+        addCheckRow(col, "已注册".equals(listener) ? CHECK_OK : CHECK_FAIL,
+                "任务监听（划卡/后台）", listener, "已注册".equals(listener) ? "" : listener);
+        String screen = kv.containsKey("screen") ? kv.get("screen") : "";
+        boolean screenOk = "轮询中".equals(screen) || "已注册".equals(screen);
+        addCheckRow(col, screenOk ? CHECK_OK : CHECK_FAIL,
+                "亮灭屏监听（锁屏）", screen, screenOk ? "" : screen);
+
+        int swipe = parseIntOr(kv.get("swipe"), 0);
+        int lock = parseIntOr(kv.get("lock"), 0);
+        int bg = parseIntOr(kv.get("bg"), 0);
+        addCheckRow(col, swipe > 0 ? CHECK_OK : CHECK_WARN, "划卡压制名单", "已同步 " + swipe + " 个",
+                swipe > 0 ? "" : "当前没有匹配划卡标签的冻结应用");
+        addCheckRow(col, CHECK_OK, "锁屏压制名单", "已同步 " + lock + " 个", "");
+        addCheckRow(col, CHECK_OK, "后台定时名单", "已同步 " + bg + " 个", "");
+
+        String relay = kv.get("relay");
+        if (relay != null) {
+            String[] rp = relay.split("/");
+            boolean on = rp.length > 0 && "true".equals(rp[0]);
+            String thawed = rp.length > 1 ? rp[1] : "0";
+            String delay = rp.length > 2 ? rp[2] : "-1";
+            boolean prefOn = RelayConfig.isEnabled(this);
+            // 关闭开关不代表未注入；只有开着但服务没回报生效才算未注入
+            boolean relayOk = !prefOn || on;
+            addCheckRow(col, relayOk ? CHECK_OK : CHECK_WARN, "免解中转", relayOk ? "已支持" : "未注入",
+                    (relayOk ? (prefOn ? "" : "开关关闭，开启后即可使用；")
+                            : "开关已打开，但服务未回报免解中转生效；")
+                            + "托管解冻 " + thawed + " 个，回冻延时 " + relayDelayText(delay));
+        }
+        String refreeze = kv.get("refreeze");
+        if (refreeze != null) {
+            boolean on = "1".equals(refreeze);
+            boolean prefOn = com.jin.freeze.core.PackageUpdateReceiver.isEnabled(this);
+            boolean refreezeOk = !prefOn || on;
+            addCheckRow(col, refreezeOk ? CHECK_OK : CHECK_WARN, "更新重新压制",
+                    refreezeOk ? "已支持" : "未注入",
+                    refreezeOk ? (prefOn ? "" : "开关关闭，开启后即可使用")
+                            : "开关已打开，但服务未回报更新重新压制生效");
+        }
+    }
+
+    /** 刷新 RootFlash特权 状态行：读守护健康度 + status.txt 原文。 */
+    private void refreshRootFastStatus(final TextView status, final View dot, final int attempt) {
+        JinApp.IO.execute(() -> {
+            String snap = com.jin.freeze.core.RootFastLite.statusSnapshotBlocking(
+                    getApplicationContext());
+            int state = 0;
+            try {
+                int bar = snap == null ? -1 : snap.indexOf('|');
+                state = bar > 0 ? Integer.parseInt(snap.substring(0, bar).trim()) : 0;
+            } catch (Throwable ignored) {
+            }
+            final int fState = state;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || !status.isAttachedToWindow()) {
+                    return;
+                }
+                if (fState == 1) {
+                    setStatusDotColor(dot, DOT_GREEN);
+                    status.setText("服务运行中");
+                } else if (fState == 2) {
+                    setStatusDotColor(dot, DOT_YELLOW);
+                    status.setText("服务版本/心跳异常，点击查看");
+                } else {
+                    setStatusDotColor(dot, DOT_RED);
+                    status.setText("服务未运行：打开任一开关后自动拉起");
+                    if (attempt < 2 && status.isAttachedToWindow()) {
+                        status.postDelayed(() -> refreshRootFastStatus(status, dot, attempt + 1), 1500L);
+                    }
+                }
+            });
+        });
+    }
+
+    /** 点 RootFlash特权 的服务状态行：显示守护健康度与逐项自检。 */
+    private void showRootFastStatusDialog() {
+        JinApp.IO.execute(() -> {
+            String snap = com.jin.freeze.core.RootFastLite.statusSnapshotBlocking(
+                    getApplicationContext());
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                showRootFastStatusDialogUi(snap);
+            });
+        });
+    }
+
+    private void showRootFastStatusDialogUi(String snap) {
+        LinearLayout col = newCheckColumn();
+        int state = 0;
+        String raw = "";
+        if (snap != null) {
+            int bar = snap.indexOf('|');
+            if (bar >= 0) {
+                try {
+                    state = Integer.parseInt(snap.substring(0, bar).trim());
+                } catch (Throwable ignored) {
+                }
+                raw = snap.substring(bar + 1).trim();
+            } else {
+                raw = snap.trim();
+            }
+        }
+        if (state == 1) {
+            addDialogSectionText(col, "RootFlash 守护运行中（后台 root 进程健康）",
+                    getColor(R.color.text_primary), 12);
+        } else if (state == 2) {
+            addDialogSectionText(col, "守护进程活着，但版本或心跳不对（可能在收尾重启）\n点任意开关或重试后会重新拉起",
+                    DOT_YELLOW, 12);
+        } else {
+            addDialogSectionText(col, "RootFlash 守护未运行\n打开任一开关后会自动拉起；也可以直接重试点开关",
+                    0xFFFF453A, 12);
+        }
+        if (raw != null && raw.startsWith("listener=")) {
+            java.util.Map<String, String> kv = new java.util.HashMap<>();
+            for (String seg : raw.split(";")) {
+                int eq = seg.indexOf('=');
+                if (eq > 0) {
+                    kv.put(seg.substring(0, eq), seg.substring(eq + 1));
+                }
+            }
+            addSelfCheckRows(col, kv);
+        } else {
+            addDialogSectionText(col, "暂无守护自检数据（守护还没写出 status.txt）",
+                    getColor(R.color.text_secondary), 12);
+        }
+        showStatusCheckDialog("RootFlash特权 · 功能状态", col);
+    }
+
+    private static int parseIntOr(String s, int fallback) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
+    private static String relayDelayText(String s) {
+        try {
+            int v = Integer.parseInt(s.trim());
+            return v < 0 ? "不回冻" : v == 0 ? "立即回冻" : v + " 秒";
+        } catch (Throwable t) {
+            return s;
+        }
+    }
 
     /** 一行服务状态：左侧彩点 + 右侧灰字，与正文其它内容一样对齐栏目名。 */
     private LinearLayout statusRow(int dotColor) {
@@ -34184,11 +34474,8 @@ public class FreezeListActivity extends BaseActivity {
                 + "· 即停 Lite（Beta）：只冻结列表内已解冻且处于后台的应用，再次进入不重载；\n"
                 + "· 桌面图标常显：冻结后图标不消失、可直接打开；重启后消失，解冻再冻结可恢复；\n"
                 + "· 静默打开置灰图标：暂停后点桌面置灰图标直接打开，回后台不再暂停；\n"
-                + "· 网页免解链启动：网页可直接唤起冻结应用；\n"
-                + "· 无感跳转：应用跳转可唤醒冻结应用；\n"
+                + "· 网页免解与无感跳转：网页、口令、应用间跳转及凚创建的快捷方式/磁贴可唤醒冻结应用；\n"
                 + "· 免解中转：发送/分享选择中转可免解跳转列表冻结应用；\n"
-                + "· 无感唤醒：其他应用可以唤起冻结应用；\n"
-                + "· 快捷方式免解打开：凚创建的无需解冻可打开；\n"
                 + "【小工具】\n"
                 + "· 快面板：自由添加项目，一眼掌握数据状态；\n"
                 + "· 正在运行：查看各应用运存与 CPU 占用；\n"
@@ -35650,6 +35937,16 @@ public class FreezeListActivity extends BaseActivity {
             sb.append("跳过(开关未开): ").append(o.optInt("skip_switch_off")).append('\n');
             sb.append("跳过(名单/配置为空): ").append(o.optInt("skip_no_config")).append('\n');
             sb.append("跳过(类型造不回，整单放弃): ").append(o.optInt("skip_type_fail")).append('\n');
+            if (o.has("resolve_null")) {
+                sb.append("resolve 空结果补入口: 空=").append(o.optInt("resolve_null"))
+                        .append(" 成功=").append(o.optInt("resolve_filled"))
+                        .append(" 重查空=").append(o.optInt("resolve_requery_null"))
+                        .append(" 拒绝=").append(o.optInt("resolve_reject")).append('\n');
+                String lr = o.optString("last_resolve", "");
+                if (!lr.isEmpty()) {
+                    sb.append("resolve 最近结果: ").append(lr).append('\n');
+                }
+            }
             long last = o.optLong("last_query_at");
             sb.append("最近一次改写: ").append(last <= 0 ? "无"
                     : new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)

@@ -418,15 +418,41 @@ public final class SwipeFreeze {
     public static final String KEY_RELAY_JUMP = "relay_jump_enabled";
 
     public static boolean relayJumpEnabled(Context context) {
-        return prefs(context).getBoolean(KEY_RELAY_JUMP, false);
+        android.content.SharedPreferences p = prefs(context);
+        // 快捷方式免解已并入无感跳转：旧版只开了快捷方式的用户迁移到 relay_jump_enabled。
+        return p.contains(KEY_RELAY_JUMP)
+                ? p.getBoolean(KEY_RELAY_JUMP, false)
+                : p.getBoolean(KEY_LITE_SHORTCUT_THAW, false);
     }
 
     public static void setRelayJumpEnabled(Context context, boolean on) {
-        prefs(context).edit().putBoolean(KEY_RELAY_JUMP, on).apply();
+        prefs(context).edit()
+                .putBoolean(KEY_RELAY_JUMP, on)
+                .putBoolean(KEY_LITE_SHORTCUT_THAW, on)
+                .apply();
     }
 
     public static void setRelayRefreezeSeconds(Context context, int seconds) {
-        prefs(context).edit().putInt(KEY_RELAY_REFREEZE, clampRefreeze(seconds)).apply();
+        prefs(context).edit()
+                .putInt(KEY_RELAY_REFREEZE, clampRefreeze(seconds))
+                .putInt(KEY_LITE_SHORTCUT_REFREEZE, clampRefreeze(seconds))
+                .apply();
+    }
+
+    /** 网页免解与无感跳转是否开启：网页免解 / 无感跳转 / 快捷方式免解任意一个旧开关为开即视为开。 */
+    public static boolean autoJumpThawEnabled(Context context) {
+        return linkThawEnabled(context) || jumpThawEnabled(context) || shortcutThawEnabled(context);
+    }
+
+    /** 网页免解与无感跳转统一回冻延时：优先沿用已开启通道的原延时，默认 120 秒。 */
+    public static int autoJumpRefreezeSeconds(Context context) {
+        if (linkThawEnabled(context)) {
+            return linkRefreezeSeconds(context);
+        }
+        if (jumpThawEnabled(context)) {
+            return jumpRefreezeSeconds(context);
+        }
+        return shortcutRefreezeSeconds(context);
     }
 
     public static boolean shortcutThawEnabled(Context context) {
@@ -447,23 +473,22 @@ public final class SwipeFreeze {
         prefs(context).edit().putInt(KEY_SHORTCUT_REFREEZE, clampRefreeze(seconds)).apply();
     }
 
-    /** RootFlash / Shizuku 快捷方式免解打开：仅凚创建的快捷方式 / 磁贴，默认关。 */
+    /** RootFlash / Shizuku 快捷方式免解：已并入无感跳转，沿用 relayJumpEnabled。 */
     public static boolean liteShortcutThawEnabled(Context context) {
-        return prefs(context).getBoolean(KEY_LITE_SHORTCUT_THAW, false);
+        return relayJumpEnabled(context);
     }
 
     public static void setLiteShortcutThawEnabled(Context context, boolean on) {
-        prefs(context).edit().putBoolean(KEY_LITE_SHORTCUT_THAW, on).apply();
+        setRelayJumpEnabled(context, on);
     }
 
-    /** RootFlash / Shizuku 快捷方式回冻延时：默认立即（0），-1 不回冻，1-300 秒。 */
+    /** RootFlash / Shizuku 快捷方式回冻延时：已并入无感跳转，跟随 relayRefreezeSeconds。 */
     public static int liteShortcutRefreezeSeconds(Context context) {
-        return clampRefreeze(prefs(context).getInt(
-                KEY_LITE_SHORTCUT_REFREEZE, SHORTCUT_REFREEZE_DEFAULT));
+        return relayRefreezeSeconds(context);
     }
 
     public static void setLiteShortcutRefreezeSeconds(Context context, int seconds) {
-        prefs(context).edit().putInt(KEY_LITE_SHORTCUT_REFREEZE, clampRefreeze(seconds)).apply();
+        setRelayRefreezeSeconds(context, seconds);
     }
 
     /**
@@ -745,21 +770,19 @@ public final class SwipeFreeze {
                         // 活体解冻：hook 侧拦截 startActivity，点图标先把冻结应用解冻再放行
             // 静默打开置灰图标：真正取消暂停后静默打开
             root.put("silent_open", silentOpenEnabled(context));
-            // 网页免解链启动：任意来源启动冻结应用先解冻再放行（DoL 全局开关）
-            root.put("link_thaw", linkThawEnabled(context));
-            // 网页免解链启动后的自动回冻延时：-1=不回冻 / 0=立即 / 1-300=秒
-            root.put("link_refreeze", linkRefreezeSeconds(context));
-            // 无感跳转唤醒：应用间跳转拉起冻结应用时临时解冻，退后台自动回冻
-            root.put("jump_thaw", jumpThawEnabled(context));
-            root.put("jump_refreeze", jumpRefreezeSeconds(context));
+            // 网页免解与无感跳转（含快捷方式/磁贴）：三方已合并为单一开关，统一写入三个键兼容旧配置与 hook。
+            boolean autoJumpOn = autoJumpThawEnabled(context);
+            int autoJumpRefreeze = autoJumpRefreezeSeconds(context);
+            root.put("link_thaw", autoJumpOn);
+            root.put("link_refreeze", autoJumpRefreeze);
+            root.put("jump_thaw", autoJumpOn);
+            root.put("jump_refreeze", autoJumpRefreeze);
+            root.put("shortcut_thaw", autoJumpOn);
+            root.put("shortcut_refreeze", autoJumpRefreeze);
             // 免解中继：应用间显式组件跳转（如拼多多拉起支付宝支付页）由 system_server hook 解冻放行
             root.put("relay_enabled", RelayConfig.isEnabled(context));
             root.put("relay_jump_enabled", relayJumpEnabled(context));
             root.put("relay_exceptions", new JSONArray());
-            // 快捷方式免解打开：hook 侧认凚自己发起的启动，解冻后按延时回冻
-            root.put("shortcut_thaw", shortcutThawEnabled(context));
-            // 快捷方式（桌面图标/磁贴）打开冻结应用后的回冻延时：-1=不回冻 / 0=立即 / 1-300=秒
-            root.put("shortcut_refreeze", shortcutRefreezeSeconds(context));
             // 保留桌面图标（转暂停）：划卡/锁屏冻结也必须用 suspend，不能 disable
             root.put("suspend", keepLauncherIcon(context));
             // 即停Lite：未冻结应用按该方式做进程级冻结（保留进程），空 = 不启用

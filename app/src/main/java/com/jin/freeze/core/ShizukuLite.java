@@ -319,8 +319,8 @@ public final class ShizukuLite {
                 } catch (Throwable ignored) {
                 }
                 try {
-                    s.syncShortcut(SwipeFreeze.liteShortcutThawEnabled(app),
-                            SwipeFreeze.liteShortcutRefreezeSeconds(app));
+                    s.syncShortcut(SwipeFreeze.relayJumpEnabled(app),
+                            SwipeFreeze.relayRefreezeSeconds(app));
                 } catch (Throwable ignored) {
                 }
                 lastError = "";
@@ -394,8 +394,8 @@ public final class ShizukuLite {
             root.put("relayOn", RelayConfig.isEnabled(app));
             root.put("jumpOn", SwipeFreeze.relayJumpEnabled(app));
             root.put("relayRefreeze", SwipeFreeze.relayRefreezeSeconds(app));
-            root.put("shortcutOn", SwipeFreeze.liteShortcutThawEnabled(app));
-            root.put("shortcutRefreeze", SwipeFreeze.liteShortcutRefreezeSeconds(app));
+            root.put("shortcutOn", SwipeFreeze.relayJumpEnabled(app));
+            root.put("shortcutRefreeze", SwipeFreeze.relayRefreezeSeconds(app));
             root.put("relayExceptions", new org.json.JSONArray());
             root.put("frozen", new org.json.JSONArray(FreezeListStore.keys(app)));
             // 计划任务：到点由守护进程自己执行，不依赖凚 App 进程存活

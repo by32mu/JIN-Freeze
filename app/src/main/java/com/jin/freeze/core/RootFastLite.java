@@ -167,8 +167,9 @@ public final class RootFastLite {
             root.put("relayOn", relayOn);
             root.put("jumpOn", SwipeFreeze.relayJumpEnabled(app));
             root.put("relayRefreeze", SwipeFreeze.relayRefreezeSeconds(app));
-            root.put("shortcutOn", SwipeFreeze.liteShortcutThawEnabled(app));
-            root.put("shortcutRefreeze", SwipeFreeze.liteShortcutRefreezeSeconds(app));
+            // 快捷方式免解已并入无感跳转：共用 relay jump 开关与统一回冻延时
+            root.put("shortcutOn", SwipeFreeze.relayJumpEnabled(app));
+            root.put("shortcutRefreeze", SwipeFreeze.relayRefreezeSeconds(app));
             root.put("relayExceptions", new JSONArray(relayExceptions));
             root.put("frozen", new JSONArray(frozen));
             // 定时任务互斥：LSPosed 模块在线且带计划调度时，计划由 LSPosed 执行，
@@ -352,6 +353,29 @@ public final class RootFastLite {
         } catch (Throwable t) {
             return versionCode(app);
         }
+    }
+
+    /**
+     * 读取 RootFlash 守护状态与自检原文（IO 线程调用）。
+     * 返回 "状态码|status.txt 原文"：状态码 1=健康，2=存活但版本/心跳异常，0=未运行。
+     */
+    public static String statusSnapshotBlocking(Context app) {
+        int state = 0;
+        String raw = "";
+        try {
+            if (app != null) {
+                state = daemonState(String.valueOf(serviceVersion(app)));
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            PrivShell.Result r = PrivShell.exec("cat " + STATUS + " 2>/dev/null", 5);
+            if (r != null && r.out != null) {
+                raw = r.out.trim();
+            }
+        } catch (Throwable ignored) {
+        }
+        return state + "|" + raw;
     }
 
     /** RootFlash 守护是否已接管更新重新压制（status 带 refreeze=1）。 */

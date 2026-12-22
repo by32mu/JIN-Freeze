@@ -385,8 +385,14 @@ public final class LaunchTarget {
 
     // ==================== 启动 ====================
 
+    public static final String EXTRA_SHORTCUT_LAUNCH = "com.jin.freeze.extra.SHORTCUT_LAUNCH";
+
     /** 按目标类型分派：页面走 Intent / su，Shell 指令直接执行。 */
     public static int launch(Context c, Target t) {
+        return launch(c, t, false);
+    }
+
+    public static int launch(Context c, Target t, boolean fromShortcut) {
         if (t == null || !t.valid()) {
             return NO_TARGET;
         }
@@ -401,7 +407,7 @@ public final class LaunchTarget {
             }
             return r.ok ? OK : FAILED;
         }
-        return launch(c, t.pkg, t.cls);
+        return launch(c, t.pkg, t.cls, fromShortcut);
     }
 
     /**
@@ -409,14 +415,22 @@ public final class LaunchTarget {
      * `su -c am start -n pkg/cls`。
      */
     public static int launch(Context c, String pkg, String cls) {
+        return launch(c, pkg, cls, false);
+    }
+
+    public static int launch(Context c, String pkg, String cls, boolean fromShortcut) {
         if (!exists(c, pkg, cls)) {
             return NO_TARGET;
         }
         ComponentName cn = new ComponentName(pkg, cls);
         if (exported(c, pkg, cls)) {
             try {
-                c.startActivity(new Intent().setComponent(cn)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                Intent intent = new Intent().setComponent(cn)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (fromShortcut) {
+                    intent.putExtra(EXTRA_SHORTCUT_LAUNCH, true);
+                }
+                c.startActivity(intent);
                 return OK;
             } catch (Exception ignored) {
                 // 导出页面也可能被系统限制，继续尝试 root 通道

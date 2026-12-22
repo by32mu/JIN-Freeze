@@ -115,6 +115,7 @@ final class LockFreezeHook {
     private static void registerWhenReady(HookKit kit, int attempt) {
         if (amsPublished() && tryRegister(kit)) {
             kit.log("锁屏冻结已注册");
+            JinModule.markFeatureReady("lock", "广播接收器已注册");
             return;
         }
         if (attempt >= MAX_ATTEMPTS) {

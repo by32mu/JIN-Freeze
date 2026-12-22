@@ -130,6 +130,7 @@ final class BackgroundFreezeHook {
                 FOREGROUND.add(key);
             }
         });
+        JinModule.markFeatureReady("bg", "任务栈监听已注册");
         return true;
     }
 

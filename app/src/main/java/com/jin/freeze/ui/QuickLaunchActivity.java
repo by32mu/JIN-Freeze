@@ -342,7 +342,7 @@ public class QuickLaunchActivity extends Activity {
     }
 
     private void finishWith(LaunchTarget.Target t, boolean wasBlocked) {
-        int result = LaunchTarget.launch(this, t);
+        int result = LaunchTarget.launch(this, t, true);
         if (result != LaunchTarget.OK) {
             toast(LaunchTarget.problemText(result));
         } else {
@@ -353,12 +353,12 @@ public class QuickLaunchActivity extends Activity {
         finish();
     }
 
-    /** RootFlash / Shizuku 快捷方式免解：启动前确实解冻过，就通知常驻进程按延时回冻。 */
+    /** 快捷方式免解已并入无感跳转：启动前确实解冻过，就通知常驻进程按统一回冻延时回冻。 */
     private void notifyLiteShortcut(final String pkg, boolean wasBlocked) {
         if (!wasBlocked || pkg == null || pkg.isEmpty()) {
             return;
         }
-        if (!SwipeFreeze.liteShortcutThawEnabled(this)) {
+        if (!SwipeFreeze.relayJumpEnabled(this)) {
             return;
         }
         final Context app = getApplicationContext();

@@ -198,8 +198,15 @@ final class SwipeFreezeHook {
                 return "clear-all";
             }
         }
-        // 不能再按 ActivityTaskManagerService.removeTask* 兜底判成 swipe：
-        // 应用崩溃后 ActivityRecord.finish-app-request 也会走 removeTask，会被误判为划卡。
+        // 不能只认 MIUI/HyperOS 的 ProcessSceneCleaner：ColorOS 等 ROM 划卡只走
+        // ActivityTaskManagerService.removeTask*，没有这两个栈帧；恢复 66 版的兜底判定，
+        // 否则 removalReason 恒为 null，划卡完全不冻结。
+        for (StackTraceElement e : stack) {
+            if (e.getClassName().endsWith("ActivityTaskManagerService")
+                    && e.getMethodName().startsWith("removeTask")) {
+                return "swipe";
+            }
+        }
         return null;
     }
 
