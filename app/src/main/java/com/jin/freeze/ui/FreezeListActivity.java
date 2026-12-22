@@ -1378,9 +1378,11 @@ public class FreezeListActivity extends BaseActivity {
     private android.view.VelocityTracker scrubVelocity;
     private final Runnable scrubArmRunnable = () -> {
         scrubArmed = true;
-        // 只在手势触发（长按到位）时震一下；与长按图标的反馈完全同一套
-        if (scrubVibrate && visibleTabCount() > 1) {
-            View target = grid != null ? grid : getWindow().getDecorView();
+        // 只在手势触发（长按到位）时震一下；与长按图标的反馈完全同一套。
+        // 只有一个标签页时也要震：长按空白仍可上下滑切半屏/全屏，不能因为没得翻标签就静音。
+        if (scrubVibrate) {
+            View target = grid != null && grid.isAttachedToWindow()
+                    ? grid : getWindow().getDecorView();
             target.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS,
                     android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
         }
@@ -34840,7 +34842,8 @@ public class FreezeListActivity extends BaseActivity {
                         {"酷安@知岁的里昂", null},
                         {"酷安@时迁刻星眸", null},
                         {"Q群@陳阿三", null},
-                        {"Q群@守护向日葵", null}});
+                        {"Q群@守护向日葵", null},
+                        {"Q群@暹罗猫的记忆", null}});
         addThanksSection(card, "测试专员",
                 new String[][]{{"酷安@知岁的里昂", null}});
 
