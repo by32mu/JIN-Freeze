@@ -11,6 +11,8 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import com.jin.freeze.core.StatsStore;
+
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
@@ -47,6 +49,22 @@ public class JinLiteService extends IJinLite.Stub {
     private static final String SUSPEND_MESSAGE = "该应用已被凚暂停，左下角打开应用。";
     private static final String SUSPEND_BUTTON = "打开应用";
     private static final String SUSPEND_DIALOG_INFO = "android.content.pm.SuspendDialogInfo";
+
+    /** 写入统计事件：uid 0 是 RootFlash 守护，其余（shell 2000）是 Shizuku 常驻服务。 */
+    private String statChannel() {
+        return android.os.Process.myUid() == 0 ? "rootflash" : "shizuku";
+    }
+
+    private String statPath() {
+        return android.os.Process.myUid() == 0 ? StatsStore.PATH_ROOTFLASH : StatsStore.PATH_SHIZUKU;
+    }
+
+    private void statEvent(String key, String action, String trigger) {
+        try {
+            StatsStore.appendLine(statPath(), key, action, trigger, statChannel());
+        } catch (Throwable ignored) {
+        }
+    }
 
     private final Context context;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -408,6 +426,7 @@ public class JinLiteService extends IJinLite.Stub {
             if (pkg == null || pkg.isEmpty()) {
                 return "err:empty";
             }
+            boolean wasFrozen = alreadyFrozen(pkg, userId);
             setSuspended(pkg, userId, false);
             // 暂停可能是旧版用 shell / root / 凚 等不同 suspender 发起的：撤不掉时按候选身份逐个试，
             // 直到系统真值里 FLAG_SUSPENDED 消失，避免拉起时仍弹「应用已被暂停」确认框。
@@ -424,6 +443,9 @@ public class JinLiteService extends IJinLite.Stub {
             }
             setEnabled(pkg, userId, true);
             lastEvent = "极速解冻 " + pkg;
+            if (wasFrozen) {
+                statEvent(keyOf(pkg, userId), "unfreeze", "thaw");
+            }
             return "ok";
         } catch (Throwable t) {
             return "err:" + t;
@@ -481,16 +503,24 @@ public class JinLiteService extends IJinLite.Stub {
                         lastEvent = "计划:已冻结跳过 " + key;
                         continue;
                     }
+                    boolean ok;
                     if (suspend && userId == 0) {
-                        setSuspended(pkg, userId, true);
+                        ok = setSuspended(pkg, userId, true);
                     } else {
-                        setEnabled(pkg, userId, false);
+                        ok = setEnabled(pkg, userId, false);
                     }
                     forceStop(pkg, userId);
+                    if (ok) {
+                        statEvent(key, "freeze", "plan");
+                    }
                     lastEvent = "计划冻结 " + key;
                 } else {
+                    boolean wasFrozen = alreadyFrozen(pkg, userId);
                     setSuspended(pkg, userId, false);
                     setEnabled(pkg, userId, true);
+                    if (wasFrozen) {
+                        statEvent(key, "unfreeze", "plan");
+                    }
                     lastEvent = "计划解冻 " + key;
                 }
             }
@@ -958,12 +988,13 @@ public class JinLiteService extends IJinLite.Stub {
                     cleanupShortcutTarget(pkg);
                     return;
                 }
-                if (useSuspend) {
-                    setSuspended(pkg, 0, true);
-                } else {
-                    setEnabled(pkg, 0, false);
-                }
+                boolean ok = useSuspend
+                        ? setSuspended(pkg, 0, true)
+                        : setEnabled(pkg, 0, false);
                 forceStop(pkg, 0);
+                if (ok) {
+                    statEvent(pkg, "refreeze", "shortcut");
+                }
                 cleanupShortcutTarget(pkg);
                 lastEvent = "shortcut:回冻 " + pkg;
             } catch (Throwable t) {
@@ -1080,6 +1111,7 @@ public class JinLiteService extends IJinLite.Stub {
                 }
                 setSuspended(pkg, 0, false);
                 setEnabled(pkg, 0, true);
+                statEvent(pkg, "unfreeze", "relay");
                 relayThawed.add(pkg);
                 markRelayWake(pkg);
                 lastEvent = "relay:解冻 " + pkg;
@@ -1191,12 +1223,13 @@ public class JinLiteService extends IJinLite.Stub {
                     cleanupRelayTarget(pkg);
                     return;
                 }
-                if (useSuspend) {
-                    setSuspended(pkg, 0, true);
-                } else {
-                    setEnabled(pkg, 0, false);
-                }
+                boolean ok = useSuspend
+                        ? setSuspended(pkg, 0, true)
+                        : setEnabled(pkg, 0, false);
                 forceStop(pkg, 0);
+                if (ok) {
+                    statEvent(pkg, "refreeze", "relay");
+                }
                 cleanupRelayTarget(pkg);
                 lastEvent = "relay:回冻 " + pkg;
             } catch (Throwable t) {
@@ -2598,6 +2631,9 @@ public class JinLiteService extends IJinLite.Stub {
             boolean ok = suspend ? setSuspended(pkg, userId, true)
                     : setEnabled(pkg, userId, false);
             forceStop(pkg, userId);
+            if (ok) {
+                statEvent(key, "refreeze", "refreeze-update");
+            }
             lastEvent = "refreeze_update:" + key + (ok ? " ok" : " fail");
         } catch (Throwable t) {
             lastEvent = "refreeze_update_err:" + key + ":" + t;
@@ -2684,6 +2720,9 @@ public class JinLiteService extends IJinLite.Stub {
                     ok = setEnabled(pkg, userId, false);
                 }
                 forceStop(pkg, userId);
+                if (ok) {
+                    statEvent(key, "freeze", recordLock ? "lock" : (allowForeground ? "swipe" : "bg"));
+                }
                 if (ok && recordLock) {
                     recordLockFrozen(key);
                 }

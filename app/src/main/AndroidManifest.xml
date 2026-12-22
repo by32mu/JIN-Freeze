@@ -254,6 +254,12 @@
             android:exported="false"
             android:theme="@style/Theme.Jin.Panel" />
 
+        <!-- 统计事件：冻结/解冻流水聚合 + 今日冻结统计 + 趣味周报，同样走居中面板卡片 -->
+        <activity
+            android:name=".ui.StatsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.Panel" />
+
         <!-- 创建快捷方式：长按图标 → 应用管理进；只列当前这一个应用的页面 -->
         <activity
             android:name=".ui.ShortcutCreateActivity"

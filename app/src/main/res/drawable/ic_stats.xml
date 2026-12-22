@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 统计事件：用户提供标识（时钟轨迹 + 柱状图），按 512 原始坐标还原 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <!-- 底部基线 -->
+    <path
+        android:strokeColor="@color/text_primary"
+        android:strokeWidth="34"
+        android:strokeLineCap="round"
+        android:pathData="M18,420 L494,420" />
+    <!-- 左侧方柱 -->
+    <path
+        android:strokeColor="@color/text_primary"
+        android:strokeWidth="34"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M53,420 L53,265.5 L145,265.5 L145,420" />
+    <!-- 中间高柱与顶部横臂 -->
+    <path
+        android:strokeColor="@color/text_primary"
+        android:strokeWidth="34"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M209.5,420 L209.5,90.5 L301.5,90.5" />
+    <!-- 中间短柱 -->
+    <path
+        android:strokeColor="@color/text_primary"
+        android:strokeWidth="34"
+        android:strokeLineCap="round"
+        android:pathData="M301.5,420 L301.5,202.5" />
+    <!-- 右侧方柱（左竖不到底） -->
+    <path
+        android:strokeColor="@color/text_primary"
+        android:strokeWidth="34"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M366.5,353.5 L366.5,202.5 L458.5,202.5 L458.5,420" />
+</vector>

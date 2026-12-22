@@ -934,19 +934,39 @@ public class PowerAuditActivity extends JinPanelActivity {
                 ? "没有" : b.lockCount + " 个锁 · 已按住 " + fmtShort(b.lockMs)));
 
         if (!b.alarmRows.isEmpty()) {
-            content.addView(detailSectionLabel("闹钟明细"));
+            content.addView(detailSectionLabel("唤醒记录"));
             List<AlarmRow> rows = new ArrayList<>(b.alarmRows);
             Collections.sort(rows, (x, y) -> Integer.compare(y.wakes, x.wakes));
-            int max = Math.min(rows.size(), 10);
-            for (int i = 0; i < max; i++) {
-                content.addView(alarmRow(rows.get(i)));
-            }
-            if (rows.size() > max) {
-                TextView moreAlarms = Ui.text(this, "还有 " + (rows.size() - max) + " 个闹钟未显示",
-                        11, Ui.TEXT_SECONDARY, false);
-                moreAlarms.setPadding(Ui.dp(this, 6), 0, 0, 0);
-                content.addView(moreAlarms);
-            }
+            final int step = 30;
+            LinearLayout alarmList = new LinearLayout(this);
+            alarmList.setOrientation(LinearLayout.VERTICAL);
+            android.widget.ScrollView alarmScroll = new android.widget.ScrollView(this);
+            alarmScroll.setVerticalScrollBarEnabled(false);
+            alarmScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            alarmScroll.setFillViewport(false);
+            alarmScroll.addView(alarmList, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            final int[] loaded = {0};
+            final Runnable[] loadMore = new Runnable[1];
+            loadMore[0] = () -> {
+                int end = Math.min(rows.size(), loaded[0] + step);
+                for (int i = loaded[0]; i < end; i++) {
+                    alarmList.addView(alarmRow(rows.get(i)));
+                }
+                loaded[0] = end;
+            };
+            alarmScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
+                View child = alarmScroll.getChildAt(0);
+                if (child != null && loaded[0] < rows.size()
+                        && alarmScroll.getScrollY() + alarmScroll.getHeight()
+                        >= child.getHeight() - Ui.dp(this, 80)) {
+                    loadMore[0].run();
+                }
+            });
+            int visibleRows = Math.min(rows.size(), 6);
+            content.addView(alarmScroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 48 * visibleRows)));
+            loadMore[0].run();
         }
         if (!b.lockRows.isEmpty()) {
             content.addView(detailSectionLabel("唤醒锁明细"));

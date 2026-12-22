@@ -204,7 +204,7 @@ final class ScheduleHook {
                     }
                     JinFreeze.freeze(inst.pkg, "plan", inst.userId);
                 } else {
-                    JinFreeze.unfreezeNow(inst.pkg, inst.userId);
+                    JinFreeze.unfreezeNow(inst.pkg, inst.userId, "plan");
                 }
             } catch (Throwable ignored) {
             }

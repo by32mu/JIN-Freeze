@@ -14882,7 +14882,16 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 按当前设置与未冻结状态刷新底部浮条；没有内容时整条隐藏。 */
     private int dockBallSurfacePct() {
-        int def = dockUsesWallpaperBg() ? 50 : DOCK_BALL_SURFACE_DEFAULT;
+        int def;
+        if (dockUsesWallpaperBg()) {
+            // 自定义壁纸：悬浮最近按钮透明度默认 50%
+            def = 50;
+        } else if (Skin.get(this) == Skin.TREASURE) {
+            // 默认皮肤：悬浮最近按钮透明度默认 30%（存储的是不透明度 70）
+            def = 70;
+        } else {
+            def = DOCK_BALL_SURFACE_DEFAULT;
+        }
         return Math.max(0, Math.min(100, prefs().getInt(KEY_DOCK_BALL_SURFACE, def)));
     }
 
@@ -25312,6 +25321,15 @@ public class FreezeListActivity extends BaseActivity {
                     box.addView(auditEntry);
                     okPermViews.add(auditEntry);
                 }
+                // 压解记录：紧跟在耗电审计下面，样式同其他栏目；只在有常驻特权通道时显示
+                if (statsEntryAvailable()) {
+                    LinearLayout statsEntry = okRow(R.drawable.ic_stats, "压解记录",
+                            null, null, null, v -> openPanelPage(StatsActivity.class));
+                    okKeepArrow(statsEntry);
+                    okRowSpacing98Arrow(statsEntry);
+                    box.addView(statsEntry);
+                    okPermViews.add(statsEntry);
+                }
             }
         // 列表白名单：展开后两行——标识位置、白名单应用
         TextView wlTitle = new TextView(this);
@@ -28462,7 +28480,7 @@ public class FreezeListActivity extends BaseActivity {
                         "silent_open"},
                 {"Shizuku特权", "sz_swipe", "sz_lock", "sz_bg"},
                 {"特殊模式", "tomb", "tomb_exempt", "whitelist", "hidden", "pair",
-                        "running_cpu", "running_mem", "audit", "battery"},
+                        "running_cpu", "running_mem", "audit", "stats", "battery"},
         };
     }
 
@@ -28581,6 +28599,8 @@ public class FreezeListActivity extends BaseActivity {
             case "audit":
                 // 快面板这一条就是耗电审计：唤醒次数 / 醒来后共跑多久
                 return "耗电审计";
+            case "stats":
+                return "压解记录";
             case "battery":
                 // 设备电量：电池温度 / 电压 / 功率 / 当前容量 / 满充估算
                 return "设备电量";
@@ -29768,6 +29788,7 @@ public class FreezeListActivity extends BaseActivity {
                 case "running_cpu":
                 case "running_mem":
                 case "audit":
+                case "stats":
                 case "swipe_freeze":
                 case "lock_freeze":
                 case "bg_freeze":
@@ -29835,6 +29856,8 @@ public class FreezeListActivity extends BaseActivity {
                 // 进程/唤醒明细要读 /proc、电池节点要读 /sys，Root / Shizuku 都能读，
                 // Dhizuku 不给入口
                 return procStatsAvailable();
+            case "stats":
+                return statsEntryAvailable();
             case "sz_swipe":
             case "sz_lock":
             case "sz_bg":
@@ -29866,6 +29889,22 @@ public class FreezeListActivity extends BaseActivity {
      */
     private boolean procStatsAvailable() {
         return PrivShell.available();
+    }
+
+    /** 统计事件只在无需凚后台的常驻特权通道（LSPosed / RootFlash / Shizuku）下显示；Dhizuku 与无授权隐藏。 */
+    private boolean statsEntryAvailable() {
+        if (dhizukuActive()) {
+            return false;
+        }
+        if (lspModuleActivatedForUi()) {
+            return true;
+        }
+        if (shizukuZoneAvailable()) {
+            return true;
+        }
+        String auth = AuthMode.get(this);
+        return PrivShell.peek() == PrivShell.Mode.ROOT
+                && (AuthMode.ROOT_FAST.equals(auth) || AuthMode.AUTO.equals(auth));
     }
 
     private void saveQuickPanelItems(List<String> items) {
@@ -29966,6 +30005,8 @@ public class FreezeListActivity extends BaseActivity {
                 return R.drawable.ic_cpu_chip;
             case "running_mem":
                 return R.drawable.ic_ram_stick;
+            case "stats":
+                return R.drawable.ic_stats;
             case "audit":
                 // 耗电审计换成用户给的「电池 + 向下闪电」样图（2026-12-11）
                 return R.drawable.ic_power_audit_flash;
@@ -30901,6 +30942,24 @@ public class FreezeListActivity extends BaseActivity {
             row.setOnClickListener(v -> {
                 dismissQuickPanel();
                 startActivity(new android.content.Intent(this, PowerAuditActivity.class));
+            });
+            wrap.setTag("qp_async_card");
+            wrap.addView(row);
+            return wrap;
+        }
+        if ("stats".equals(id)) {
+            LinearLayout.LayoutParams nlp = (LinearLayout.LayoutParams) name.getLayoutParams();
+            nlp.width = Ui.dp(this, 84);
+            nlp.weight = 0f;
+            name.setLayoutParams(nlp);
+            row.addView(QuickPanelCards.stats(this, () -> {
+                dismissQuickPanel();
+                startActivity(new android.content.Intent(this, StatsActivity.class));
+            }), new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.setOnClickListener(v -> {
+                dismissQuickPanel();
+                startActivity(new android.content.Intent(this, StatsActivity.class));
             });
             wrap.setTag("qp_async_card");
             wrap.addView(row);
@@ -41434,6 +41493,14 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 if (ok) {
                     okCount++;
+                    try {
+                        String statKey = it.userId == 0 ? packagePart(it.pkg)
+                                : packagePart(it.pkg) + "@" + it.userId;
+                        com.jin.freeze.core.StatsStore.record(this, statKey,
+                                freeze ? "freeze" : "unfreeze",
+                                freeze ? "manual-freeze" : "manual-unfreeze", "app");
+                    } catch (Throwable ignored) {
+                    }
                 } else {
                     // 批量失败清单只列应用名 + 短原因，不贴 pm 栈；
                     // 已降级仍失败的给「两条通道都被拒」那句，不再回放 disable 的原始报错
@@ -42179,6 +42246,11 @@ public class FreezeListActivity extends BaseActivity {
 
     private void recordDiagOpRaw(String channel, String cmd, int code,
                                  boolean timeout, String out) {
+        // 统计事件：前台手动冻结/解冻也记入本地事件流水
+        try {
+            com.jin.freeze.core.StatsStore.recordCommands(this, cmd, code);
+        } catch (Throwable ignored) {
+        }
         String c = cutDiagText(cmd, 600);
         out = cutDiagText(out, 800);
         try {

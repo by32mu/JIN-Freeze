@@ -41,6 +41,9 @@ final class JinFreeze {
     /** 自动冻结流水：system_server 直接写，凚 用 root 读进诊断包。 */
     static final String OPS_PATH = "/data/system/jin_freeze_ops.log";
     private static final Object OPS_LOCK = new Object();
+    /** 统计事件流水：冻结/解冻事件逐条追加，供凚「统计事件」聚合。 */
+    private static final String STATS_PATH = "/data/system/jin_freeze_stats.log";
+    private static final Object STATS_LOCK = new Object();
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "jin-swipe-freeze");
@@ -100,6 +103,9 @@ final class JinFreeze {
                 }
                 if (status != 0) {
                     done++;
+                    if (status == 1) {
+                        appendStat(key, isRefreezeReason(reason) ? "refreeze" : "freeze", reason, "lsp");
+                    }
                     if (status == 1 && listener != null) {
                         try {
                             listener.onFrozen(instance);
@@ -130,7 +136,7 @@ final class JinFreeze {
                 }
                 boolean ok;
                 try {
-                    ok = unfreezeNow(instance.pkg, instance.userId);
+                    ok = unfreezeNow(instance.pkg, instance.userId, reason);
                 } catch (Throwable t) {
                     ok = false;
                 }
@@ -174,13 +180,17 @@ final class JinFreeze {
                     return;
                 }
             }
-            boolean ok;
+            int status = 0;
             try {
-                ok = freezeOne(pkg, userId);
+                status = freezeOneStatus(pkg, userId);
             } catch (Throwable t) {
-                ok = false;
+                status = 0;
             } finally {
                 IN_FLIGHT.remove(key);
+            }
+            boolean ok = status != 0;
+            if (status == 1) {
+                appendStat(key, isRefreezeReason(reason) ? "refreeze" : "freeze", reason, "lsp");
             }
             appendOps(reason, 1, ok ? 1 : 0, ok ? null : Collections.singletonList(key));
             if (ok) {
@@ -218,7 +228,9 @@ final class JinFreeze {
                 return;
             }
             boolean ok;
+            boolean wasFrozen = false;
             try {
+                wasFrozen = isHiddenNow(pkg, userId) || isFrozenNow(pkg, userId);
                 if (JinHookConfig.hiddenIntent(pkg, userId)) {
                     ok = setHidden(pkg, userId, true);
                     forceStop(pkg, userId);
@@ -240,6 +252,9 @@ final class JinFreeze {
                 IN_FLIGHT.remove(key);
             }
             appendOps(reason, 1, ok ? 1 : 0, ok ? null : Collections.singletonList(key));
+            if (ok && !wasFrozen) {
+                appendStat(key, isRefreezeReason(reason) ? "refreeze" : "freeze", reason, "lsp");
+            }
             if (ok) {
                 try {
                     LauncherCollapse.collapse(pkg, userId);
@@ -414,6 +429,68 @@ final class JinFreeze {
         }
     }
 
+    private static boolean isRefreezeReason(String reason) {
+        String r = reason == null ? "" : reason.toLowerCase(Locale.US);
+        return r.contains("refreeze") || r.contains("relay") || r.contains("shortcut");
+    }
+
+    /** 追加一条统计事件；滚动裁剪到约 160KB，失败不影响冻结主流程。 */
+    private static void appendStat(String key, String action, String trigger, String channel) {
+        if (key == null || key.isEmpty()) {
+            return;
+        }
+        synchronized (STATS_LOCK) {
+            try {
+                File f = new File(STATS_PATH);
+                if (f.length() > 256L * 1024L) {
+                    byte[] buf = new byte[(int) Math.min(f.length(), 200L * 1024L)];
+                    FileInputStream in = new FileInputStream(f);
+                    int off = 0;
+                    while (off < buf.length) {
+                        int n = in.read(buf, off, buf.length - off);
+                        if (n <= 0) {
+                            break;
+                        }
+                        off += n;
+                    }
+                    in.close();
+                    String text = new String(buf, 0, off, StandardCharsets.UTF_8);
+                    int cut = text.indexOf('\n');
+                    if (cut > 0) {
+                        text = text.substring(cut + 1);
+                    }
+                    FileOutputStream rw = new FileOutputStream(f, false);
+                    rw.write(text.getBytes(StandardCharsets.UTF_8));
+                    rw.close();
+                }
+                StringBuilder sb = new StringBuilder();
+                sb.append("{\"t\":").append(System.currentTimeMillis())
+                        .append(",\"k\":\"").append(jsonEscape(key))
+                        .append("\",\"a\":\"").append(jsonEscape(action == null ? "" : action))
+                        .append("\",\"tr\":\"").append(jsonEscape(trigger == null ? "" : trigger))
+                        .append("\",\"ch\":\"").append(jsonEscape(channel == null ? "" : channel))
+                        .append("\"}\n");
+                FileOutputStream out = new FileOutputStream(f, true);
+                out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+                out.close();
+                try {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.setReadable(true, false);
+                } catch (Throwable ignored) {
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static String jsonEscape(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", " ").replace("\r", " ");
+    }
+
     /** 追加一行自动冻结流水（批量时是汇总行），超过 48KB 时丢掉前半段。 */
     private static void appendOps(String reason, int total, int done, List<String> failed) {
         synchronized (OPS_LOCK) {
@@ -492,10 +569,16 @@ final class JinFreeze {
 
     /** 活体解冻（DoL）：同步把应用恢复成正常状态，供 startActivity Hook 在放行前调用。 */
     static boolean unfreezeNow(String pkg, int userId) {
+        return unfreezeNow(pkg, userId, "thaw");
+    }
+
+    static boolean unfreezeNow(String pkg, int userId, String reason) {
         if (pkg == null || pkg.isEmpty() || SELF_PKG.equals(pkg) || "android".equals(pkg)) {
             return false;
         }
+        boolean wasFrozen = false;
         try {
+            wasFrozen = isHiddenNow(pkg, userId) || isFrozenNow(pkg, userId);
             // 即停Lite 冻结的进程先解冻（幂等：没冻过也能安全调用）
             ProcessFreezer.thaw(pkg, userId);
             // 状态恢复：不管是停用、暂停还是隐藏，点开前都恢复成可用状态
@@ -529,6 +612,10 @@ final class JinFreeze {
                         break;
                     }
                 }
+            }
+            if (wasFrozen) {
+                String key = userId == 0 ? pkg : pkg + "@" + userId;
+                appendStat(key, "unfreeze", reason == null ? "thaw" : reason, "lsp");
             }
             return true;
         } catch (Throwable t) {

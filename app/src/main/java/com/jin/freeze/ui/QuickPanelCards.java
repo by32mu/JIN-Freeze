@@ -17,6 +17,7 @@ import com.jin.freeze.core.AppIconCache;
 import com.jin.freeze.core.PrivShell;
 import com.jin.freeze.core.ProcCpuInfo;
 import com.jin.freeze.core.ProcStatCpu;
+import com.jin.freeze.core.StatsStore;
 import com.jin.freeze.core.SystemProcNames;
 import com.jin.freeze.core.SystemUids;
 
@@ -532,6 +533,76 @@ public final class QuickPanelCards {
             }
             i = eol + 1;
         }
+    }
+
+    // ==================== 统计数据 ====================
+
+    /** 快面板·统计数据：今日冻结时长前 5 的应用；每打开一次面板读一次。 */
+    public static View stats(Context c, Runnable openAll) {
+        final LinearLayout list = contentBox(c);
+        startOnce(list, () -> sampleStats(c, list), 0);
+        return list;
+    }
+
+    private static void sampleStats(Context c, final LinearLayout list) {
+        if (list.getChildCount() == 0) {
+            list.addView(Ui.text(c, "读取中…", 10, Ui.TEXT_SECONDARY, false));
+        }
+        new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            final List<Row> rows = new ArrayList<>();
+            try {
+                StatsStore.Snapshot snap = StatsStore.load(c);
+                if (snap != null && snap.today != null) {
+                    int max = Math.min(5, snap.today.benefitTop.size());
+                    for (int i = 0; i < max; i++) {
+                        StatsStore.AppStat st = snap.today.benefitTop.get(i);
+                        AppRef ref = resolvePkg(c, StatsStore.packagePart(st.key));
+                        Row row = new Row();
+                        row.key = st.key;
+                        row.label = ref.label;
+                        row.icon = ref.icon;
+                        row.value = "压" + (st.freezeCount + st.refreezeCount)
+                                + "次/解" + st.unfreezeCount + "次";
+                        rows.add(row);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            android.app.Activity act = unwrap(c);
+            if (act == null) {
+                return;
+            }
+            act.runOnUiThread(() -> {
+                if (!list.isAttachedToWindow()) {
+                    return;
+                }
+                if (rows.isEmpty()) {
+                    list.removeAllViews();
+                    list.addView(Ui.text(c, "今日暂无统计数据", 10, Ui.TEXT_SECONDARY, false));
+                    return;
+                }
+                renderRows(c, list, rows);
+            });
+        }, "qp-stats").start();
+    }
+
+    private static AppRef resolvePkg(Context c, String pkg) {
+        AppRef ref = new AppRef();
+        ref.pkg = pkg == null ? "" : pkg;
+        if (!ref.pkg.isEmpty()) {
+            try {
+                ApplicationInfo ai = c.getPackageManager().getApplicationInfo(
+                        ref.pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES);
+                ref.label = c.getPackageManager().getApplicationLabel(ai).toString();
+                ref.icon = AppIconCache.load(c, ref.pkg, ai);
+            } catch (Exception ignored) {
+            }
+        }
+        if (ref.label == null || ref.label.isEmpty()) {
+            ref.label = ref.pkg.isEmpty() ? "未知应用" : ref.pkg;
+        }
+        return ref;
     }
 
     // ==================== 耗电审计 ====================

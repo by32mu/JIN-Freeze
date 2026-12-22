@@ -908,9 +908,7 @@ public class RunningAppsActivity extends JinPanelActivity {
             sb.append("系统 · ");
         }
         sb.append(e.procCount).append(" 个进程");
-        if (e.procCount == 1 && !e.procs.isEmpty()) {
-            sb.append(" · ").append(e.procs.get(0).name);
-        }
+        // 外面列表不显示具体进程名（单进程也不显示），详情弹窗里仍有进程明细
         return sb.toString();
     }
 
@@ -967,28 +965,71 @@ public class RunningAppsActivity extends JinPanelActivity {
             content.addView(head);
             List<Proc> rows = new ArrayList<>(e.procs);
             Collections.sort(rows, (a, b) -> Long.compare(b.rssKb, a.rssKb));
-            int max = Math.min(rows.size(), 12);
-            for (int i = 0; i < max; i++) {
-                Proc p = rows.get(i);
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), 0, Ui.dp(this, 4));
-                TextView n = Ui.text(this, p.name, 12, Ui.TEXT_PRIMARY, false);
-                n.setSingleLine(true);
-                n.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-                row.addView(n, new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                TextView v = Ui.text(this, mem(p.rssKb), 11, Ui.TEXT_SECONDARY, false);
-                row.addView(v);
-                content.addView(row);
-            }
-            if (rows.size() > max) {
-                TextView moreProcs = Ui.text(this, "还有 " + (rows.size() - max) + " 个进程未显示",
-                        11, Ui.TEXT_SECONDARY, false);
-                moreProcs.setPadding(Ui.dp(this, 6), 0, 0, 0);
-                content.addView(moreProcs);
-            }
+            final int step = 30;
+            LinearLayout procList = new LinearLayout(this);
+            procList.setOrientation(LinearLayout.VERTICAL);
+            android.widget.ScrollView procScroll = new android.widget.ScrollView(this);
+            procScroll.setVerticalScrollBarEnabled(false);
+            procScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            procScroll.setFillViewport(false);
+            procScroll.addView(procList, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            final int[] loaded = {0};
+            final Runnable[] loadMore = new Runnable[1];
+            loadMore[0] = () -> {
+                int end = Math.min(rows.size(), loaded[0] + step);
+                for (int i = loaded[0]; i < end; i++) {
+                    Proc p = rows.get(i);
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), 0, Ui.dp(this, 4));
+                    TextView n = Ui.text(this, p.name, 12, Ui.TEXT_PRIMARY, false);
+                    n.setSingleLine(true);
+                    n.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                    row.addView(n, new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    TextView v = Ui.text(this, mem(p.rssKb), 11, Ui.TEXT_SECONDARY, false);
+                    row.addView(v);
+                    procList.addView(row);
+                }
+                loaded[0] = end;
+            };
+            procScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
+                View child = procScroll.getChildAt(0);
+                if (child != null && loaded[0] < rows.size()
+                        && procScroll.getScrollY() + procScroll.getHeight()
+                        >= child.getHeight() - Ui.dp(this, 80)) {
+                    loadMore[0].run();
+                }
+            });
+            int visibleRows = Math.min(rows.size(), 6);
+            content.addView(procScroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 30 * visibleRows)));
+            loadMore[0].run();
+            // 进程明细自适应铺到底部「返回」栏上方：外层视口高度减去其余内容高度后，
+            // 剩余空间全给进程列表，列表内滚动看没显示的进程。
+            procScroll.post(() -> {
+                if (!(content.getParent() instanceof android.widget.ScrollView)) {
+                    return;
+                }
+                android.widget.ScrollView outer = (android.widget.ScrollView) content.getParent();
+                int outerH = outer.getHeight();
+                if (outerH <= 0) {
+                    return;
+                }
+                int listH = procScroll.getHeight();
+                int otherH = content.getHeight() - listH;
+                int target = Math.max(Ui.dp(this, 60),
+                        outerH - otherH - Ui.dp(this, 6));
+                target = Math.min(target, procList.getHeight());
+                if (target > 0 && target != listH) {
+                    LinearLayout.LayoutParams lp =
+                            (LinearLayout.LayoutParams) procScroll.getLayoutParams();
+                    lp.height = target;
+                    procScroll.setLayoutParams(lp);
+                }
+            });
         }
 
         // 底部只剩「返回」（用户口径 2026-12-11：放到最下面、用上一页的蓝色）；
