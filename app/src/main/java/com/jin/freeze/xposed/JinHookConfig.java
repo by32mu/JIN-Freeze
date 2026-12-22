@@ -100,6 +100,10 @@ public final class JinHookConfig {
         final boolean relayEnabled;
         /** 桥接例外：不参与免解中继的包名集合。 */
         final Set<String> relayExceptions;
+        /** 列表应用更新重新压制：由 RefreezeUpdateHook 在 system_server 原生执行。 */
+        final boolean refreezeOnUpdate;
+        /** 实例键 -> 上次压制时的 lastUpdateTime，用于判断是否发生了覆盖更新。 */
+        final Map<String, Long> refreezeSnapshot;
 
         /** 一条计划任务（与 App 侧 PlanStore 的 hookJson 字段一致）。 */
         public static final class PlanSched {
@@ -183,11 +187,15 @@ public final class JinHookConfig {
                  Map<String, List<String>> pairs,
                  boolean shortcutThaw, int shortcutRefreeze,
                  List<PlanSched> plans,
-                 boolean relayEnabled, Set<String> relayExceptions) {
+                 boolean relayEnabled, Set<String> relayExceptions,
+                 boolean refreezeOnUpdate, Map<String, Long> refreezeSnapshot) {
             this.plans = plans == null ? new ArrayList<PlanSched>() : plans;
             this.relayEnabled = relayEnabled;
             this.relayExceptions = relayExceptions == null
                     ? Collections.<String>emptySet() : relayExceptions;
+            this.refreezeOnUpdate = refreezeOnUpdate;
+            this.refreezeSnapshot = refreezeSnapshot == null
+                    ? Collections.<String, Long>emptyMap() : refreezeSnapshot;
             this.enabled = enabled;
             this.lockEnabled = lockEnabled;
             this.lockDelaySeconds = lockDelaySeconds;
@@ -800,6 +808,19 @@ public final class JinHookConfig {
         if (relayExceptions == null) {
             relayExceptions = new HashSet<>();
         }
+        boolean refreezeOnUpdate = root.optBoolean("refreeze_on_update", false);
+        Map<String, Long> refreezeSnapshot = new HashMap<>();
+        JSONObject refreezeObj = root.optJSONObject("refreeze_snapshot");
+        if (refreezeObj != null) {
+            java.util.Iterator<String> rit = refreezeObj.keys();
+            while (rit.hasNext()) {
+                String rk = rit.next();
+                long rv = refreezeObj.optLong(rk, 0L);
+                if (rv > 0) {
+                    refreezeSnapshot.put(rk, rv);
+                }
+            }
+        }
         return new Snapshot(enabled, lockEnabled, lockDelaySeconds,
                 lockUnfreeze, lockUnfreezeDelaySeconds,
                 Collections.unmodifiableSet(packages),
@@ -816,7 +837,8 @@ public final class JinHookConfig {
                 protectExtraMask,
                 root.optBoolean("launcher_show", false),
                 Collections.unmodifiableMap(pairs), shortcutThaw, shortcutRefreeze,
-                plans, relayEnabled, Collections.unmodifiableSet(relayExceptions));
+                plans, relayEnabled, Collections.unmodifiableSet(relayExceptions),
+                refreezeOnUpdate, Collections.unmodifiableMap(refreezeSnapshot));
     }
 
     /**

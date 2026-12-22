@@ -124,6 +124,34 @@ public final class RootFastDaemon {
         }
     }
 
+    private static void registerPackageUpdateReceiver(final Context context, final JinLiteService core) {
+        try {
+            BroadcastReceiver receiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent intent) {
+                    if (intent == null) {
+                        return;
+                    }
+                    String pkg = intent.getData() != null ? intent.getData().getSchemeSpecificPart() : null;
+                    if (pkg == null || pkg.isEmpty()) {
+                        return;
+                    }
+                    core.onPackageReplaced(context, pkg);
+                }
+            };
+            android.content.IntentFilter filter =
+                    new android.content.IntentFilter(Intent.ACTION_PACKAGE_REPLACED);
+            filter.addDataScheme("package");
+            if (Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                context.registerReceiver(receiver, filter);
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("JinFast", "更新广播监听注册失败: " + t);
+        }
+    }
+
     public static void main(String[] args) {
         if (Looper.getMainLooper() == null) {
             Looper.prepareMainLooper();
@@ -134,15 +162,27 @@ public final class RootFastDaemon {
             final Handler handler = new Handler(Looper.getMainLooper());
             final File reqFile = new File(context.getFilesDir(), "jin_fast_req");
             final File ackFile = new File(context.getFilesDir(), "jin_fast_ack");
+            final int[] tickCount = new int[]{0};
             Runnable tick = new Runnable() {
                 @Override
                 public void run() {
                     loadConfig(context, core);
                     handleFastRequest(core, reqFile, ackFile);
+                    try {
+                        core.pollChangedPackages(context);
+                    } catch (Throwable ignored) {
+                    }
                     writeStatus(core);
+                    if (++tickCount[0] % 15 == 0) {
+                        try {
+                            core.scanRefreezeUpdates(context);
+                        } catch (Throwable ignored) {
+                        }
+                    }
                     handler.postDelayed(this, 2000L);
                 }
             };
+            registerPackageUpdateReceiver(context, core);
             handler.post(tick);
             // 极速请求监听：凚把请求写到自己的 files 目录（应用可直接写，不用 su），
             // 守护用 FileObserver 立即醒来，在 root 进程内直接调 IPackageManager 解冻并回执。
@@ -286,6 +326,8 @@ public final class RootFastDaemon {
             core.syncShortcut(root.optBoolean("shortcutOn", false),
                     root.has("shortcutRefreeze")
                             ? root.optInt("shortcutRefreeze", 0) : 0);
+            core.syncRefreezeUpdate(root.optBoolean("refreezeOnUpdate", false),
+                    root.optJSONObject("refreezeSnapshot"));
         } catch (Throwable t) {
             android.util.Log.w("JinFast", "root daemon 读配置失败: " + t);
         }

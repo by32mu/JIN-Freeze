@@ -110,6 +110,7 @@ public final class SwipeFreeze {
     private static final String HEARTBEAT_PATH = "/data/system/jin_freeze_hb";
     /** 新版 system_server 模块（带 ScheduleHook）启动/刷新时写的能力心跳。 */
     private static final String SCHED_HEARTBEAT_PATH = "/data/system/jin_freeze_sched";
+    private static final String REFREEZE_UPDATE_HEARTBEAT_PATH = "/data/system/jin_freeze_refreeze";
     private static final String TAB_USER = "user";
     private static final String TAB_SYSTEM = "system";
 
@@ -843,6 +844,9 @@ public final class SwipeFreeze {
             root.put("tomb_sys", new JSONArray(tombSystem));
             // 计划任务（定时冻结/定时解冻）：LSPosed 通道由 system_server 里的 ScheduleHook 读取并排系统闹钟
             root.put("plans", PlanStore.hookJson(context));
+            // 列表应用更新重新压制：LSPosed 通道由 system_server 里的 RefreezeUpdateHook 原生处理
+            root.put("refreeze_on_update", PackageUpdateReceiver.isEnabled(context));
+            root.put("refreeze_snapshot", PackageUpdateReceiver.snapshotJson(context));
         } catch (Exception ignored) {
         }
         return root.toString();
@@ -1015,6 +1019,29 @@ public final class SwipeFreeze {
             return false;
         }
         PrivShell.Result r = PrivShell.exec("cat " + SCHED_HEARTBEAT_PATH + " 2>/dev/null", 6);
+        if (r.out == null || r.out.trim().isEmpty()) {
+            return false;
+        }
+        String[] parts = r.out.trim().split("\\s+");
+        try {
+            long written = Long.parseLong(parts[parts.length - 1]);
+            long bootAt = System.currentTimeMillis() - SystemClock.elapsedRealtime();
+            return written >= bootAt - 120_000L;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * system_server 里的模块是否带「列表应用更新重新压制」原生 hook 能力。
+     * 由 RefreezeUpdateHook 安装时写心跳；没有心跳说明当前开机还是旧模块，App 侧继续兜底。
+     */
+    public static boolean refreezeUpdateActive() {
+        if (!hasRoot()) {
+            return false;
+        }
+        PrivShell.Result r = PrivShell.exec(
+                "cat " + REFREEZE_UPDATE_HEARTBEAT_PATH + " 2>/dev/null", 6);
         if (r.out == null || r.out.trim().isEmpty()) {
             return false;
         }

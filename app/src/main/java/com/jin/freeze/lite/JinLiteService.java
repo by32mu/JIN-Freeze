@@ -126,6 +126,11 @@ public class JinLiteService extends IJinLite.Stub {
     };
     /** 隐藏应用实例键（保留配置字段；冻结与隐藏互不影响，不参与冻结过滤）。 */
     private volatile Set<String> hiddenPkgs = Collections.emptySet();
+    /** 列表应用更新重新压制（RootFlash 守护通道）：快照 key -> 上次 lastUpdateTime。 */
+    private volatile boolean refreezeUpdateEnabled;
+    private volatile Map<String, Long> refreezeUpdateSnapshot = Collections.emptyMap();
+    private final Set<String> refreezeUpdateHandled = Collections.synchronizedSet(new HashSet<>());
+    private volatile int refreezeChangedSeq = -1;
     /** 冻结保护：充电中 / 有通知 / 正在前台时跳过本次冻结。 */
     private volatile boolean protectCharging;
     private volatile boolean protectNotify;
@@ -1269,6 +1274,7 @@ public class JinLiteService extends IJinLite.Stub {
                 + ";fg=" + fgKey + ";lastReal=" + lastRealKey
                 + ";fgProtect=" + protectForeground
                 + ";pairs=" + companionPairs.size()
+                + ";refreeze=" + (refreezeUpdateEnabled ? "1" : "0")
                 + ";last=" + lastEvent;
     }
 
@@ -2449,6 +2455,171 @@ public class JinLiteService extends IJinLite.Stub {
             }
             lastEvent = "screen_on:unfreeze=" + okN + "/" + keys.size();
         });
+    }
+
+    // ---------------- 列表应用更新重新压制（RootFlash 守护通道） ----------------
+
+    /** 同步更新重新压制快照（来自凚写入的 config.json）。 */
+    public void syncRefreezeUpdate(boolean enabled, org.json.JSONObject snapshotObj) {
+        Map<String, Long> map = new HashMap<>();
+        if (snapshotObj != null) {
+            try {
+                java.util.Iterator<String> it = snapshotObj.keys();
+                while (it.hasNext()) {
+                    String key = it.next();
+                    long time = snapshotObj.optLong(key, 0L);
+                    if (time > 0L) {
+                        map.put(key, time);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        this.refreezeUpdateSnapshot = map;
+        boolean was = this.refreezeUpdateEnabled;
+        this.refreezeUpdateEnabled = enabled;
+        if (!enabled) {
+            this.refreezeChangedSeq = -1;
+            this.refreezeUpdateHandled.clear();
+        } else if (!was) {
+            this.refreezeChangedSeq = -1;
+        }
+        if (enabled) {
+            lastEvent = "config:refreeze=" + map.size();
+        }
+    }
+
+    /**
+     * 每 2 秒轻量轮询系统变更序号（PackageManager.getChangedPackages，单次 binder 调用），
+     * 比动态广播更可靠：应用更新/重装后能立刻命中快照并补压。
+     */
+    public void pollChangedPackages(final Context context) {
+        if (!refreezeUpdateEnabled || context == null) {
+            return;
+        }
+        final int seq = refreezeChangedSeq;
+        io.execute(() -> {
+            try {
+                if (android.os.Build.VERSION.SDK_INT < 26) {
+                    return;
+                }
+                android.content.pm.ChangedPackages cp =
+                        context.getPackageManager().getChangedPackages(seq < 0 ? 0 : seq);
+                if (cp == null) {
+                    return;
+                }
+                int newSeq = cp.getSequenceNumber();
+                if (seq < 0) {
+                    refreezeChangedSeq = newSeq;
+                    return;
+                }
+                if (newSeq <= seq) {
+                    return;
+                }
+                refreezeChangedSeq = newSeq;
+                java.util.List<String> names = cp.getPackageNames();
+                if (names == null || names.isEmpty()) {
+                    return;
+                }
+                Set<String> nameSet = new HashSet<>(names);
+                for (String key : new HashSet<>(refreezeUpdateSnapshot.keySet())) {
+                    if (nameSet.contains(packagePart(key))) {
+                        handleRefreezeUpdateKey(context, key);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    /** 收到系统 ACTION_PACKAGE_REPLACED 后，只处理快照里确实被压制且更新时间变化的实例。 */
+    public void onPackageReplaced(final Context context, final String pkg) {
+        if (!refreezeUpdateEnabled || context == null || pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        final Map<String, Long> snap = refreezeUpdateSnapshot;
+        if (snap.isEmpty()) {
+            return;
+        }
+        io.execute(() -> {
+            for (String key : new HashSet<>(snap.keySet())) {
+                if (pkg.equals(packagePart(key))) {
+                    handleRefreezeUpdateKey(context, key);
+                }
+            }
+        });
+    }
+
+    /** 兜底扫描：动态广播在个别机型收不到时，每 30 秒比对一次快照更新时间。 */
+    public void scanRefreezeUpdates(final Context context) {
+        if (!refreezeUpdateEnabled || context == null) {
+            return;
+        }
+        final Map<String, Long> snap = refreezeUpdateSnapshot;
+        if (snap.isEmpty()) {
+            return;
+        }
+        io.execute(() -> {
+            for (String key : new HashSet<>(snap.keySet())) {
+                handleRefreezeUpdateKey(context, key);
+            }
+        });
+    }
+
+    private void handleRefreezeUpdateKey(Context context, String key) {
+        if (!refreezeUpdateEnabled) {
+            return;
+        }
+        Long saved = refreezeUpdateSnapshot.get(key);
+        if (saved == null) {
+            return;
+        }
+        String pkg = packagePart(key);
+        if (pkg.isEmpty() || SELF_PKG.equals(pkg)) {
+            return;
+        }
+        int userId = userId(key);
+        if (whitelist.contains(pkg) || whitelist.contains(key)) {
+            return;
+        }
+        long now = packageUpdateTime(context, pkg, userId);
+        if (now <= 0L || now == saved) {
+            return;
+        }
+        String mark = key + "#" + now;
+        if (!refreezeUpdateHandled.add(mark)) {
+            return;
+        }
+        try {
+            if (alreadyFrozen(pkg, userId)) {
+                return;
+            }
+            boolean suspend = useSuspend && userId == 0;
+            boolean ok = suspend ? setSuspended(pkg, userId, true)
+                    : setEnabled(pkg, userId, false);
+            forceStop(pkg, userId);
+            lastEvent = "refreeze_update:" + key + (ok ? " ok" : " fail");
+        } catch (Throwable t) {
+            lastEvent = "refreeze_update_err:" + key + ":" + t;
+        }
+    }
+
+    private long packageUpdateTime(Context base, String pkg, int userId) {
+        try {
+            Context ctx = base;
+            if (userId > 0) {
+                try {
+                    Class<?> uhCls = Class.forName("android.os.UserHandle");
+                    Object uh = uhCls.getMethod("of", int.class).invoke(null, userId);
+                    Method m = Context.class.getMethod("createContextAsUser", uhCls, int.class);
+                    ctx = (Context) m.invoke(base, uh, 0);
+                } catch (Throwable ignored) {
+                }
+            }
+            return ctx.getPackageManager().getPackageInfo(pkg, 0).lastUpdateTime;
+        } catch (Throwable t) {
+            return -1L;
+        }
     }
 
     // ---------------- 冻结执行（直接 Binder，不 fork pm） ----------------

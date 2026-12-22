@@ -71,6 +71,7 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
             on = false; // Dhizuku 下禁止开启
         }
         prefs(app).edit().putBoolean(KEY_ENABLED, on).apply();
+        com.jin.freeze.core.SwipeFreeze.syncAsync(app);
         if (on) {
             registerReceiverIfNeeded(app);
             scheduleJob(app);
@@ -184,6 +185,7 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
             if (!cur.equals(next)) {
                 saveSnapshotLocked(app, next);
                 sMutationSeq++;
+                com.jin.freeze.core.SwipeFreeze.syncAsync(app);
             }
         }
     }
@@ -214,6 +216,7 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
                 m.put(key, t);
                 saveSnapshotLocked(c, m);
                 sMutationSeq++;
+                com.jin.freeze.core.SwipeFreeze.syncAsync(c);
             }
         }
     }
@@ -227,6 +230,7 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
             if (m.remove(key) != null) {
                 saveSnapshotLocked(c, m);
                 sMutationSeq++;
+                com.jin.freeze.core.SwipeFreeze.syncAsync(c);
             }
         }
     }
@@ -260,6 +264,22 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
         synchronized (SNAPSHOT_LOCK) {
             return snapshotLocked(c);
         }
+    }
+
+    /** 给 LSPosed system_server hook 的配置快照：实例键 -> 上次压制时的 lastUpdateTime。 */
+    public static JSONObject snapshotJson(Context c) {
+        JSONObject o = new JSONObject();
+        if (c == null) {
+            return o;
+        }
+        Map<String, Long> m = snapshotCopy(c);
+        for (Map.Entry<String, Long> e : m.entrySet()) {
+            try {
+                o.put(e.getKey(), e.getValue());
+            } catch (Throwable ignored) {
+            }
+        }
+        return o;
     }
 
     private static void saveSnapshotLocked(Context c, Map<String, Long> map) {
@@ -375,6 +395,12 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
         Set<String> whitelist = Whitelist.enabled(c) ? Whitelist.keys(c) : new HashSet<>();
         if (isBlocked(c)) {
             return false; // Dhizuku 下禁止重新压制
+        }
+        if (com.jin.freeze.core.SwipeFreeze.refreezeUpdateActive()) {
+            return false; // LSPosed system_server hook 已在原生处理，不再走 shell 补压
+        }
+        if (com.jin.freeze.core.RootFastLite.rootFlashDaemonRefreezeActive(c)) {
+            return false; // RootFlash 守护进程已接管更新监听与补压
         }
         boolean globalPause = prefs(c).getBoolean(KEY_KEEP_LAUNCHER_ICON, false);
         Map<String, Long> updates = new HashMap<>();

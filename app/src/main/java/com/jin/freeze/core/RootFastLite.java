@@ -183,11 +183,28 @@ public final class RootFastLite {
             }
             boolean rootPlans = hasPlans && !lspOwnsPlans;
             root.put("plans", rootPlans ? PlanStore.liteJson(app) : new JSONArray());
+            // 列表应用更新重新压制：RootFlash 特权区块开启时由本守护监听更新并补压；
+            // LSPosed 原生 hook 已接管或当前走 Shizuku 通道时不下发给 Root 守护，避免重复。
+            boolean refreezeOn = PackageUpdateReceiver.isEnabled(app);
+            String authMode = AuthMode.get(app);
+            boolean rootFlashSection = AuthMode.ROOT_FAST.equals(authMode)
+                    || (AuthMode.AUTO.equals(authMode) && PrivShell.peek() == PrivShell.Mode.ROOT);
+            boolean lspOwnsRefreeze = false;
+            if (refreezeOn && rootFlashSection) {
+                try {
+                    lspOwnsRefreeze = SwipeFreeze.refreezeUpdateActive();
+                } catch (Throwable ignored) {
+                }
+            }
+            boolean daemonRefreeze = refreezeOn && rootFlashSection && !lspOwnsRefreeze;
+            root.put("refreezeOnUpdate", daemonRefreeze);
+            root.put("refreezeSnapshot", PackageUpdateReceiver.snapshotJson(app));
             String b64 = android.util.Base64.encodeToString(
                     root.toString().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
-            // 只要还有任一 RootFlash 功能开着（计划任务 / 划卡 / 锁屏 / 回后台 / 免解中转），守护就必须常驻：
+            // 只要还有任一 RootFlash 功能开着（计划任务 / 划卡 / 锁屏 / 回后台 / 免解中转 / 更新重新压制），守护就必须常驻：
             // 划卡、锁屏、回后台、免解中转不依赖计划任务，不能因为「没有启用的计划」就把守护停掉。
             boolean needDaemon = rootPlans || swipeOn || lockOn || bgOn || relayOn
+                    || daemonRefreeze
                     || SwipeFreeze.liteShortcutThawEnabled(app) || foregroundKeepAlive;
             if (!needDaemon) {
                 if (!sDaemonStopped) {
@@ -334,6 +351,26 @@ public final class RootFastLite {
             return versionCode(app) * 1000 + (int) (stamp % 1000);
         } catch (Throwable t) {
             return versionCode(app);
+        }
+    }
+
+    /** RootFlash 守护是否已接管更新重新压制（status 带 refreeze=1）。 */
+    public static boolean rootFlashDaemonRefreezeActive(Context app) {
+        if (app == null) {
+            return false;
+        }
+        try {
+            String mode = AuthMode.get(app);
+            boolean section = AuthMode.ROOT_FAST.equals(mode)
+                    || (AuthMode.AUTO.equals(mode) && PrivShell.peek() == PrivShell.Mode.ROOT);
+            if (!section) {
+                return false;
+            }
+            PrivShell.Result r = PrivShell.exec("cat " + DIR + "/status.txt", 4);
+            return r != null && r.code == 0 && r.out != null
+                    && r.out.contains(";refreeze=1");
+        } catch (Throwable t) {
+            return false;
         }
     }
 

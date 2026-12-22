@@ -145,6 +145,15 @@ final class JinFreeze {
     }
 
     static void freeze(String pkg, String reason, int userId) {
+        enqueueFreeze(pkg, reason, userId, true);
+    }
+
+    /** 不经过冻结保护判断的强制冻结：列表应用更新后重新压制按原状态补压，不能被充电/通知/前台保护跳过。 */
+    static void freezeNoProtect(String pkg, String reason, int userId) {
+        enqueueFreeze(pkg, reason, userId, false);
+    }
+
+    private static void enqueueFreeze(String pkg, String reason, int userId, boolean useProtect) {
         if (pkg == null || pkg.isEmpty()) {
             return;
         }
@@ -156,12 +165,14 @@ final class JinFreeze {
             return;
         }
         EXECUTOR.execute(() -> {
-            ProtectGate.Prep prep = ProtectGate.prepare(reason);
-            String protect = ProtectGate.skipReason(pkg, userId, prep);
-            if (protect != null) {
-                IN_FLIGHT.remove(key);
-                appendOps(reason + "（保护跳过：" + protect + "）", 1, 0, null);
-                return;
+            if (useProtect) {
+                ProtectGate.Prep prep = ProtectGate.prepare(reason);
+                String protect = ProtectGate.skipReason(pkg, userId, prep);
+                if (protect != null) {
+                    IN_FLIGHT.remove(key);
+                    appendOps(reason + "（保护跳过：" + protect + "）", 1, 0, null);
+                    return;
+                }
             }
             boolean ok;
             try {
