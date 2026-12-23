@@ -204,7 +204,7 @@ public class AppDetailActivity extends JinPanelActivity {
     private String launchComponent(PackageInfo pi) {
         // 停用/暂停的应用 getLaunchIntentForPackage 会返回 null，补一次带停用位的查询
         try {
-            Intent it = getPackageManager().getLaunchIntentForPackage(pkg);
+            Intent it = com.jin.freeze.core.LaunchTarget.appLaunchIntent(this, pkg);
             if (it != null && it.getComponent() != null) {
                 return it.getComponent().flattenToShortString();
             }

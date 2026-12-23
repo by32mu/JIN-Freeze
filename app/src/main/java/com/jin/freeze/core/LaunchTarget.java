@@ -104,6 +104,55 @@ public final class LaunchTarget {
     private LaunchTarget() {
     }
 
+    /**
+     * 解析目标应用的桌面启动 Intent：固定按 ACTION_MAIN + CATEGORY_LAUNCHER 找入口。
+     *
+     * 不能直接用 PackageManager.getLaunchIntentForPackage()：它先查 CATEGORY_INFO，查不到
+     * 才查 CATEGORY_LAUNCHER。美团等应用把 MAIN+INFO 声明在带 excludeFromRecents 的
+     * Activity（如 OrderInfoActivity）上，用它启动会把任务根打上「不进最近任务」，主界面
+     * 任务继承该标记后最近任务卡片一直消失。
+     */
+    public static Intent appLaunchIntent(Context c, String pkg) {
+        if (c == null || pkg == null || pkg.isEmpty()) {
+            return null;
+        }
+        PackageManager pm = c.getPackageManager();
+        try {
+            Intent probe = new Intent(Intent.ACTION_MAIN);
+            probe.addCategory(Intent.CATEGORY_LAUNCHER);
+            probe.setPackage(pkg);
+            java.util.List<android.content.pm.ResolveInfo> list =
+                    pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY);
+            if (list == null || list.isEmpty()) {
+                list = pm.queryIntentActivities(probe, 0);
+            }
+            if (list != null) {
+                for (android.content.pm.ResolveInfo ri : list) {
+                    if (ri == null || ri.activityInfo == null) {
+                        continue;
+                    }
+                    if (!pkg.equals(ri.activityInfo.packageName)) {
+                        continue;
+                    }
+                    Intent out = new Intent(probe);
+                    out.setClassName(ri.activityInfo.packageName, ri.activityInfo.name);
+                    out.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                    return out;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Intent fallback = pm.getLaunchIntentForPackage(pkg);
+            if (fallback != null && fallback.getComponent() != null) {
+                return fallback;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     // ==================== 存储 ====================
 
     private static SharedPreferences prefs(Context c) {

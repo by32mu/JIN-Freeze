@@ -340,7 +340,7 @@ public class QuickLaunchActivity extends Activity {
         boolean blocked = disabled || suspended;
         boolean clone = LaunchTarget.hasClone(this, pkg);
         if (!blocked && !clone) {
-            Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+            Intent launch = LaunchTarget.appLaunchIntent(this, pkg);
             if (launch == null) {
                 toast("该应用没有可启动的界面");
             } else {
@@ -353,7 +353,7 @@ public class QuickLaunchActivity extends Activity {
         if (blocked) {
             boolean ok = thawMainSync(pkg, disabled, suspended);
             if (!clone) {
-                Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+                Intent launch = LaunchTarget.appLaunchIntent(this, pkg);
                 if (launch == null) {
                     toast("该应用没有可启动的界面");
                 } else if (!ok) {
@@ -366,7 +366,7 @@ public class QuickLaunchActivity extends Activity {
                 return;
             }
             if (ok && !com.jin.freeze.core.AuthMode.isDhizuku(this)) {
-                Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+                Intent launch = LaunchTarget.appLaunchIntent(this, pkg);
                 if (launch != null && shellStartMain(pkg, launch)) {
                     thawCompanions(pkg);
                     notifyLiteShortcut(pkg, true);
@@ -386,7 +386,7 @@ public class QuickLaunchActivity extends Activity {
                     SystemClock.sleep(120);
                 }
             }
-            final Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+            final Intent launch = LaunchTarget.appLaunchIntent(this, pkg);
             final boolean hasCloneNow = LaunchTarget.hasClone(this, pkg);
             boolean started = false;
             // 这个包在 999 有双开时，直接 startActivity 会被 HyperOS 弹「主应用/双开」选择框：
@@ -481,7 +481,7 @@ public class QuickLaunchActivity extends Activity {
         if (out.contains("/")) {
             return out;
         }
-        Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+        Intent i = LaunchTarget.appLaunchIntent(this, pkg);
         return i == null || i.getComponent() == null ? null
                 : i.getComponent().flattenToShortString();
     }

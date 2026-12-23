@@ -273,6 +273,15 @@ final class QueryShield {
         final boolean appendOnly = !isEmptyResult(result);
         Intent intent = firstIntent(args);
         boolean launcherScan = isLauncherScan(intent);
+        // getLaunchIntentForPackage 第一轮固定查 MAIN+INFO，查不到才退 MAIN+LAUNCHER。
+        // 名单内停用应用的 INFO 入口可能带 excludeFromRecents（如美团 OrderInfoActivity），
+        // 把停用 INFO 入口补回去会被当成桌面入口启动，任务根被标记不进最近任务。
+        // 跳过 INFO 查询，让调用方按正常流程退到 LAUNCHER 查询。
+        if (intent != null && intent.hasCategory(Intent.CATEGORY_INFO)
+                && !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            nSkipNotLauncher++;
+            return result;
+        }
         boolean linkOn = JinHookConfig.linkThawEnabled();
         // getLaunchIntentForPackage 等按包定向查 LAUNCHER 入口：不是桌面全量扫描，
         // 网页免解链开启时允许补回目标冻结包；桌面扫描仍只受「在桌面显示」控制。
@@ -499,6 +508,11 @@ final class QueryShield {
                 return null;
             }
             if (intent == null) {
+                return null;
+            }
+            if (intent.hasCategory(Intent.CATEGORY_INFO)
+                    && !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+                nResolveNull++;
                 return null;
             }
             nResolveNull++;

@@ -3021,7 +3021,7 @@ public class AppFreezeActivity extends BaseActivity {
             }
             return;
         }
-        Intent i = getPackageManager().getLaunchIntentForPackage(a.pkg);
+        Intent i = LaunchTarget.appLaunchIntent(this, a.pkg);
         if (i == null) {
             JinToast.show(this, "该应用没有可启动的界面");
             return;
@@ -3063,7 +3063,7 @@ public class AppFreezeActivity extends BaseActivity {
         if (out.contains("/")) {
             return out;
         }
-        Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+        Intent i = LaunchTarget.appLaunchIntent(this, pkg);
         if (i != null && i.getComponent() != null) {
             return i.getComponent().flattenToShortString();
         }

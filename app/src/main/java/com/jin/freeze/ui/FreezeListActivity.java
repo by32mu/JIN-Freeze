@@ -18615,7 +18615,7 @@ public class FreezeListActivity extends BaseActivity {
                 recordUnfrozenRecent(it);
                 if (!launched) {
                     // 系统侧两条路都失败：最后按本进程 Intent 兜底，仍拿不到才提示
-                    Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+                    Intent i = LaunchTarget.appLaunchIntent(this, pkg);
                     if (i != null) {
                         startActivity(i);
                     } else {
@@ -41081,7 +41081,7 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 按包名打开对应应用（Shizuku / Dhizuku 自身）。 */
     private void openPackage(String pkg) {
-        Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+        Intent i = LaunchTarget.appLaunchIntent(this, pkg);
         if (i != null) {
             startActivity(i);
         } else {
@@ -42263,7 +42263,7 @@ public class FreezeListActivity extends BaseActivity {
         if (it.userId == 0) {
             Intent probe;
             try {
-                probe = getPackageManager().getLaunchIntentForPackage(name);
+                probe = LaunchTarget.appLaunchIntent(this, name);
             } catch (Throwable t) {
                 probe = null;
             }
@@ -42546,7 +42546,9 @@ public class FreezeListActivity extends BaseActivity {
             }
             return;
         }
-        Intent i = getPackageManager().getLaunchIntentForPackage(name);
+        // 固定用 MAIN+LAUNCHER 解析：getLaunchIntentForPackage 会先取 MAIN+INFO，
+        // 美团等把 INFO 入口声明成 excludeFromRecents，从列表打开会把任务从最近任务排除。
+        Intent i = LaunchTarget.appLaunchIntent(this, name);
         if (i == null) {
             toast("该应用没有可启动的界面");
             return;
@@ -42604,7 +42606,7 @@ public class FreezeListActivity extends BaseActivity {
             return out;
         }
         // 兜底：主用户可用时直接拿系统给的启动组件
-        Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+        Intent i = LaunchTarget.appLaunchIntent(this, pkg);
         if (i != null && i.getComponent() != null) {
             return i.getComponent().flattenToShortString();
         }
