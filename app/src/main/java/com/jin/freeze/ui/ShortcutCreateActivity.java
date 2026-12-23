@@ -45,6 +45,7 @@ public class ShortcutCreateActivity extends JinPanelActivity {
 
     public static final String EXTRA_PKG = "pkg";
     public static final String EXTRA_LABEL = "label";
+    public static final String EXTRA_USER = "user";
 
     /** 一个可建快捷方式的页面。 */
     private static final class Page {
@@ -53,10 +54,13 @@ public class ShortcutCreateActivity extends JinPanelActivity {
         String label;
         boolean exported;
         Drawable icon;
+        int user;
     }
 
     private String pkg = "";
     private String appLabel = "";
+    /** 0=主应用，999 等=双开/分身；决定快捷方式登记与启动的用户。 */
+    private int userId;
     private LinearLayout listBox;
     private boolean loading;
     /** 当前展开动作区的那一行（keyOf）；空串表示都收起。 */
@@ -89,8 +93,17 @@ public class ShortcutCreateActivity extends JinPanelActivity {
 
         pkg = getIntent() == null ? "" : getIntent().getStringExtra(EXTRA_PKG);
         appLabel = getIntent() == null ? "" : getIntent().getStringExtra(EXTRA_LABEL);
+        userId = getIntent() == null ? 0 : Math.max(0, getIntent().getIntExtra(EXTRA_USER, 0));
         if (pkg == null) {
             pkg = "";
+        }
+        int at = pkg.lastIndexOf('@');
+        if (at > 0) {
+            try {
+                userId = Integer.parseInt(pkg.substring(at + 1));
+            } catch (Exception ignored) {
+            }
+            pkg = pkg.substring(0, at);
         }
         if (appLabel == null || appLabel.trim().isEmpty()) {
             appLabel = LaunchTarget.appName(this, pkg);
@@ -322,7 +335,8 @@ public class ShortcutCreateActivity extends JinPanelActivity {
         PackageInfo pi;
         try {
             pi = pm.getPackageInfo(pkg,
-                    PackageManager.GET_ACTIVITIES | PackageManager.MATCH_DISABLED_COMPONENTS);
+                    PackageManager.GET_ACTIVITIES | PackageManager.MATCH_DISABLED_COMPONENTS
+                            | PackageManager.MATCH_UNINSTALLED_PACKAGES);
         } catch (Exception e) {
             return out;
         }
@@ -341,6 +355,7 @@ public class ShortcutCreateActivity extends JinPanelActivity {
             p.pkg = pkg;
             p.cls = ai.name;
             p.exported = ai.exported;
+            p.user = userId;
             CharSequence l = null;
             try {
                 l = ai.loadLabel(pm);
@@ -413,7 +428,7 @@ public class ShortcutCreateActivity extends JinPanelActivity {
 
     /** 展开状态用「包名 + 类名」当键，列表重排也不会串行。 */
     private static String keyOf(Page p) {
-        return p.pkg + "/" + p.cls;
+        return p.pkg + "/" + p.cls + (p.user == 0 ? "" : "@" + p.user);
     }
 
     private View pageRow(final Page p, java.util.Set<String> pinned) {
@@ -450,7 +465,7 @@ public class ShortcutCreateActivity extends JinPanelActivity {
         row.addView(left, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        ShortcutStore.Rec rec = ShortcutStore.find(this, p.pkg, p.cls);
+        ShortcutStore.Rec rec = ShortcutStore.find(this, p.pkg, p.cls, p.user);
         boolean onDesktop = rec != null && pinned.contains(rec.id);
         int tileSlot = TileStore.slotOf(this, p.pkg, p.cls);
         String tailText = "";
@@ -490,7 +505,7 @@ public class ShortcutCreateActivity extends JinPanelActivity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(Ui.dp(this, 44), 0, 0, Ui.dp(this, 4));
 
-        ShortcutStore.Rec rec = ShortcutStore.find(this, p.pkg, p.cls);
+        ShortcutStore.Rec rec = ShortcutStore.find(this, p.pkg, p.cls, p.user);
         boolean onDesktop = rec != null && pinned.contains(rec.id);
         int tileSlot = TileStore.slotOf(this, p.pkg, p.cls);
 
@@ -537,7 +552,7 @@ public class ShortcutCreateActivity extends JinPanelActivity {
             LaunchTarget.setRootForce(this, true);
         }
         String key = LaunchTarget.stableLaunchKey(this,
-                LaunchTarget.Target.page(p.pkg, p.cls, ""));
+                LaunchTarget.Target.page(p.pkg, p.cls, "", p.user));
         if (key.isEmpty()) {
             JinToast.show(this, "目标已不存在");
             return;
@@ -552,7 +567,7 @@ public class ShortcutCreateActivity extends JinPanelActivity {
     private void addTile(Page p, String name, String iconPath, int wantedSlot) {
         String tileName = name == null || name.isEmpty()
                 ? LaunchTarget.displayName(this, p.pkg, p.cls) : name;
-        String key = LaunchTarget.newLaunchKey(this, LaunchTarget.Target.page(p.pkg, p.cls, ""));
+        String key = LaunchTarget.newLaunchKey(this, LaunchTarget.Target.page(p.pkg, p.cls, "", p.user));
         // 用户挑了第几格就绑第几格（那格上有别的东西就替换掉）；没挑（0）退回「第一个空位」
         int slot = wantedSlot > 0
                 ? TileStore.bindForce(this, wantedSlot, key, tileName, p.pkg, p.cls, iconPath)
@@ -627,7 +642,7 @@ public class ShortcutCreateActivity extends JinPanelActivity {
 
     /** 减桌面图标：置灰停用，记录留着 —— 之后点「添加到桌面」能原地复原。 */
     private void removeDesktop(Page p) {
-        ShortcutStore.Rec rec = ShortcutStore.find(this, p.pkg, p.cls);
+        ShortcutStore.Rec rec = ShortcutStore.find(this, p.pkg, p.cls, p.user);
         if (rec == null) {
             return;
         }
@@ -647,18 +662,18 @@ public class ShortcutCreateActivity extends JinPanelActivity {
 
     /** 真正创建：key 描述目标，shortcutId 按页面稳定生成，重复创建覆盖同一个图标。 */
     private void create(Page p, String name, String iconPath) {
-        ShortcutStore.Rec old = ShortcutStore.find(this, p.pkg, p.cls);
+        ShortcutStore.Rec old = ShortcutStore.find(this, p.pkg, p.cls, p.user);
         String key = old == null || old.key.isEmpty()
                 ? LaunchTarget.newLaunchKey(this,
-                LaunchTarget.Target.page(p.pkg, p.cls, ""))
+                LaunchTarget.Target.page(p.pkg, p.cls, "", p.user))
                 : old.key;
-        String id = shortcutId(p.pkg, p.cls);
+        String id = shortcutId(p.pkg, p.cls, p.user);
         // 这个 ID 可能还留在系统里（在「快捷方式列表」停用过、或旧版本把记录删了但图标
         // 还灰在桌面上）：enableShortcuts 能原地复原，直接再发固定请求会撞上同一个 ID
         if (ShortcutPin.restorePinned(this, id)
                 && ShortcutStore.pinnedIds(this).contains(id)) {
             ShortcutStore.add(this, new ShortcutStore.Rec(id, key, name,
-                    p.pkg, p.cls, System.currentTimeMillis(), iconPath));
+                    p.pkg, p.cls, System.currentTimeMillis(), iconPath, p.user));
             JinToast.show(this, "已恢复到桌面");
             listBox.postDelayed(this::render, 600);
             return;
@@ -669,14 +684,15 @@ public class ShortcutCreateActivity extends JinPanelActivity {
         }
         ShortcutPin.pinTarget(this, p.pkg, key, id, name, p.icon, iconPath);
         ShortcutStore.add(this, new ShortcutStore.Rec(id, key, name,
-                p.pkg, p.cls, System.currentTimeMillis(), iconPath));
+                p.pkg, p.cls, System.currentTimeMillis(), iconPath, p.user));
         JinToast.show(this, "已创建「" + name + "」的快捷方式");
         listBox.postDelayed(this::render, 1200);
     }
 
-    /** 同一页面永远是同一个 ID（系统要求只含字母数字下划线）。 */
-    private static String shortcutId(String pkg, String cls) {
-        return "pg_" + Integer.toHexString((pkg + "/" + cls).hashCode());
+    /** 同一用户下的同一页面永远是同一个 ID（主用户沿用旧 ID，分身加 _u 后缀避免互相覆盖）。 */
+    private static String shortcutId(String pkg, String cls, int userId) {
+        String base = "pg_" + Integer.toHexString((pkg + "/" + cls).hashCode());
+        return userId == 0 ? base : base + "_u" + userId;
     }
 
     @Override

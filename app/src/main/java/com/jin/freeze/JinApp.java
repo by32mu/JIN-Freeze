@@ -54,38 +54,67 @@ public class JinApp extends Application {
         // 免解中继可能作为进程首个入口被系统拉起：先让 ShizukuGate 拿到 Context，
         // 否则 authorized() 会因 appCtx==null 误判未授权，Shizuku 通道直接退化。
         ShizukuGate.installed(this);
-        // 与第三方 Shizuku 兼容管理器（如 Stellar）对齐：主动向本应用的 ShizukuProvider
-        // 请求一次 Binder，确保服务端下发的 Binder 已在进程内完成注册。
-        try {
-            rikka.shizuku.ShizukuProvider.requestBinderForNonProviderProcess(this);
-        } catch (Throwable ignored) {
+        // Shizuku 模式必须同步把 Binder 注册好，快捷方式解冻要靠它；
+        // root / Dhizuku 模式不在快捷方式热路径上，丢后台做，避免冷启动白白多等 30~50ms。
+        String authPref = AuthMode.get();
+        final boolean shizukuHot = AuthMode.SHIZUKU.equals(authPref) || AuthMode.AUTO.equals(authPref);
+        if (shizukuHot) {
+            // 与第三方 Shizuku 兼容管理器（如 Stellar）对齐：主动向本应用的 ShizukuProvider
+            // 请求一次 Binder，确保服务端下发的 Binder 已在进程内完成注册。
+            try {
+                rikka.shizuku.ShizukuProvider.requestBinderForNonProviderProcess(this);
+            } catch (Throwable ignored) {
+            }
         }
-        RelayConfig.sync(this);
-        // 更新后重新压制：仅开关开启时注册动态广播并按需恢复周期 Job
-        try {
-            com.jin.freeze.core.PackageUpdateReceiver.init(this);
-        } catch (Throwable ignored) {
-        }
-        ShortcutSync.publish(this);
-        // 旧版自身快捷方式记的是「显式指向落地壳」的 Intent，桌面会按应用打开动画播一遍。
-        // 这里在后台把它们就地换成隐式 Intent（位置、图标、名字都不动），用户不用重建图标。
+        // 以下是 UI / 定时任务 / 快捷方式维护类初始化，QuickLaunchActivity 热路径用不到；
+        // 全部并进一次后台初始化，把冷启动点快捷方式的 Application.onCreate 压到最短。
         IO.execute(() -> {
+            if (!shizukuHot) {
+                try {
+                    rikka.shizuku.ShizukuProvider.requestBinderForNonProviderProcess(this);
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                RelayConfig.sync(this);
+            } catch (Throwable ignored) {
+            }
+            try {
+                // 更新后重新压制：仅开关开启时注册动态广播并按需恢复周期 Job
+                com.jin.freeze.core.PackageUpdateReceiver.init(this);
+            } catch (Throwable ignored) {
+            }
+            try {
+                ShortcutSync.publish(this);
+            } catch (Throwable ignored) {
+            }
+            // 旧版自身快捷方式记的是「显式指向落地壳」的 Intent，桌面会按应用打开动画播一遍。
+            // 这里在后台把它们就地换成隐式 Intent（位置、图标、名字都不动），用户不用重建图标。
             try {
                 com.jin.freeze.core.SelfShortcutStore.migratePinned(this);
             } catch (Throwable ignored) {
                 // 迁移失败不影响启动，图标还能用，只是仍旧带打开动画
             }
+            try {
+                // 应用 / 页面快捷方式同样清理旧版显式 Intent（桌面录音里对应“点图标还播放大动画”）
+                com.jin.freeze.ui.ShortcutPin.migrateLegacyPinned(this);
+            } catch (Throwable ignored) {
+            }
+            // 「去 debug 痕迹」也包括设备侧：旧调试版曾往偏好写 zz_dbg_*，当前代码已不再写，
+            // 升级后一次性清掉这些键（仅清明确登记过的调试键，不动用户数据）
+            purgeLegacyDebugPrefs();
+            // 旧版 root 通道的暂停记录 suspender 写成 "root"，系统暂停弹窗点确定会让系统界面崩溃：
+            // 升级后一次性按 shell 身份重建（只跑一次，没有暂停记录或不是 root 时直接跳过）
+            try {
+                com.jin.freeze.core.SuspendSupport.repairLegacyRootSuspender(this);
+            } catch (Throwable ignored) {
+            }
         });
-        // 「去 debug 痕迹」也包括设备侧：旧调试版曾往偏好写 zz_dbg_*，当前代码已不再写，
-        // 升级后一次性清掉这些键（仅清明确登记过的调试键，不动用户数据）
-        purgeLegacyDebugPrefs();
-        // 旧版 root 通道的暂停记录 suspender 写成 "root"，系统暂停弹窗点确定会让系统界面崩溃：
-        // 升级后一次性按 shell 身份重建（只跑一次，没有暂停记录或不是 root 时直接跳过）
-        IO.execute(() -> com.jin.freeze.core.SuspendSupport.repairLegacyRootSuspender(this));
         // MIUIOP(10017) 是 MIUI 的「桌面快捷方式」：只在小米设备且尚未允许时补授。
         // 不再让非小米设备、已授权设备以及每次快捷方式冷启动都白跑一次 su。
-        if ("xiaomi".equalsIgnoreCase(android.os.Build.MANUFACTURER)
-                && !miuiShortcutAllowed()) {
+        boolean miuiShortcutNeedsGrant = "xiaomi".equalsIgnoreCase(android.os.Build.MANUFACTURER)
+                && !miuiShortcutAllowed();
+        if (miuiShortcutNeedsGrant) {
             IO.execute(() -> PrivShell.exec("appops set " + getPackageName()
                     + " 10017 allow", 8));
         }

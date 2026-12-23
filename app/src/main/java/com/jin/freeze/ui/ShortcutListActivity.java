@@ -139,8 +139,8 @@ public class ShortcutListActivity extends JinPanelActivity {
         name.setEllipsize(TextUtils.TruncateAt.END);
         left.addView(name);
 
-        boolean exists = LaunchTarget.exists(this, r.pkg, r.cls);
-        String detail = r.pkg + "/" + shortCls(r.cls);
+        boolean exists = LaunchTarget.exists(this, r.pkg, r.cls, r.user);
+        String detail = r.pkg + "/" + shortCls(r.cls) + (r.user == 0 ? "" : "（双开）");
         TextView sub = Ui.text(this, exists ? detail : detail + "（目标已不存在）",
                 11, exists ? Ui.TEXT_SECONDARY : 0xFFD64545, false);
         sub.setSingleLine(true);
@@ -177,7 +177,7 @@ public class ShortcutListActivity extends JinPanelActivity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(Ui.dp(this, 44), 0, 0, Ui.dp(this, 4));
 
-        final boolean alive = LaunchTarget.exists(this, r.pkg, r.cls);
+        final boolean alive = LaunchTarget.exists(this, r.pkg, r.cls, r.user);
         final int neutral = alive ? Ui.TEXT_PRIMARY : Ui.TEXT_SECONDARY;
 
         box.addView(actionRow("启动", alive, neutral, () -> launch(r)));
@@ -229,14 +229,14 @@ public class ShortcutListActivity extends JinPanelActivity {
 
     /** 启动：走中转壳，冻结中的主应用/副应用会先解冻再拉起这个页面。 */
     private void launch(final ShortcutStore.Rec r) {
-        if (!LaunchTarget.exists(this, r.pkg, r.cls)) {
+        if (!LaunchTarget.exists(this, r.pkg, r.cls, r.user)) {
             JinToast.show(this, "目标页面已不存在");
             return;
         }
         String key = r.key == null ? "" : r.key;
         if (key.isEmpty()) {
             key = LaunchTarget.stableLaunchKey(this,
-                    LaunchTarget.Target.page(r.pkg, r.cls, ""));
+                    LaunchTarget.Target.page(r.pkg, r.cls, "", r.user));
         }
         if (key.isEmpty()) {
             JinToast.show(this, "目标已不存在");
@@ -254,7 +254,7 @@ public class ShortcutListActivity extends JinPanelActivity {
         String key = r.key;
         if (key == null || key.isEmpty()) {
             key = LaunchTarget.newLaunchKey(this,
-                    LaunchTarget.Target.page(r.pkg, r.cls, ""));
+                    LaunchTarget.Target.page(r.pkg, r.cls, "", r.user));
         }
         int slot = wantedSlot > 0
                 ? com.jin.freeze.core.TileStore.bindForce(
@@ -280,7 +280,7 @@ public class ShortcutListActivity extends JinPanelActivity {
      * 已经被用户从桌面删掉了，就按新信息重新固定一次。
      */
     private void addDesktop(final ShortcutStore.Rec r, String name, String iconPath) {
-        if (!LaunchTarget.exists(this, r.pkg, r.cls)) {
+        if (!LaunchTarget.exists(this, r.pkg, r.cls, r.user)) {
             JinToast.show(this, "目标页面已不存在");
             return;
         }
@@ -289,7 +289,7 @@ public class ShortcutListActivity extends JinPanelActivity {
         final String oldIcon = r.iconPath == null ? "" : r.iconPath;
         boolean changed = !newName.equals(r.name) || !newIcon.equals(oldIcon);
         ShortcutStore.Rec rec = new ShortcutStore.Rec(
-                r.id, r.key, newName, r.pkg, r.cls, r.createdAt, newIcon);
+                r.id, r.key, newName, r.pkg, r.cls, r.createdAt, newIcon, r.user);
         if (changed) {
             ShortcutStore.add(this, rec);
         }
@@ -343,7 +343,7 @@ public class ShortcutListActivity extends JinPanelActivity {
 
     /** 恢复：ID 还在系统里就原地启用（图标复原），已经被用户删掉则重新发一次固定请求。 */
     private void restore(final ShortcutStore.Rec r) {
-        if (!LaunchTarget.exists(this, r.pkg, r.cls)) {
+        if (!LaunchTarget.exists(this, r.pkg, r.cls, r.user)) {
             JinToast.show(this, "目标页面已不存在，无法恢复");
             return;
         }
@@ -358,7 +358,7 @@ public class ShortcutListActivity extends JinPanelActivity {
 
     /** 桌面上已经没有这个图标了：按登记过的 key 再发一次固定请求。 */
     private void repin(ShortcutStore.Rec r) {
-        if (!LaunchTarget.exists(this, r.pkg, r.cls)) {
+        if (!LaunchTarget.exists(this, r.pkg, r.cls, r.user)) {
             JinToast.show(this, "目标页面已不存在，无法重新添加");
             return;
         }

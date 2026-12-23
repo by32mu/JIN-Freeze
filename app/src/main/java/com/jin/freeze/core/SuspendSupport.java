@@ -45,7 +45,7 @@ public final class SuspendSupport {
 
     /** 无 shell（root/Shizuku 都不可用）且已授权 Dhizuku 时，走 DPM 暂停通道。 */
     private static boolean dhizukuOnly() {
-        return DhizukuGate.only(appCtx);
+        return DhizukuGate.onlyFast(appCtx);
     }
 
     /** pm disable-user 的返回是否属于这两类 ROM 拦截。 */
@@ -516,20 +516,36 @@ public final class SuspendSupport {
         // Shizuku 模式优先直接 binder 撤销：毫秒级且带真值复核；
         // 不能像 root 那样只跑一次 shell CLI 就信 JIN_SUSPEND_OK（suspender 不一致时实际没撤掉）。
         if (userId == 0 && !dhizukuOnly() && !AuthMode.isDhizuku(appCtx)
-                && PrivShell.mode() == PrivShell.Mode.SHIZUKU && appCtx != null
+                && PrivShell.prefersShizuku() && appCtx != null
                 && SuspendDialog.unsuspend(appCtx, pkg, userId)) {
             return new PrivShell.Result(0, "", false);
         }
         if (userId == 0 && !dhizukuOnly() && !AuthMode.isDhizuku(appCtx)
-                && PrivShell.mode() == PrivShell.Mode.ROOT && PrivShell.rootLike()
-                && appCtx != null) {
-            PrivShell.Result r = PrivShell.exec(cliCommand(appCtx, pkg, "", "u",
+                && !PrivShell.prefersShizuku() && appCtx != null) {
+            PrivShell.Result r = PrivShell.execFast(cliCommand(appCtx, pkg, "", "u",
                     "com.android.shell", userId), 20);
             if (r != null && r.code == 0 && r.out != null && r.out.contains("JIN_SUSPEND_OK")) {
                 return new PrivShell.Result(0, "", false);
             }
         }
         return unsuspend(pkg, userId);
+    }
+
+    /**
+     * 快捷方式热路径快速启用：Shizuku 模式直接走 binder（与 Hail 的 setAppDisabled(false) 同路），
+     * 不再新起一个 pm 进程；root / Dhizuku / 其它情况回退现有 pm enable。
+     */
+    public static boolean enableFast(Context c, String pkg, int userId) {
+        if (c != null && appCtx == null) {
+            prefs(c);
+        }
+        if (!dhizukuOnly() && !AuthMode.isDhizuku(appCtx)
+                && PrivShell.prefersShizuku() && appCtx != null
+                && SuspendDialog.setEnabled(appCtx, pkg, true, userId)) {
+            return true;
+        }
+        PrivShell.Result r = PrivShell.execFast("pm enable --user " + userId + " " + pkg, 20);
+        return r != null && !r.timeout && r.code == 0;
     }
 
     /**

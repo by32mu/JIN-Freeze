@@ -35,6 +35,7 @@ import com.jin.freeze.core.AuthMode;
 import com.jin.freeze.core.DhizukuGate;
 import com.jin.freeze.core.FreezeProtect;
 import com.jin.freeze.core.HideSupport;
+import com.jin.freeze.core.LaunchTarget;
 import com.jin.freeze.core.Pinyin;
 import com.jin.freeze.core.PrivRequest;
 import com.jin.freeze.core.PrivShell;
@@ -1062,6 +1063,7 @@ public class AppFreezeActivity extends BaseActivity {
                 applyPickHintVisibility();
                 all.clear();
                 all.addAll(shownApps);
+                rememberClonePackages();
                 loaded = true;
                 // 记下本次可见包数，后续轮询一旦发现变多就提示刷新
                 visibleCount = visibleNow;
@@ -2172,9 +2174,41 @@ public class AppFreezeActivity extends BaseActivity {
 
     /** 创建快捷方式：列出这个应用的页面，挑一个建桌面快捷方式 / 磁贴。 */
     private void openShortcutCreate(final App a) {
+        if (a.userId != 0 || hasCloneFor(a.pkg)) {
+            LaunchTarget.rememberClone(this, a.pkg, true);
+        }
         startActivity(new Intent(this, ShortcutCreateActivity.class)
                 .putExtra(ShortcutCreateActivity.EXTRA_PKG, a.pkg)
+                .putExtra(ShortcutCreateActivity.EXTRA_USER, a.userId)
                 .putExtra(ShortcutCreateActivity.EXTRA_LABEL, a.label));
+    }
+
+    /** 当前选择页里是否出现过这个包的双开实例。 */
+    private boolean hasCloneFor(String pkg) {
+        for (App x : all) {
+            if (x.userId != 0 && pkg.equals(x.pkg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void rememberClonePackages() {
+        Set<String> pkgs = new HashSet<>();
+        try {
+            Set<String> old = getSharedPreferences("freeze_list", MODE_PRIVATE)
+                    .getStringSet("clone_pkgs", null);
+            if (old != null) {
+                pkgs.addAll(old);
+            }
+        } catch (Throwable ignored) {
+        }
+        for (App x : all) {
+            if (x.userId != 0) {
+                pkgs.add(x.pkg);
+            }
+        }
+        LaunchTarget.setClonePackages(this, pkgs);
     }
 
     /** 提取安装包：pm path 取 base.apk，shell 侧复制到公共下载目录。 */

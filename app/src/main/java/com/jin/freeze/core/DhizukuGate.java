@@ -247,6 +247,28 @@ public final class DhizukuGate {
                 && !(ShizukuGate.authorized() && ShizukuGate.available(c));
     }
 
+    /**
+     * 快捷方式热路径用：AUTO 模式下如果设备根本没装 Dhizuku，直接判 false，
+     * 不为了确认「不是 Dhizuku-only」去触发 PrivShell.mode() 的 su 探测（实测 95ms）。
+     */
+    public static boolean onlyFast(Context c) {
+        remember(c);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return false;
+        }
+        String pref = AuthMode.get(c);
+        if (AuthMode.DHIZUKU.equals(pref)) {
+            return only(c);
+        }
+        if (!AuthMode.AUTO.equals(pref)) {
+            return false;
+        }
+        if (!installed(c)) {
+            return false;
+        }
+        return only(c);
+    }
+
     /** 向 Dhizuku 发一次授权请求；已授权时直接回调不弹窗。 */
     public static void requestAnyway(Runnable onDone) {
         remember(null);

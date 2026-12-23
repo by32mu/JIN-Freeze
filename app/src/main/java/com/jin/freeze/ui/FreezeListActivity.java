@@ -2256,6 +2256,7 @@ public class FreezeListActivity extends BaseActivity {
                 Set<String> wanted = pkgs();
                 items.clear();
                 items.addAll(quickItems(wanted, savedOrder(), customOrder()));
+                rememberClonePackages();
                 targets = batchTargets();
             }
             if (targets.isEmpty()) {
@@ -13216,6 +13217,7 @@ public class FreezeListActivity extends BaseActivity {
         // 后台真值回来后再刷一次，避免白屏等命令。
         if (!loadedOnce && items.isEmpty() && !wanted.isEmpty()) {
             items.addAll(quickItems(wanted, order, custom));
+            rememberClonePackages();
             render();
             loadPendingIconsAsync();
         }
@@ -13425,6 +13427,7 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 items.clear();
                 items.addAll(list);
+                rememberClonePackages();
                 loadedOnce = true;
                 // 同步「已压制」快照，供应用升级后被系统放开时自动补压（仅作用于原本冻结/暂停的应用）
                 final Set<String> frozenSnapshot = new HashSet<>();
@@ -20213,6 +20216,9 @@ public class FreezeListActivity extends BaseActivity {
     private void pinToHome(Item it) {
         String custom = customName(it.pkg);
         final String name = custom.isEmpty() ? it.label : custom;
+        if (it.userId != 0 || hasCloneInstance(packagePart(it.pkg))) {
+            LaunchTarget.rememberClone(this, packagePart(it.pkg), true);
+        }
         JinCompactDialog.show(this, it.pkg, name, "添加到桌面",
                 "将「" + name + "」的快捷方式添加到桌面？",
                 null,
@@ -20258,8 +20264,12 @@ public class FreezeListActivity extends BaseActivity {
      */
     private void openShortcutCreate(Item it) {
         String custom = customName(it.pkg);
+        if (it.userId != 0 || hasCloneInstance(packagePart(it.pkg))) {
+            LaunchTarget.rememberClone(this, packagePart(it.pkg), true);
+        }
         openManageChild(new Intent(this, ShortcutCreateActivity.class)
                 .putExtra(ShortcutCreateActivity.EXTRA_PKG, packagePart(it.pkg))
+                .putExtra(ShortcutCreateActivity.EXTRA_USER, it.userId)
                 .putExtra(ShortcutCreateActivity.EXTRA_LABEL,
                         custom.isEmpty() ? it.label : custom), it);
     }
@@ -42469,6 +42479,25 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /** 列表里是否存在同包名的双开/分身实例：有则不能直接 startActivity，否则系统会弹双开选择框。 */
+    /** 把当前列表里出现的双开包并入缓存，供桌面快捷方式点击时判断是否要显式 --user 0。 */
+    private void rememberClonePackages() {
+        Set<String> pkgs = new HashSet<>();
+        try {
+            Set<String> old = getSharedPreferences("freeze_list", MODE_PRIVATE)
+                    .getStringSet("clone_pkgs", null);
+            if (old != null) {
+                pkgs.addAll(old);
+            }
+        } catch (Throwable ignored) {
+        }
+        for (Item x : items) {
+            if (x.userId != 0) {
+                pkgs.add(packagePart(x.pkg));
+            }
+        }
+        LaunchTarget.setClonePackages(this, pkgs);
+    }
+
     private boolean hasCloneInstance(String pkg) {
         for (Item x : items) {
             if (x.userId != 0 && packagePart(x.pkg).equals(pkg)) {

@@ -233,6 +233,44 @@ public final class SuspendDialog {
         return false;
     }
 
+    /**
+     * 通过 Shizuku binder 直接启用/停用应用（对齐 Hail 的 HShizuku.setAppDisabled）。
+     * 桌面快捷方式解冻热路径用它替代再 spawn 一次 pm 进程，避免 50~100ms 的进程启动延迟。
+     */
+    public static boolean setEnabled(Context c, String pkg, boolean enabled, int userId) {
+        if (c == null || pkg == null || !available()) {
+            return false;
+        }
+        try {
+            exemptHiddenApi();
+            IBinder service = SystemServiceHelper.getSystemService("package");
+            if (service == null) {
+                return false;
+            }
+            Object pm = Class.forName(STUB)
+                    .getMethod("asInterface", IBinder.class)
+                    .invoke(null, new ShizukuBinderWrapper(service));
+            boolean root = false;
+            try {
+                root = Shizuku.getUid() == 0;
+            } catch (Throwable ignored) {
+            }
+            int state = enabled ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    : (root ? PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    : PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER);
+            String caller = root ? c.getPackageName() : CALLER;
+            Method m = pm.getClass().getMethod("setApplicationEnabledSetting",
+                    String.class, int.class, int.class, int.class, String.class);
+            m.invoke(pm, pkg, state, 0, userId, caller);
+            return true;
+        } catch (Throwable t) {
+            Throwable cause = t instanceof InvocationTargetException && t.getCause() != null
+                    ? t.getCause() : t;
+            Log.w("JinPm", "setEnabled via binder failed: " + cause);
+            return false;
+        }
+    }
+
     /** 出问题时能看出是「Shizuku 没连上」还是「权限没给」。 */
     private static String shizukuState() {
         try {

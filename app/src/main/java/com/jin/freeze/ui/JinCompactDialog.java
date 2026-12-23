@@ -166,7 +166,14 @@ public final class JinCompactDialog {
         android.graphics.drawable.Drawable appIcon = null;
         if (!TextUtils.isEmpty(pkg)) {
             try {
-                appIcon = act.getPackageManager().getApplicationIcon(pkg);
+                // 分身实例键形如 pkg@999：取图标要用纯包名，否则 getApplicationIcon 抛异常，
+                // 双开应用创建快捷方式的确认卡会没有 Logo。
+                String iconPkg = pkg;
+                int at = iconPkg.lastIndexOf('@');
+                if (at > 0) {
+                    iconPkg = iconPkg.substring(0, at);
+                }
+                appIcon = act.getPackageManager().getApplicationIcon(iconPkg);
             } catch (Throwable ignored) {
                 // 分身 / 已卸载取不到图标，留空位
             }

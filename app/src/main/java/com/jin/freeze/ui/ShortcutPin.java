@@ -117,12 +117,13 @@ public final class ShortcutPin {
                 || shortcutId == null || shortcutId.isEmpty()) {
             return;
         }
-        // 系统 ShortcutInfo.Builder 要求 intent 必须带 action，纯显式 component 会在
-        // build() 里抛「intent's action must be set」把整个进程带崩
-        Intent intent = new Intent(a, QuickLaunchActivity.class)
-                .setAction(ACTION_LAUNCH_PAGE)
-                .putExtra(QuickLaunchActivity.EXTRA_KEY, launchKey)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // 与 Hail 一致只用 action + extras 的隐式 Intent：显式指定 QuickLaunchActivity 或带
+        // FLAG_ACTIVITY_NEW_TASK 会让 HyperOS 桌面按“打开应用页面”播图标放大动画。
+        Intent intent = new Intent(ACTION_LAUNCH_PAGE)
+                .putExtra(QuickLaunchActivity.EXTRA_KEY, launchKey);
+        if (userIdPart(launchKey) != 0) {
+            com.jin.freeze.core.LaunchTarget.rememberClone(a, packagePart(pkg), true);
+        }
         Bitmap custom = com.jin.freeze.core.IconPick.load(iconPath);
         Bitmap bmp = custom != null ? custom : appIcon(a, pkg, icon);
         CharSequence label = name == null || name.length() == 0 ? pkg : name;
@@ -276,6 +277,59 @@ public final class ShortcutPin {
         } catch (Throwable ignored) {
         }
         return false;
+    }
+
+    /**
+     * 升级后自动把旧版固定快捷方式的显式 Intent（组件 + NEW_TASK）换成 Hail 同款隐式 Intent。
+     * 不重建图标：位置、名字、图标都保持不动；不跑这一步，旧图标会在 HyperOS 上继续按
+     * 「打开凚的页面」播图标放大动画，用户必须删掉重加才会变成静默启动。
+     */
+    public static int migrateLegacyPinned(Context c) {
+        if (c == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return 0;
+        }
+        android.content.pm.ShortcutManager sm =
+                c.getSystemService(android.content.pm.ShortcutManager.class);
+        if (sm == null) {
+            return 0;
+        }
+        try {
+            java.util.List<android.content.pm.ShortcutInfo> updates = new java.util.ArrayList<>();
+            for (android.content.pm.ShortcutInfo si : sm.getPinnedShortcuts()) {
+                if (si == null || !si.isEnabled() || si.getIntent() == null) {
+                    continue;
+                }
+                android.content.Intent old = si.getIntent();
+                if (old.getAction() == null) {
+                    continue;
+                }
+                boolean legacy = old.getComponent() != null || old.getPackage() != null
+                        || old.getFlags() != 0;
+                if (!legacy) {
+                    continue;
+                }
+                // 不重建图标：updateShortcuts 只改 label/Intent 时系统会保留原 bitmapPath。
+                // 之前试过 setIcon(getIcon())，但 ShortcutInfo 没有公开 getIcon()，没必要绕反射。
+                android.content.Intent intent = new android.content.Intent(old);
+                intent.setComponent(null);
+                intent.setPackage(null);
+                intent.setFlags(0);
+                android.content.pm.ShortcutInfo.Builder b =
+                        new android.content.pm.ShortcutInfo.Builder(c, si.getId())
+                                .setShortLabel(si.getShortLabel() == null ? "" : si.getShortLabel())
+                                .setIntent(intent);
+                if (si.getLongLabel() != null) {
+                    b.setLongLabel(si.getLongLabel());
+                }
+                updates.add(b.build());
+            }
+            if (!updates.isEmpty()) {
+                sm.updateShortcuts(updates);
+            }
+            return updates.size();
+        } catch (Throwable t) {
+            return 0;
+        }
     }
 
     /**
@@ -436,6 +490,11 @@ public final class ShortcutPin {
                                 String token) {
         final String pkg = packagePart(key);
         final int userId = userIdPart(key);
+        // 桌面固定分身快捷方式时就把「该包有双开」记进缓存：之后即使 clone_pkgs 被清掉，
+        // 点图标也不会退化成直接 startActivity 触发 HyperOS 的「主应用/分身二选一」。
+        if (userId != 0) {
+            com.jin.freeze.core.LaunchTarget.rememberClone(ctx, pkg, true);
+        }
         // 快捷方式 ID 用只含字母数字下划线的形式区分主应用和分身，
         // 避免「已固定主应用后，分身因 ID 冲突无法再添加」
         final String shortcutId = userId == 0 ? pkg : pkg + "_u" + userId;
@@ -452,6 +511,18 @@ public final class ShortcutPin {
                 onPinResult(token);
             } else {
                 JinToast.show(ctx, "已更新桌面快捷方式");
+            }
+            return;
+        }
+        // 图标被停用置灰后仍在系统里：直接按同一个 ID 再发固定请求，HyperOS 不会再弹确认框，
+        // 表现就是「点添加没反应 / 无法创建」。先原地刷新并重新启用，能复原就不重复请求。
+        if (hasPinned(ctx, shortcutId)
+                && updatePinnedBitmap(ctx, shortcutId, label, bmp, intent)
+                && restorePinned(ctx, shortcutId)) {
+            if (token != null) {
+                onPinResult(token);
+            } else {
+                JinToast.show(ctx, "已恢复到桌面");
             }
             return;
         }

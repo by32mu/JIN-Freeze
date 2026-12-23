@@ -304,6 +304,43 @@ public final class PrivShell {
         return exec(cmd, timeoutSeconds, null);
     }
 
+    /** 书签/快捷方式热路径用：按已保存授权偏好直接走通道，不做 su -c id 预探测。 */
+    public static boolean prefersShizuku() {
+        if (cached == Mode.SHIZUKU) {
+            return true;
+        }
+        if (cached == Mode.ROOT) {
+            return false;
+        }
+        return AuthMode.SHIZUKU.equals(AuthMode.get());
+    }
+
+    /**
+     * 快捷方式冷启动快路径：非 Shizuku 偏好直接执行 su -c 命令，省掉每次冷启动
+     * 「su -c id」探测（90da6fe 实测 102ms）；执行失败再回退完整 mode() 探测，
+     * 不影响未 root 设备自动落到 Shizuku / 授权变更后的回退。
+     */
+    public static Result execFast(String cmd, int timeoutSeconds) {
+        String pref = AuthMode.get();
+        if (AuthMode.DHIZUKU.equals(pref)) {
+            return new Result(-1, "当前授权方式为 Dhizuku，不支持 shell 命令", false);
+        }
+        if (AuthMode.SHIZUKU.equals(pref) || cached == Mode.SHIZUKU) {
+            if (cached == Mode.SHIZUKU) {
+                return runShizuku(cmd, timeoutSeconds);
+            }
+            return exec(cmd, timeoutSeconds, null);
+        }
+        Result r = runLocal(new String[]{"su", "-c", cmd}, timeoutSeconds);
+        if (r != null && r.code == 0) {
+            cached = Mode.ROOT;
+            last = r;
+            return r;
+        }
+        // 没 root / 用户在 Shizuku 弹窗拒绝：回退完整探测（自动模式会接着走 Shizuku）
+        return exec(cmd, timeoutSeconds, null);
+    }
+
     /**
      * root 优先执行，失败再回退到当前授权方式（兼容自选 Shizuku / 自动授权）：
      * 清理系统预览缓存这类必须 root 才能访问 /data/system_ce 的操作走这里；

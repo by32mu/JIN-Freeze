@@ -37,13 +37,20 @@ public final class ShortcutStore {
         public final long createdAt;
         /** 自定义图标在私有目录里的路径，空 = 用页面/应用自己的图标。 */
         public final String iconPath;
+        /** 目标用户：0=主用户，999 等=双开/分身。 */
+        public final int user;
 
         public Rec(String id, String key, String name, String pkg, String cls, long createdAt) {
-            this(id, key, name, pkg, cls, createdAt, "");
+            this(id, key, name, pkg, cls, createdAt, "", 0);
         }
 
         public Rec(String id, String key, String name, String pkg, String cls,
                    long createdAt, String iconPath) {
+            this(id, key, name, pkg, cls, createdAt, iconPath, 0);
+        }
+
+        public Rec(String id, String key, String name, String pkg, String cls,
+                   long createdAt, String iconPath, int user) {
             this.id = id == null ? "" : id;
             this.key = key == null ? "" : key;
             this.name = name == null ? "" : name;
@@ -51,6 +58,7 @@ public final class ShortcutStore {
             this.cls = cls == null ? "" : cls;
             this.createdAt = createdAt;
             this.iconPath = iconPath == null ? "" : iconPath;
+            this.user = Math.max(0, user);
         }
     }
 
@@ -78,7 +86,7 @@ public final class ShortcutStore {
                 Rec r = new Rec(o.optString("id", ""), o.optString("key", ""),
                         o.optString("name", ""), o.optString("pkg", ""),
                         o.optString("cls", ""), o.optLong("at", 0L),
-                        o.optString("icon", ""));
+                        o.optString("icon", ""), o.optInt("user", 0));
                 if (!r.id.isEmpty() && !r.pkg.isEmpty()) {
                     out.add(r);
                 }
@@ -90,8 +98,13 @@ public final class ShortcutStore {
 
     /** 这个页面是不是已经建过快捷方式（用于列表行显示「已创建」）。 */
     public static Rec find(Context c, String pkg, String cls) {
+        return find(c, pkg, cls, 0);
+    }
+
+    /** 指定用户下的页面记录（主应用与双开的同一页面分开登记）。 */
+    public static Rec find(Context c, String pkg, String cls, int userId) {
         for (Rec r : list(c)) {
-            if (r.pkg.equals(pkg) && r.cls.equals(cls)) {
+            if (r.pkg.equals(pkg) && r.cls.equals(cls) && r.user == userId) {
                 return r;
             }
         }
@@ -112,7 +125,7 @@ public final class ShortcutStore {
             JSONObject first = toJson(rec);
             arr.put(first);
             for (Rec r : all) {
-                if (r.pkg.equals(rec.pkg) && r.cls.equals(rec.cls)) {
+                if (r.pkg.equals(rec.pkg) && r.cls.equals(rec.cls) && r.user == rec.user) {
                     continue;
                 }
                 if (r.id.equals(rec.id)) {
@@ -134,6 +147,7 @@ public final class ShortcutStore {
         o.put("cls", r.cls);
         o.put("at", r.createdAt);
         o.put("icon", r.iconPath);
+        o.put("user", r.user);
         return o;
     }
 

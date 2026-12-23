@@ -176,12 +176,49 @@ public class QuickLaunchActivity extends Activity {
             finish();
             return;
         }
-        // 冻结/暂停状态下的应用：先走列表同一套解冻通道，再正常打开
-        if (!t.shell() && LaunchTarget.blocked(this, t.pkg)) {
+        // 双开页面快捷方式：直接按目标用户走分身启动，不能当主用户打开（否则落到双开选择框）
+        if (!t.shell() && t.user != 0) {
+            launchClonePage(t);
+            return;
+        }
+        // 冻结/暂停状态下的应用：先走同步解冻通道，再直接打开（不把透明壳留在屏幕上等线程）
+        if (!t.shell() && blockedLocal(t.pkg)) {
             thawAndLaunch(t);
             return;
         }
         finishWith(t);
+    }
+
+    /** 双开页面快捷方式：按 Target.user 直接拉起，带 JIN_OPEN 跳过暂停确认。 */
+    private void launchClonePage(final LaunchTarget.Target t) {
+        com.jin.freeze.core.LaunchTarget.rememberClone(this, t.pkg, true);
+        if (com.jin.freeze.core.AuthMode.isDhizuku(this)) {
+            toast("打开分身需要 Root 或 Shizuku 权限，请先打开凚完成授权");
+            finish();
+            return;
+        }
+        boolean keepIcon = getSharedPreferences("freeze_list", MODE_PRIVATE)
+                .getBoolean("keep_icon", false);
+        boolean pause = com.jin.freeze.core.FreezeStyle.usePause(
+                this, t.pkg + "@" + t.user, t.pkg, keepIcon);
+        if (pause) {
+            SuspendSupport.cliBatch(this, java.util.Collections.singletonList(t.pkg), null, false, t.user);
+        }
+        String comp = t.pkg + "/" + t.cls;
+        String cmd = (pause ? "" : "pm enable --user " + t.user + " " + t.pkg + " >/dev/null 2>&1; ")
+                + "am start --user " + t.user + " -n " + comp
+                + " --ez " + LaunchTarget.EXTRA_JIN_OPEN + " true";
+        // 与主应用快捷方式一致：同步等启动完成，QuickLaunchActivity 不落第一帧，
+        // 桌面图标放大动画会被目标窗口直接接替，不会“放大→回桌面→再打开”。
+        PrivShell.Result r = PrivShell.execFast(cmd, 5);
+        boolean failed = r == null || r.timeout || r.code == -1 || r.out == null
+                || r.out.contains("Error") || r.out.contains("Exception");
+        if (failed) {
+            toast("分身页面启动失败，请确认凚的 Root / Shizuku 权限已授权");
+        } else {
+            thawCompanions(t.pkg);
+        }
+        finish();
     }
 
     /** 纯包名：兼容快捷方式里的「pkg@999」分身实例键。 */
@@ -202,9 +239,20 @@ public class QuickLaunchActivity extends Activity {
         return 0;
     }
 
+    /** 快捷方式热路径的冻结判断：只看本地 enabled + 暂停缓存，不在主线程跑 dumpsys。 */
+    private boolean blockedLocal(String pkg) {
+        if (!LaunchTarget.enabled(this, pkg)) {
+            return true;
+        }
+        if (DhizukuGate.onlyFast(this)) {
+            return Boolean.TRUE.equals(SuspendSupport.suspendedOne(pkg));
+        }
+        return SuspendSupport.cached(this).contains(pkg);
+    }
+
     /** 解冻主用户的一个包：走 SuspendSupport（pm + CLI 兜底），Dhizuku-only 走取消暂停。 */
     private void thawMain(String pkg) {
-        if (DhizukuGate.only(this)) {
+        if (DhizukuGate.onlyFast(this)) {
             SuspendSupport.unsuspend(pkg);
         } else {
             // pm unsuspend 只能撤 pm 自己建的暂停；凚的 root 通道/锁屏/划卡建的是
@@ -212,6 +260,29 @@ public class QuickLaunchActivity extends Activity {
             SuspendSupport.unsuspend(pkg);
             PrivShell.exec("pm enable --user 0 " + pkg, 30);
         }
+    }
+
+    /**
+     * 快捷方式热路径同步解冻（对齐 Hail 的 ApiActivity）：
+     * 暂停直接走 Shizuku binder / 一次 CLI 的真值撤销，仅当确实被停用时才补 pm enable，
+     * 不再先 pm unsuspend 再反复 dumpsys 轮询。成功即清掉本地暂停缓存，下次点开直接走普通快路径。
+     */
+    private boolean thawMainSync(String pkg, boolean disabled, boolean suspended) {
+        boolean ok = true;
+        if (suspended) {
+            PrivShell.Result r = SuspendSupport.unsuspendFast(this, pkg, 0);
+            if (r == null || r.code != 0) {
+                ok = false;
+            } else {
+                SuspendSupport.forget(this, pkg);
+            }
+        }
+        if (disabled && !DhizukuGate.onlyFast(this)) {
+            if (!SuspendSupport.enableFast(this, pkg, 0)) {
+                ok = false;
+            }
+        }
+        return ok;
     }
 
     /**
@@ -234,7 +305,7 @@ public class QuickLaunchActivity extends Activity {
                     continue;
                 }
                 try {
-                    if (DhizukuGate.only(this)) {
+                    if (DhizukuGate.onlyFast(this)) {
                         SuspendSupport.unsuspend(subPkg);
                     } else {
                         SuspendSupport.unsuspend(subPkg);
@@ -259,19 +330,77 @@ public class QuickLaunchActivity extends Activity {
             launchCloneApp(pkg, userId);
             return;
         }
+        // 照 Hail 的 launchApp：冻结判断/解冻/startActivity 全都在 onCreate 里同步完成，
+        // 壳还没进可见帧就把目标应用拉起来，桌面不会先播一段快捷图标放大动画。
+        // 判断只用本地状态（PackageManager enabled + 自己的暂停缓存），不在热路径 dumpsys。
+        boolean disabled = !LaunchTarget.enabled(this, pkg);
+        boolean suspended = DhizukuGate.onlyFast(this)
+                ? Boolean.TRUE.equals(SuspendSupport.suspendedOne(pkg))
+                : SuspendSupport.cached(this).contains(pkg);
+        boolean blocked = disabled || suspended;
+        boolean clone = LaunchTarget.hasClone(this, pkg);
+        if (!blocked && !clone) {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch == null) {
+                toast("该应用没有可启动的界面");
+            } else {
+                startActivity(launch);
+                notifyLiteShortcut(pkg, false);
+            }
+            finish();
+            return;
+        }
+        if (blocked) {
+            boolean ok = thawMainSync(pkg, disabled, suspended);
+            if (!clone) {
+                Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+                if (launch == null) {
+                    toast("该应用没有可启动的界面");
+                } else if (!ok) {
+                    toast("解冻失败，无法打开");
+                } else {
+                    startActivity(launch);
+                    notifyLiteShortcut(pkg, true);
+                }
+                finish();
+                return;
+            }
+            if (ok && !com.jin.freeze.core.AuthMode.isDhizuku(this)) {
+                Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+                if (launch != null && shellStartMain(pkg, launch)) {
+                    thawCompanions(pkg);
+                    notifyLiteShortcut(pkg, true);
+                    finish();
+                    return;
+                }
+            }
+        }
         new Thread(() -> {
-            final boolean wasBlocked = !LaunchTarget.enabled(this, pkg)
-                    || LaunchTarget.blocked(this, pkg);
-            if (!LaunchTarget.enabled(this, pkg)) {
+            final boolean wasBlocked = disabled || suspended;
+            if (wasBlocked) {
                 thawMain(pkg);
-                for (int i = 0; i < 15 && !LaunchTarget.enabled(this, pkg); i++) {
+                for (int i = 0; i < 20; i++) {
+                    if (LaunchTarget.enabled(this, pkg) && !stillSuspended(pkg)) {
+                        break;
+                    }
                     SystemClock.sleep(120);
                 }
-            } else if (LaunchTarget.blocked(this, pkg)) {
-                thawMain(pkg);
             }
+            final Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+            final boolean hasCloneNow = LaunchTarget.hasClone(this, pkg);
+            boolean started = false;
+            // 这个包在 999 有双开时，直接 startActivity 会被 HyperOS 弹「主应用/双开」选择框：
+            // 用 shell 明确 --user 0 启动，点一次就进主应用。没有双开仍走系统直启，保速度。
+            if (hasCloneNow && launch != null && !com.jin.freeze.core.AuthMode.isDhizuku(this)) {
+                started = shellStartMain(pkg, launch);
+            }
+            final boolean explicit = started;
             runOnUiThread(() -> {
-                Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+                if (explicit) {
+                    notifyLiteShortcut(pkg, wasBlocked);
+                    finish();
+                    return;
+                }
                 if (launch == null) {
                     toast("该应用没有可启动的界面");
                     finish();
@@ -284,48 +413,68 @@ public class QuickLaunchActivity extends Activity {
         }, "jin-launch-app").start();
     }
 
+    /** shell 明确以主用户启动，带 JIN_OPEN 标记（避免双开选择框与暂停提示）。 */
+    private boolean shellStartMain(final String pkg, final Intent launch) {
+        if (launch == null || launch.getComponent() == null) {
+            return false;
+        }
+        String comp = launch.getComponent().flattenToShortString();
+        PrivShell.Result r = PrivShell.execFast("am start --user 0 -n " + comp
+                + " --ez " + LaunchTarget.EXTRA_JIN_OPEN + " true", 15);
+        return r != null && !r.timeout && r.out != null
+                && !r.out.contains("Error") && !r.out.contains("Exception");
+    }
+
     /** 分身快捷方式：在它自己的用户空间撤销暂停/启用，再用 am start --user 拉起。 */
     private void launchCloneApp(String pkg, int userId) {
-        new Thread(() -> {
-            // 分身必须借 root / Shizuku 才能跨用户启动，没授权时给出明确提示而不是静默退出
-            if (!PrivShell.available()) {
-                runOnUiThread(() -> {
-                    toast("打开分身需要 Root 或 Shizuku 权限，请先打开凚完成授权");
-                    finish();
-                });
-                return;
-            }
-            // 分身被暂停时同样记在 com.android.shell 名下，pm 撤不掉：先按 CLI 真撤一次
+        com.jin.freeze.core.LaunchTarget.rememberClone(this, pkg, true);
+        // 分身必须借 root / Shizuku 才能跨用户启动，没授权时给出明确提示而不是静默退出
+        if (com.jin.freeze.core.AuthMode.isDhizuku(this)) {
+            toast("打开分身需要 Root 或 Shizuku 权限，请先打开凚完成授权");
+            finish();
+            return;
+        }
+        boolean keepIcon = getSharedPreferences("freeze_list", MODE_PRIVATE)
+                .getBoolean("keep_icon", false);
+        boolean pause = com.jin.freeze.core.FreezeStyle.usePause(
+                this, pkg + "@" + userId, pkg, keepIcon);
+        if (pause) {
             SuspendSupport.cliBatch(this, java.util.Collections.singletonList(pkg), null, false, userId);
-            PrivShell.exec("pm unsuspend --user " + userId + " " + pkg
-                    + "; pm enable --user " + userId + " " + pkg, 30);
-            // 主应用被冻结时 getLaunchIntentForPackage 会返回 null，不能作为分身能否启动的依据：
-            // 改成在分身自己的用户下解析启动组件
+        }
+        // am start 的 -p 隐式解析在 --user 999 下解析不到已停用/刚启用的分身（实测报 unable to resolve），
+        // 要改成 resolve-activity + 显式 -n；先 pm enable，再解析，最后 am start，全部放在一次 su 里。
+        String cmd = (pause ? "" : "pm enable --user " + userId + " " + pkg + " >/dev/null 2>&1; ")
+                + "comp=$(cmd package resolve-activity --brief --user " + userId
+                + " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p " + pkg
+                + " | tail -n 1); "
+                + "am start --user " + userId + " -n \"$comp\""
+                + " --ez " + LaunchTarget.EXTRA_JIN_OPEN + " true";
+        // 与主应用一样同步执行：QuickLaunchActivity 在 onCreate 里等分身穿好任务再返回，
+        // 不先落透明帧，避免桌面把快捷方式图标放大过渡后撤回主页再打开。
+        PrivShell.Result start = PrivShell.execFast(cmd, 5);
+        boolean failed = start == null || start.timeout || start.code == -1 || start.out == null
+                || start.out.contains("Error") || start.out.contains("Exception")
+                || start.out.contains("No activity") || start.out.contains("Unknown");
+        if (failed) {
+            // 合并命令异常时退回旧的两段解析，尽量把分身打开
             String comp = resolveCloneComponent(pkg, userId);
-            if (comp == null) {
-                runOnUiThread(() -> {
-                    toast("该应用没有可启动的界面");
-                    finish();
-                });
-                return;
+            if (comp != null) {
+                start = PrivShell.execFast("am start --user " + userId + " -n " + comp
+                        + " --ez " + LaunchTarget.EXTRA_JIN_OPEN + " true", 4);
+                failed = start == null || start.timeout || start.code == -1 || start.out == null
+                        || start.out.contains("Error") || start.out.contains("Exception");
             }
-            PrivShell.Result start = PrivShell.exec("am start --user " + userId + " -n "
-                    + comp, 15);
-            boolean failed = start == null || start.timeout
-                    || (start.out != null && start.out.contains("Error"));
-            runOnUiThread(() -> {
-                if (failed) {
-                    toast("分身启动失败，请确认凚的 Root / Shizuku 权限已授权");
-                }
-                finish();
-            });
-        }, "jin-launch-clone").start();
+        }
+        if (failed) {
+            toast("分身启动失败，请确认凚的 Root / Shizuku 权限已授权");
+        }
+        finish();
     }
 
     /** 在分身用户下解析启动组件（「包/类」）；解析不到返回 null。 */
     private String resolveCloneComponent(String pkg, int userId) {
         // 注意必须带 -a/-c/-p：resolve-activity 的位置参数是 URI，不是包名
-        PrivShell.Result r = PrivShell.exec("cmd package resolve-activity --brief --user "
+        PrivShell.Result r = PrivShell.execFast("cmd package resolve-activity --brief --user "
                 + userId + " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "
                 + pkg + " | tail -n 1", 10);
         String out = r.out == null ? "" : r.out.trim();
@@ -342,6 +491,29 @@ public class QuickLaunchActivity extends Activity {
     }
 
     private void finishWith(LaunchTarget.Target t, boolean wasBlocked) {
+        // 主用户页面快捷方式：包有双开时，系统直接 startActivity 同样会弹选择框。
+        // 这里用 shell 明确 --user 0 打开这个页面；没双开的包继续走原来的快路径。
+        if (!t.shell() && t.user == 0 && LaunchTarget.hasClone(this, t.pkg)
+                && !com.jin.freeze.core.AuthMode.isDhizuku(this)) {
+            final String pkg = t.pkg;
+            PrivShell.Result r = PrivShell.execFast("am start --user 0 -n "
+                    + t.pkg + "/" + t.cls
+                    + " --ez " + LaunchTarget.EXTRA_JIN_OPEN + " true", 5);
+            boolean ok = r != null && !r.timeout && !r.out.contains("Error")
+                    && !r.out.contains("Exception");
+            if (ok) {
+                thawCompanions(pkg);
+                notifyLiteShortcut(pkg, wasBlocked);
+                finish();
+            } else {
+                fallbackFinishWith(t, wasBlocked);
+            }
+            return;
+        }
+        fallbackFinishWith(t, wasBlocked);
+    }
+
+    private void fallbackFinishWith(LaunchTarget.Target t, boolean wasBlocked) {
         int result = LaunchTarget.launch(this, t, true);
         if (result != LaunchTarget.OK) {
             toast(LaunchTarget.problemText(result));
@@ -365,36 +537,24 @@ public class QuickLaunchActivity extends Activity {
         com.jin.freeze.JinApp.IO.execute(() -> SwipeFreeze.notifyShortcutThawed(app, pkg));
     }
 
-    /** 与列表里的解冻一致：先撤暂停再补 enable，确认启用后再启动；全程不在主线程跑 su。 */
+    /** 页面快捷方式解冻：同样在 onCreate 里同步完成，不把壳留在屏幕上等后台线程。 */
     private void thawAndLaunch(LaunchTarget.Target t) {
         if (t.pkg == null || !t.pkg.matches("[A-Za-z0-9._]+")) {
             toast("目标已不存在");
             finish();
             return;
         }
-        new Thread(() -> {
-            thawMain(t.pkg);
-            boolean ready = false;
-            for (int i = 0; i < 20; i++) {
-                // 只看 enabled 不够：pm unsuspend 撤暂停是异步生效的，撤令刚发出、
-                // 系统还没落到位时启动，会落到系统的「应用已被暂停」提示页——
-                // 表现就是「第一次点只弹个提示、再点一次才真打开」。这里等暂停真值也清掉。
-                if (LaunchTarget.enabled(this, t.pkg) && !stillSuspended(t.pkg)) {
-                    ready = true;
-                    break;
-                }
-                SystemClock.sleep(120);
-            }
-            final boolean ok = ready;
-            runOnUiThread(() -> {
-                if (ok) {
-                    finishWith(t, true);
-                } else {
-                    toast("解冻失败，无法打开");
-                    finish();
-                }
-            });
-        }, "jin-thaw-launch").start();
+        boolean disabled = !LaunchTarget.enabled(this, t.pkg);
+        boolean suspended = DhizukuGate.onlyFast(this)
+                ? Boolean.TRUE.equals(SuspendSupport.suspendedOne(t.pkg))
+                : SuspendSupport.cached(this).contains(t.pkg);
+        boolean ok = thawMainSync(t.pkg, disabled, suspended);
+        if (!ok) {
+            toast("解冻失败，无法打开");
+            finish();
+            return;
+        }
+        finishWith(t, true);
     }
 
     /** 包当前是否仍处于暂停态（查系统真值，不看缓存）。 */

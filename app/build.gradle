@@ -10,7 +10,7 @@ android {
         applicationId "com.jin.freeze"
         minSdk 24
         targetSdk 34
-        versionCode 328
+        versionCode 329
         versionName "2.10.73"
         // 只保留中英：凚自身只有中文，裁掉库里用不到的小语种，减小安装包
         resourceConfigurations += ['zh-rCN', 'zh-rTW', 'zh-rHK', 'en']

@@ -17,8 +17,11 @@ import com.jin.freeze.R;
 
 import org.json.JSONObject;
 
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Random;
+import java.util.Set;
 
 /**
  * 快捷方式的目标与启动。
@@ -57,21 +60,32 @@ public final class LaunchTarget {
         /** Shell 指令的 id。 */
         public final String id;
         public final String label;
+        /** 目标用户：0=主用户，999 等=双开/分身。 */
+        public final int user;
 
         public Target(String type, String pkg, String cls, String id, String label) {
+            this(type, pkg, cls, id, label, 0);
+        }
+
+        public Target(String type, String pkg, String cls, String id, String label, int user) {
             this.type = type == null || type.isEmpty() ? TYPE_PAGE : type;
             this.pkg = pkg == null ? "" : pkg;
             this.cls = cls == null ? "" : cls;
             this.id = id == null ? "" : id;
             this.label = label == null ? "" : label;
+            this.user = Math.max(0, user);
         }
 
         public Target(String pkg, String cls, String label) {
-            this(TYPE_PAGE, pkg, cls, "", label);
+            this(TYPE_PAGE, pkg, cls, "", label, 0);
         }
 
         public static Target page(String pkg, String cls, String label) {
-            return new Target(TYPE_PAGE, pkg, cls, "", label);
+            return new Target(TYPE_PAGE, pkg, cls, "", label, 0);
+        }
+
+        public static Target page(String pkg, String cls, String label, int user) {
+            return new Target(TYPE_PAGE, pkg, cls, "", label, user);
         }
 
         public static Target shell(String id, String label) {
@@ -142,6 +156,7 @@ public final class LaunchTarget {
             o.put("pkg", t.pkg);
             o.put("cls", t.cls);
             o.put("id", t.id);
+            o.put("user", t.user);
             prefs(c).edit().putString(LAUNCH_PREFIX + key, o.toString()).apply();
         } catch (Exception ignored) {
         }
@@ -168,7 +183,8 @@ public final class LaunchTarget {
                     JSONObject o = new JSONObject((String) e.getValue());
                     if (t.pkg.equals(o.optString("pkg"))
                             && t.cls.equals(o.optString("cls"))
-                            && t.type.equals(o.optString("type"))) {
+                            && t.type.equals(o.optString("type"))
+                            && t.user == o.optInt("user", 0)) {
                         return k.substring(LAUNCH_PREFIX.length());
                     }
                 } catch (Throwable ignored) {
@@ -190,7 +206,7 @@ public final class LaunchTarget {
             JSONObject o = new JSONObject(raw);
             Target t = new Target(o.optString("type", TYPE_PAGE),
                     o.optString("pkg", ""), o.optString("cls", ""),
-                    o.optString("id", ""), "");
+                    o.optString("id", ""), "", o.optInt("user", 0));
             return t.valid() ? t : null;
         } catch (Exception e) {
             return null;
@@ -204,14 +220,89 @@ public final class LaunchTarget {
         return r.out != null && r.out.contains("uid=0");
     }
 
-    /** 页面是否存在且启用（含被禁用的组件，避免误判为已卸载）。 */
+    /**
+     * 记住哪些包存在双开/分身实例：桌面快捷方式启动时据此决定是否走 --user 0 明确启动，
+     * 避免 HyperOS 弹「主应用还是双开」选择框（点一次不能直接打开）。
+     * 由凚列表/选择页读取到分身实例时维护，存放在 freeze_list 偏好里。
+     */
+    private static final String CLONE_PREFS = "freeze_list";
+    private static final String KEY_CLONE_PKGS = "clone_pkgs";
+
+    public static boolean hasClone(Context c, String pkg) {
+        if (c == null || pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        try {
+            Set<String> set = c.getSharedPreferences(CLONE_PREFS, Context.MODE_PRIVATE)
+                    .getStringSet(KEY_CLONE_PKGS, null);
+            return set != null && set.contains(pkg);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static void setClonePackages(Context c, Collection<String> pkgs) {
+        if (c == null) {
+            return;
+        }
+        try {
+            SharedPreferences sp = c.getSharedPreferences(CLONE_PREFS, Context.MODE_PRIVATE);
+            Set<String> next = new HashSet<>();
+            if (pkgs != null) {
+                for (String p : pkgs) {
+                    if (p != null && !p.isEmpty()) {
+                        next.add(p);
+                    }
+                }
+            }
+            Set<String> old = sp.getStringSet(KEY_CLONE_PKGS, null);
+            if (old == null || !new HashSet<>(old).equals(next)) {
+                sp.edit().putStringSet(KEY_CLONE_PKGS, next).apply();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void rememberClone(Context c, String pkg, boolean hasClone) {
+        if (c == null || pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        Set<String> cur = new HashSet<>();
+        try {
+            Set<String> old = c.getSharedPreferences(CLONE_PREFS, Context.MODE_PRIVATE)
+                    .getStringSet(KEY_CLONE_PKGS, null);
+            if (old != null) {
+                cur.addAll(old);
+            }
+        } catch (Throwable ignored) {
+        }
+        boolean changed = hasClone ? cur.add(pkg) : cur.remove(pkg);
+        if (changed) {
+            setClonePackages(c, cur);
+        }
+    }
+
+    // ==================== 查询 ====================
+
+    /** 页面是否存在且启用（主用户口径）。 */
     public static boolean exists(Context c, String pkg, String cls) {
+        return exists(c, pkg, cls, 0);
+    }
+
+    /**
+     * 指定用户下的页面是否存在。分身用户看不到主用户 PackageManager 的启用状态，
+     * 这里只确认 APK 清单里组件存在；主用户仍按启用状态判断。
+     */
+    public static boolean exists(Context c, String pkg, String cls, int userId) {
         if (pkg == null || cls == null) {
             return false;
         }
         try {
             ActivityInfo ai = c.getPackageManager().getActivityInfo(
                     new ComponentName(pkg, cls), PackageManager.MATCH_DISABLED_COMPONENTS);
+            if (userId != 0) {
+                return true;
+            }
             if (!ai.enabled) {
                 return false;
             }
@@ -228,7 +319,7 @@ public final class LaunchTarget {
         if (t.shell()) {
             return ShellCommand.find(c, t.id) != null;
         }
-        return exists(c, t.pkg, t.cls);
+        return exists(c, t.pkg, t.cls, t.user);
     }
 
     /** 应用本身的启用状态（disable-user 的冻结包为 false，暂停包仍为 true）。 */
@@ -409,18 +500,49 @@ public final class LaunchTarget {
             }
             return r.ok ? OK : FAILED;
         }
-        return launch(c, t.pkg, t.cls, fromShortcut);
+        return launch(c, t.pkg, t.cls, t.user, fromShortcut);
+    }
+
+    /** 兼容旧调用：主用户页面。 */
+    public static int launch(Context c, String pkg, String cls) {
+        return launch(c, pkg, cls, 0, false);
+    }
+
+    /** 兼容旧调用：主用户页面。 */
+    public static int launch(Context c, String pkg, String cls, boolean fromShortcut) {
+        return launch(c, pkg, cls, 0, fromShortcut);
     }
 
     /**
-     * 导出页面直接启动；未导出页面在 Root启动打开且有 root 时走
-     * `su -c am start -n pkg/cls`。
+     * 指定用户启动页面。分身用户必须借 shell/root 跨用户 am start 并带 JIN_OPEN 标记，
+     * 避免 HyperOS 对双开应用弹「主应用还是双开」选择框。
      */
-    public static int launch(Context c, String pkg, String cls) {
-        return launch(c, pkg, cls, false);
-    }
-
-    public static int launch(Context c, String pkg, String cls, boolean fromShortcut) {
+    public static int launch(Context c, String pkg, String cls, int userId, boolean fromShortcut) {
+        if (userId != 0) {
+            if (!exists(c, pkg, cls, userId)) {
+                return NO_TARGET;
+            }
+            if (!exported(c, pkg, cls) && !(rootForce(c) && hasRoot())) {
+                return NEED_ROOT;
+            }
+            if (PrivShell.available()) {
+                PrivShell.Result r = PrivShell.exec("am start --user " + userId + " -n "
+                        + pkg + "/" + cls + " --ez " + EXTRA_JIN_OPEN + " true", 15);
+                if (r != null && !r.timeout && r.out != null
+                        && !r.out.contains("Error") && !r.out.contains("Exception")) {
+                    return OK;
+                }
+            }
+            if (hasRoot()) {
+                Shell.Result r = Shell.exec("am start --user " + userId + " -n "
+                        + pkg + "/" + cls + " --ez " + EXTRA_JIN_OPEN + " true", 10);
+                String out = r.out == null ? "" : r.out;
+                if (r.code == 0 && !out.contains("Error") && !out.contains("Exception")) {
+                    return OK;
+                }
+            }
+            return FAILED;
+        }
         if (!exists(c, pkg, cls)) {
             return NO_TARGET;
         }
@@ -431,6 +553,7 @@ public final class LaunchTarget {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 if (fromShortcut) {
                     intent.putExtra(EXTRA_SHORTCUT_LAUNCH, true);
+                    intent.putExtra(EXTRA_JIN_OPEN, true);
                 }
                 c.startActivity(intent);
                 return OK;
@@ -441,7 +564,8 @@ public final class LaunchTarget {
         if (!rootForce(c) || !hasRoot()) {
             return NEED_ROOT;
         }
-        Shell.Result r = Shell.exec("am start -n " + pkg + "/" + cls, 10);
+        Shell.Result r = Shell.exec("am start -n " + pkg + "/" + cls
+                + " --ez " + EXTRA_JIN_OPEN + " true", 10);
         String out = r.out == null ? "" : r.out;
         if (out.contains("Error") || out.contains("Exception") || r.code != 0) {
             return FAILED;
