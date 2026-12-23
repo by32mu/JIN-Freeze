@@ -465,6 +465,18 @@ public final class JinHookConfig {
     }
 
     /**
+     * 该实例是否在冻结名单里（已排除白名单；不看当前标签勾选，供关联应用联动用）。
+     */
+    public static boolean isListed(String pkg, int userId) {
+        Snapshot snap = snapshot();
+        if (snap == null || pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        String key = instanceKey(pkg, userId);
+        return snap.packages.contains(key) || snap.packages.contains(pkg);
+    }
+
+    /**
      * 某个实例键（pkg 或 pkg@999）的副应用。
      * 从桌面点开主应用时，副应用也要跟着解冻 —— 与凚列表里的联动一致。
      */

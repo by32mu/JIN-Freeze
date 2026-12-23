@@ -1618,6 +1618,9 @@ public class JinLiteService extends IJinLite.Stub {
         String key = keyOf(pkg, userId);
         if (isOwnPackage(pkg)) {
             fgKey = key;
+            // 进了凚再回到主应用（比如从列表/半屏面板冻了副应用后返回），算一次重新进入前台，
+            // 清掉去重标记，返回主应用时才会重新联动解冻副应用
+            lastPairMainKey = "";
             return;
         }
         if (isShellOnlyPackage(pkg)) {
@@ -2669,9 +2672,27 @@ public class JinLiteService extends IJinLite.Stub {
      */
     private void freezePkgs(Set<String> keys, boolean recordLock, boolean allowForeground) {
         final boolean suspend = useSuspend;
-        final Set<String> targets = new HashSet<>(keys);
-        targets.remove(SELF_PKG);
-        targets.removeAll(whitelist);
+        Set<String> targetSet = new HashSet<>(keys);
+        targetSet.remove(SELF_PKG);
+        targetSet.removeAll(whitelist);
+        // 主副应用关联：主应用被划卡/锁屏/后台定时冻结时，名单内的关联副应用一起冻结（一层）
+        Set<String> expanded = new HashSet<>(targetSet);
+        for (String key : targetSet) {
+            java.util.List<String> subs = companionPairs.get(key);
+            if (subs == null || subs.isEmpty()) {
+                continue;
+            }
+            for (String sub : subs) {
+                if (sub == null || sub.isEmpty() || SELF_PKG.equals(sub)) {
+                    continue;
+                }
+                if (whitelist.contains(sub) || whitelist.contains(packagePart(sub))) {
+                    continue;
+                }
+                expanded.add(sub);
+            }
+        }
+        final Set<String> targets = expanded;
         if (targets.isEmpty()) {
             return;
         }

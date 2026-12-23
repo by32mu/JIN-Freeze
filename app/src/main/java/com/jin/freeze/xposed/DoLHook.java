@@ -243,6 +243,10 @@ final class DoLHook {
         if (!silentOpen && !linkThaw
                 && !appJump && !shortcutStart && !relayStart && !jinSelfOpen
                 && !(launcherShow && launcherStart) && !pausedLauncher) {
+            // 主应用本身没被冻（因此不会走下面的解冻分支）时，从桌面点它仍要联动解冻副应用
+            if (launcherStart) {
+                thawSubs(pkg, targetUser, kit);
+            }
             return;
         }
         if (relayStart) {

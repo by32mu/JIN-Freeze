@@ -18075,6 +18075,8 @@ public class FreezeListActivity extends BaseActivity {
             }
         }
         prefs().edit().putString(KEY_SUB_PAIRS, sb.toString()).apply();
+        // 关联应用变化要立刻同步给 LSPosed / RootFlash 守护，否则新增/暂停/删除关联后要等到下一次杂项同步才生效
+        SwipeFreeze.syncAsync(this);
         refreshPairEntry();
     }
 

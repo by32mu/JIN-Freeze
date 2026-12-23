@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -58,6 +59,38 @@ final class JinFreeze {
     private JinFreeze() {
     }
 
+    /** 展开一层主副关联：主应用在冻结集合里时，把名单内、未在白名单的副应用一起带上。 */
+    private static List<JinHookConfig.Instance> withCompanions(
+            Collection<JinHookConfig.Instance> instances) {
+        List<JinHookConfig.Instance> out = new ArrayList<>(instances);
+        Set<String> seen = new HashSet<>();
+        for (JinHookConfig.Instance instance : out) {
+            if (instance != null) {
+                seen.add(instance.key());
+            }
+        }
+        int mainCount = out.size();
+        for (int i = 0; i < mainCount; i++) {
+            JinHookConfig.Instance main = out.get(i);
+            if (main == null || main.pkg == null || main.pkg.isEmpty()) {
+                continue;
+            }
+            String mainKey = main.userId == 0 ? main.pkg : main.pkg + "@" + main.userId;
+            for (String sub : JinHookConfig.subsOf(mainKey)) {
+                JinHookConfig.Instance si = JinHookConfig.parseInstance(sub);
+                if (si == null || seen.contains(si.key())) {
+                    continue;
+                }
+                if (!JinHookConfig.isListed(si.pkg, si.userId)) {
+                    continue;
+                }
+                seen.add(si.key());
+                out.add(si);
+            }
+        }
+        return out;
+    }
+
     /** 批量冻结：每条按自己的用户号执行；整批只落一次盘（1 行汇总 + 失败明细）。 */
     static void freezeAll(Collection<JinHookConfig.Instance> instances, String reason) {
         freezeAll(instances, reason, null);
@@ -73,7 +106,7 @@ final class JinFreeze {
         if (instances == null || instances.isEmpty()) {
             return;
         }
-        final List<JinHookConfig.Instance> list = new ArrayList<>(instances);
+        final List<JinHookConfig.Instance> list = withCompanions(instances);
         EXECUTOR.execute(() -> {
             int done = 0;
             int skipped = 0;
@@ -161,6 +194,11 @@ final class JinFreeze {
     }
 
     private static void enqueueFreeze(String pkg, String reason, int userId, boolean useProtect) {
+        enqueueFreeze(pkg, reason, userId, useProtect, true);
+    }
+
+    private static void enqueueFreeze(String pkg, String reason, int userId,
+                                      boolean useProtect, boolean cascadeCompanions) {
         if (pkg == null || pkg.isEmpty()) {
             return;
         }
@@ -200,8 +238,26 @@ final class JinFreeze {
                     LauncherCollapse.collapse(pkg, userId);
                 } catch (Throwable ignored) {
                 }
+                if (cascadeCompanions) {
+                    enqueueCompanions(key, reason, userId, useProtect);
+                }
             }
         });
+    }
+
+    /** 主应用被冻结后，把关联副应用按同样方式一起冻结（一层）。 */
+    private static void enqueueCompanions(String mainKey, String reason,
+                                          int mainUserId, boolean useProtect) {
+        for (String sub : JinHookConfig.subsOf(mainKey)) {
+            JinHookConfig.Instance si = JinHookConfig.parseInstance(sub);
+            if (si == null || si.key().equals(mainKey)) {
+                continue;
+            }
+            if (!JinHookConfig.isListed(si.pkg, si.userId)) {
+                continue;
+            }
+            enqueueFreeze(si.pkg, reason, si.userId, useProtect, false);
+        }
     }
 
     /**
@@ -209,6 +265,11 @@ final class JinFreeze {
      * 用于「划掉后台立即暂停」，暂停后补一刀 force-stop。
      */
     static void freezeSuspended(String pkg, String reason, int userId) {
+        freezeSuspended(pkg, reason, userId, true);
+    }
+
+    private static void freezeSuspended(String pkg, String reason, int userId,
+                                        boolean cascadeCompanions) {
         if (pkg == null || pkg.isEmpty()) {
             return;
         }
@@ -260,6 +321,16 @@ final class JinFreeze {
                 try {
                     LauncherCollapse.collapse(pkg, userId);
                 } catch (Throwable ignored) {
+                }
+                if (cascadeCompanions) {
+                    for (String sub : JinHookConfig.subsOf(key)) {
+                        JinHookConfig.Instance si = JinHookConfig.parseInstance(sub);
+                        if (si == null || si.key().equals(key)
+                                || !JinHookConfig.isListed(si.pkg, si.userId)) {
+                            continue;
+                        }
+                        freezeSuspended(si.pkg, reason, si.userId, false);
+                    }
                 }
             }
         });
