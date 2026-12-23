@@ -661,6 +661,11 @@ final class JinFreeze {
         if (manager == null || cn == null) {
             return null;
         }
+        // 分身用户 enabled 状态刚切回 ENABLED 时，ActivityStarter 的解析缓存可能还没刷；
+        // 带 MATCH_DISABLED_COMPONENTS 先拿到 ActivityInfo，再由 makeLaunchable 清掉禁用标记，
+        // 避免第一次点击因 aInfo=null 直接失败、要点第二次。
+        long longFlags = PackageManager.MATCH_DISABLED_COMPONENTS;
+        int intFlags = PackageManager.MATCH_DISABLED_COMPONENTS;
         for (Method method : manager.getClass().getMethods()) {
             if (!"getActivityInfo".equals(method.getName())) {
                 continue;
@@ -671,9 +676,9 @@ final class JinFreeze {
             }
             Object flags;
             if (types[1] == long.class) {
-                flags = Long.valueOf(0L);
+                flags = Long.valueOf(longFlags);
             } else if (types[1] == int.class) {
-                flags = Integer.valueOf(0);
+                flags = Integer.valueOf(intFlags);
             } else {
                 continue;
             }

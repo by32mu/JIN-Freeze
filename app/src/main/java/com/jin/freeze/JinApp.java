@@ -54,6 +54,12 @@ public class JinApp extends Application {
         // 免解中继可能作为进程首个入口被系统拉起：先让 ShizukuGate 拿到 Context，
         // 否则 authorized() 会因 appCtx==null 误判未授权，Shizuku 通道直接退化。
         ShizukuGate.installed(this);
+        // 与第三方 Shizuku 兼容管理器（如 Stellar）对齐：主动向本应用的 ShizukuProvider
+        // 请求一次 Binder，确保服务端下发的 Binder 已在进程内完成注册。
+        try {
+            rikka.shizuku.ShizukuProvider.requestBinderForNonProviderProcess(this);
+        } catch (Throwable ignored) {
+        }
         RelayConfig.sync(this);
         // 更新后重新压制：仅开关开启时注册动态广播并按需恢复周期 Job
         try {

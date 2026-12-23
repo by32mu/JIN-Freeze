@@ -11,6 +11,8 @@ import rikka.shizuku.Shizuku;
 public final class ShizukuGate {
 
     public static final String PKG = "moe.shizuku.privileged.api";
+    /** 第三方 Shizuku 兼容管理器 Stellar（内置 Shizuku 兼容层，走同一套 Shizuku API/Binder）。 */
+    public static final String STELLAR_PKG = "roro.stellar.manager";
     private static final int REQUEST_CODE = 0x5A17;
     private static final String PREFS = "shizuku_gate";
     private static final String KEY_GRANTED = "authorized";
@@ -38,9 +40,50 @@ public final class ShizukuGate {
      * 与「Shizuku 列表里有凚」一致。
      */
     public static boolean authorized() {
-        return appCtx != null
-                && appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getBoolean(KEY_GRANTED, false);
+        if (appCtx == null) {
+            return false;
+        }
+        if (appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_GRANTED, false)) {
+            return true;
+        }
+        // 官方 Shizuku 上不能完全信 checkSelfPermission()（部分 ROM API_V23 安装即授予），
+        // 但 Stellar / Sui 等第三方兼容层把授权名单放在自己的服务端，凚本地没有回调记录时
+        // 应以服务端返回的 GRANTED 为准并同步到本地，否则对方已授权凚仍显示未授权。
+        if (!officialInstalled(appCtx) || stellarInstalled(appCtx)) {
+            try {
+                if (Shizuku.pingBinder()
+                        && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                    appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                            .edit().putBoolean(KEY_GRANTED, true)
+                            .putBoolean(KEY_DECLINED, false).apply();
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
+    private static boolean officialInstalled(Context c) {
+        try {
+            c.getPackageManager().getPackageInfo(PKG, 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean stellarInstalled(Context c) {
+        if (c == null) {
+            return false;
+        }
+        try {
+            c.getPackageManager().getPackageInfo(STELLAR_PKG, 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static void setAuthorized(boolean granted) {
@@ -68,10 +111,13 @@ public final class ShizukuGate {
 
     public static boolean installed(Context c) {
         remember(c);
-        try {
-            c.getPackageManager().getPackageInfo(PKG, 0);
+        if (officialInstalled(c) || stellarInstalled(c)) {
             return true;
-        } catch (Exception e) {
+        }
+        // Sui / 其他第三方 fork 可能没有对应包名，仅通过 Shizuku 兼容 Binder 提供服务
+        try {
+            return Shizuku.pingBinder();
+        } catch (Throwable e) {
             return false;
         }
     }

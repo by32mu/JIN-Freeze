@@ -40,6 +40,8 @@ public final class DhizukuGate {
     private static Context appCtx;
     /** 进程内缓存：一次验证通过后不再每次暂停/解冻都重跑 init + 权限 + 委托 scope 查询（Hail 同款做法）。 */
     private static volatile boolean readyCache;
+    /** 曾经通过 Dhizuku.init() 连上过 provider（兼容沿用官方协议的第三方包名）。 */
+    private static volatile boolean providerSeen;
     private static volatile DevicePolicyManager dpmCache;
     private static final Object DPM_LOCK = new Object();
     private static final Object SCOPE_LOCK = new Object();
@@ -69,13 +71,14 @@ public final class DhizukuGate {
      */
     public static void refresh(Context c) {
         remember(c);
-        if (appCtx == null || !installed(c)) {
+        if (appCtx == null) {
             return;
         }
         try {
             if (!init()) {
                 return;
             }
+            providerSeen = true;
             boolean granted = Dhizuku.isPermissionGranted();
             if (granted != authorized(appCtx)) {
                 setAuthorized(granted);
@@ -132,6 +135,11 @@ public final class DhizukuGate {
 
     public static boolean installed(Context c) {
         remember(c);
+        // 官方包名之外，沿用官方 provider 协议的第三方实现只要 init 成功过也视为已安装；
+        // 这里只读缓存，不在主线程频繁调 Dhizuku.init()。
+        if (providerSeen) {
+            return true;
+        }
         try {
             c.getPackageManager().getPackageInfo(PKG, 0);
             return true;
@@ -140,15 +148,19 @@ public final class DhizukuGate {
         }
     }
 
-    /** Dhizuku 已安装且能连上（不代表已授权给凚）。 */
+    /** Dhizuku 服务可连通（不代表已授权给凚）；以官方 API 的 init 结果为准，不写死包名。 */
     public static boolean available(Context c) {
         remember(c);
-        return installed(c) && init();
+        return init();
     }
 
     private static boolean init() {
         try {
-            return appCtx != null && Dhizuku.init(appCtx);
+            boolean ok = appCtx != null && Dhizuku.init(appCtx);
+            if (ok) {
+                providerSeen = true;
+            }
+            return ok;
         } catch (Throwable ignored) {
             return false;
         }

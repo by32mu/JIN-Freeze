@@ -16747,9 +16747,9 @@ public class FreezeListActivity extends BaseActivity {
 
             @Override
             public boolean pauseFreeze() {
-                // 分身只能走停用；主用户按该应用记录的方式（没记录才跟随全局）。
-                // 与下面的互换项共用同一口径，保证一个显示冻结、另一个显示暂停
-                return it.userId == 0 && freezeStylePauseOf(it);
+                // 主用户和分身都按该应用记录的方式（没记录才跟随全局）；Dhizuku 只能暂停。
+                // 与 freezeSingle 和互换项共用同一口径，避免菜单显示「冻结」实际却走了暂停。
+                return freezeStylePauseOf(it);
             }
 
             @Override
@@ -40900,17 +40900,18 @@ public class FreezeListActivity extends BaseActivity {
                     }
                 });
 
-        String dhizukuStatus = !DhizukuGate.installed(this) ? "未安装"
-                : dhizukuGranted ? "已授权"
-                : DhizukuGate.available(this) ? "未授权" : "未运行";
+        final boolean dhizukuAvailable = DhizukuGate.available(this);
+        String dhizukuStatus = dhizukuGranted ? "已授权"
+                : dhizukuAvailable ? "未授权"
+                : DhizukuGate.installed(this) ? "未运行" : "未安装";
         addAuthModeRow(card, "Dhizuku", dhizukuStatus, dhizukuGranted,
                 AuthMode.DHIZUKU.equals(current),
                 () -> {
                     if (dhizukuGranted) {
                         applyAuthMode(AuthMode.DHIZUKU, refresh, d);
-                    } else if (!DhizukuGate.installed(this)) {
+                    } else if (!dhizukuAvailable && !DhizukuGate.installed(this)) {
                         toast("未安装 Dhizuku");
-                    } else if (!DhizukuGate.available(this)) {
+                    } else if (!dhizukuAvailable) {
                         toast("Dhizuku 服务未运行，请先打开 Dhizuku");
                     } else {
                         d.dismiss();
@@ -41268,12 +41269,14 @@ public class FreezeListActivity extends BaseActivity {
                     main.postDelayed(this::maybeShowModeOnboarding, 800);
                     return;
                 }
-                if (!DhizukuGate.installed(this)) {
-                    main.post(() -> showPrivilegeMissingDialog(
-                            "当前选择 Dhizuku 授权，但未安装 Dhizuku。"));
+                if (!DhizukuGate.available(this)) {
+                    final boolean dhizukuInstalled = DhizukuGate.installed(this);
+                    main.post(() -> showPrivilegeMissingDialog(dhizukuInstalled
+                            ? "当前选择 Dhizuku 授权，请先打开 Dhizuku 并授权凚。"
+                            : "当前选择 Dhizuku 授权，但未安装 Dhizuku。"));
                     return;
                 }
-                if (DhizukuGate.available(this) && !dhizukuAutoAsked) {
+                if (!dhizukuAutoAsked) {
                     dhizukuAutoAsked = true;
                     main.post(() -> DhizukuGate.requestAnyway(() ->
                             recheckPrivilegeAsync(true, false, () -> showPrivilegeMissingDialog(
@@ -41691,17 +41694,97 @@ public class FreezeListActivity extends BaseActivity {
                     outputs.putAll(execPmBatchUnfreeze(zeroKeys));
                 }
             }
-            // 分身整批一条脚本执行（2026-12-15 用户：17 个分身逐个 su 跑能优化吗）——
-            // 原来每分身各起一次 su + pm，17 个分身就是 17 次进程启动；
-            // 现在只起一次 su，脚本内逐条带 --user N 执行，按 @@PKG@@ 标记切回各分身结果。
-            List<String> cloneKeys = new ArrayList<>();
+            // 分身：暂停组走 suspend（与主用户同口径）；冻结组与解冻组仍整批一条脚本。
+            // 不能所有分身都走 pm disable-user，否则应用自己选了「暂停」也会被底部按钮冻成停用；
+            // 停用前若还挂着暂停也先撤掉，避免同时处于 suspended + disabled 两态。
+            List<String> cloneDisableKeys = new ArrayList<>();
+            List<String> clonePauseKeys = new ArrayList<>();
+            Set<String> clonePausedDone = new HashSet<>();
             for (Item it : targets) {
-                if (it.userId != 0) {
-                    cloneKeys.add(it.pkg);
+                if (it.userId == 0) continue;
+                if (!freeze) {
+                    cloneDisableKeys.add(it.pkg);
+                    continue;
+                }
+                // 列表首帧可能还没读到分身的暂停真值；这里补查一次，已经暂停的直接算到位，不改它
+                if (Boolean.TRUE.equals(SuspendSupport.suspendedOne(packagePart(it.pkg), it.userId))) {
+                    clonePausedDone.add(it.pkg);
+                    outputs.put(it.pkg, "");
+                    continue;
+                }
+                if (freezeStylePauseOf(it) && !(DhizukuGate.only(this) || AuthMode.isDhizuku(this))) {
+                    clonePauseKeys.add(it.pkg);
+                } else {
+                    cloneDisableKeys.add(it.pkg);
                 }
             }
-            if (!cloneKeys.isEmpty()) {
-                outputs.putAll(execPmBatchByUser(cloneKeys, freeze));
+            for (String key : clonePauseKeys) {
+                String name = packagePart(key);
+                int uid = userIdPart(key);
+                String label = name;
+                for (Item it : targets) {
+                    if (it.pkg.equals(key)) {
+                        label = it.label;
+                        break;
+                    }
+                }
+                PrivShell.Result r = SuspendSupport.suspend(this, name, label, uid);
+                boolean ok = suspendApplied(key, r);
+                recordDiagOp("批量暂停(分身)", SuspendSupport.suspendCommand(name, label, uid), r);
+                if (ok) {
+                    PrivShell.exec("am force-stop --user " + uid + " " + name, 10);
+                    outputs.put(key, "");
+                } else {
+                    outputs.put(key, "error: " + (r == null || r.out == null ? "suspend failed" : r.out));
+                }
+            }
+            if (freeze && !cloneDisableKeys.isEmpty()) {
+                // 从暂停转停用前先撤暂停，避免分身同时挂 suspended 和 disabled
+                for (String key : cloneDisableKeys) {
+                    String name = packagePart(key);
+                    int uid = userIdPart(key);
+                    if (Boolean.TRUE.equals(SuspendSupport.suspendedOne(name, uid))) {
+                        SuspendSupport.unsuspend(name, uid);
+                    }
+                }
+            }
+            if (!cloneDisableKeys.isEmpty()) {
+                outputs.putAll(execPmBatchByUser(cloneDisableKeys, freeze));
+            }
+            if (!freeze && !cloneDisableKeys.isEmpty()) {
+                // pm unsuspend 对 CLI 创建的分身暂停可能不生效，按真值兜底再撤一次
+                for (String key : cloneDisableKeys) {
+                    String name = packagePart(key);
+                    int uid = userIdPart(key);
+                    if (Boolean.TRUE.equals(SuspendSupport.suspendedOne(name, uid))) {
+                        SuspendSupport.unsuspend(name, uid);
+                        PrivShell.exec("pm enable --user " + uid + " " + name, 20);
+                        outputs.put(key, Boolean.TRUE.equals(
+                                SuspendSupport.suspendedOne(name, uid))
+                                ? "error: still suspended" : "");
+                    }
+                }
+            }
+            if (freeze) {
+                boolean cloneStyleChanged = false;
+                for (Item it : targets) {
+                    if (it.userId == 0) continue;
+                    if (clonePauseKeys.contains(it.pkg) || clonePausedDone.contains(it.pkg)) {
+                        // 分身 Item.pkg 已经是「包名@用户」实例键，不能再套一层 storageKey
+                        com.jin.freeze.core.FreezeStyle.set(this,
+                                it.pkg,
+                                com.jin.freeze.core.FreezeStyle.PAUSE);
+                        cloneStyleChanged = true;
+                    } else if (cloneDisableKeys.contains(it.pkg)) {
+                        com.jin.freeze.core.FreezeStyle.set(this,
+                                it.pkg,
+                                com.jin.freeze.core.FreezeStyle.FREEZE);
+                        cloneStyleChanged = true;
+                    }
+                }
+                if (cloneStyleChanged) {
+                    com.jin.freeze.core.SwipeFreeze.syncAsync(this);
+                }
             }
             // 解冻时主用户的暂停多是 CLI（suspender=com.android.shell）建的，pm unsuspend 不生效；
             // 先按真值真正撤销，再走下面的「是否已退出暂停」判定
@@ -41741,6 +41824,23 @@ public class FreezeListActivity extends BaseActivity {
                 suspendCandidates.retainAll(zeroNames);
             }
             Set<String> suspendedTruth = SuspendSupport.suspendedTruth(suspendCandidates);
+            if (freeze) {
+                // 批量暂停刚下发完，dumpsys 可能还没刷新；CLI 已明确成功暂停的包先记进缓存，
+                // 避免列表刷新后读不到 suspended=true，实际已暂停却没有双竖杠标识（也避免误报失败）。
+                Set<String> justPaused = new HashSet<>();
+                for (String key : pauseKeys) {
+                    String out = outputs.get(key);
+                    if (out != null && out.isEmpty()) {
+                        justPaused.add(packagePart(key));
+                    }
+                }
+                if (!justPaused.isEmpty()) {
+                    if (suspendedTruth == null) {
+                        suspendedTruth = new HashSet<>();
+                    }
+                    suspendedTruth.addAll(justPaused);
+                }
+            }
             // 三态：null 表示这次没读到，绝不能当成「没有暂停」去清缓存
             final boolean suspendKnown = suspendedTruth != null;
             if (!suspendKnown) {
@@ -42144,28 +42244,29 @@ public class FreezeListActivity extends BaseActivity {
      * 失败时返回 false 走原来的同步解冻兜底。
      */
     private boolean tryFastOpenFrozen(Item it, boolean recordRecent) {
-        if (it == null || it.userId != 0 || !hookActiveCached()) {
+        if (it == null || !hookActiveCached()) {
             return false;
         }
         final String name = packagePart(it.pkg);
-        if (hasCloneInstance(name)) {
-            return false;
-        }
-        Intent probe;
-        try {
-            probe = getPackageManager().getLaunchIntentForPackage(name);
-        } catch (Throwable t) {
-            probe = null;
-        }
-        if (probe == null) {
-            return false;
+        if (it.userId == 0) {
+            Intent probe;
+            try {
+                probe = getPackageManager().getLaunchIntentForPackage(name);
+            } catch (Throwable t) {
+                probe = null;
+            }
+            if (probe == null) {
+                return false;
+            }
         }
         final List<String> subKeys = subsOf(it.pkg);
         it.frozen = false;
         it.suspended = false;
         it.disabled = false;
         it.sysOff = false;
-        SuspendSupport.forget(this, name);
+        if (it.userId == 0) {
+            SuspendSupport.forget(this, name);
+        }
         rebindCells();
         launch(it, recordRecent);
         main.postDelayed(() -> {
@@ -42404,12 +42505,13 @@ public class FreezeListActivity extends BaseActivity {
                 return;
             }
             PrivShell.Result r = PrivShell.exec(
-                    "am start --user " + it.userId + " -n " + comp, 15);
+                    "am start --user " + it.userId + " -n " + comp
+                            + " --ez com.jin.freeze.extra.JIN_OPEN true", 15);
             if (r == null || r.timeout || (r.out != null && r.out.contains("Error"))) {
                 // 组件方式失败时退回 action/category，仍明确指定分身用户
                 PrivShell.exec("am start --user " + it.userId
                         + " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "
-                        + name, 15);
+                        + name + " --ez com.jin.freeze.extra.JIN_OPEN true", 15);
             }
             return;
         }
@@ -42422,6 +42524,7 @@ public class FreezeListActivity extends BaseActivity {
         // 统一改为在后台线程用 --user 0 明确启动，拿不到权限时才退回 startActivity。
         // （PrivShell 探测会阻塞，不能放在主线程）
         final Intent launch = i;
+        launch.putExtra(com.jin.freeze.core.LaunchTarget.EXTRA_JIN_OPEN, true);
         // 没有双开/分身实例的包直接用系统 startActivity 拉起：省掉 su/Shizuku 执行 am start
         // 的一次 shell 往返，点击响应明显更快；有分身实例时仍走 --user 0 的 shell 启动，避免双开选择框。
         if (!hasCloneInstance(name)) {
@@ -42437,7 +42540,8 @@ public class FreezeListActivity extends BaseActivity {
                     : launch.getComponent().flattenToShortString();
             boolean done = false;
             if (comp != null && PrivShell.available()) {
-                PrivShell.Result r = PrivShell.exec("am start --user 0 -n " + comp, 15);
+                PrivShell.Result r = PrivShell.exec("am start --user 0 -n " + comp
+                        + " --ez com.jin.freeze.extra.JIN_OPEN true", 15);
                 done = r != null && !r.timeout && r.out != null && !r.out.contains("Error");
             }
             if (!done) {

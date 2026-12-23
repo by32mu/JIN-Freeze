@@ -386,6 +386,8 @@ public final class LaunchTarget {
     // ==================== 启动 ====================
 
     public static final String EXTRA_SHORTCUT_LAUNCH = "com.jin.freeze.extra.SHORTCUT_LAUNCH";
+    /** 凚列表/选择应用页发起的打开；shell am start 时也带，DoL 据此按「凚自己打开」直接解暂停。 */
+    public static final String EXTRA_JIN_OPEN = "com.jin.freeze.extra.JIN_OPEN";
 
     /** 按目标类型分派：页面走 Intent / su，Shell 指令直接执行。 */
     public static int launch(Context c, Target t) {

@@ -518,6 +518,15 @@ public final class AppActionSheet {
             freezeText = "冻结";
         }
         addItem(c, rowBox, sheet, freezeIcon, freezeText, actions::toggleFreeze, fg, iconFg);
+        final boolean flat = actions.flatAppManage();
+        if (flat && actions.pauseActionEnabled()) {
+            // 选择应用页：暂停 / 取消暂停放在冻结之后、隐藏之前，与列表长按的顺序一致
+            boolean paused = actions.suspended();
+            addItem(c, rowBox, sheet,
+                    paused ? R.drawable.ic_sc_unlock_pause : R.drawable.ic_action_pause,
+                    paused ? "取消暂停" : "暂停",
+                    actions::togglePauseAction, fg, iconFg);
+        }
         // 「暂停」这一项：冻结/暂停方式互换，紧跟冻结/解冻；文案由调用方按该应用当前冻结方式给出，
         // 只改这一个应用，不动全局默认（一键冻结/底部冻结仍走设置里选的方式）
         String swapLabel = actions.freezeStyleSwapLabel();
@@ -542,49 +551,14 @@ public final class AppActionSheet {
                     hidden ? R.drawable.ic_tag_eye : R.drawable.ic_qp_eye_off,
                     hidden ? "取消隐藏" : "隐藏", actions::toggleHide, fg, iconFg);
         }
-        final boolean flat = actions.flatAppManage();
         // 一律 5 列：选择应用页与长按列表图标都一行五个，行距/间距同一套公式（renderTiles），视觉完全一致
         colsRef[0] = 5;
         final int cols = colsRef[0];
         // 右上角切换按钮与下方最后一列图标同心：按宫格同一套列宽算右内边距（见 alignToggleToLastColumn）
         alignToggleToLastColumn(c, header, cols, Ui.dp(c, 9), Ui.dp(c, 7), content);
-        if (flat) {
-            // 选择应用页：不套「应用管理」那一层，顺序固定为
-            // 运行 → 冻结 → 暂停 → 提取安装包 → 创建快捷方式（前两项已在上面加好）
-            if (actions.pauseActionEnabled()) {
-                // 暂停 / 取消暂停 按该应用当前是否暂停出文案，只这一项
-                boolean paused = actions.suspended();
-                addItem(c, rowBox, sheet,
-                        paused ? R.drawable.ic_sc_unlock_pause : R.drawable.ic_action_pause,
-                        paused ? "取消暂停" : "暂停",
-                        actions::togglePauseAction, fg, iconFg);
-            }
-            if (actions.extractApkEnabled()) {
-                addItem(c, rowBox, sheet, R.drawable.ic_android_robot, "提取安装包",
-                        actions::extractApk, fg, iconFg);
-            }
-            if (actions.shortcutAndComponentsEnabled()) {
-                addItem(c, rowBox, sheet, R.drawable.ic_shortcut_entry, "创快捷方式",
-                        actions::createShortcut, fg, iconFg);
-            }
-            // 签名查询 / 目录关联：选择应用页长按图标也要能查
-            addItem(c, rowBox, sheet, R.drawable.ic_signature_query, "签名查询",
-                    actions::signatureQuery, fg, iconFg);
-            addItem(c, rowBox, sheet, R.drawable.ic_dir_link, "目录关联",
-                    actions::dirLink, fg, iconFg);
-            addItem(c, rowBox, sheet, R.drawable.ic_app_detail, "应用详情",
-                    actions::appDetail, fg, iconFg);
-            // 权限管理：选择应用页没有「应用管理」那一层，按用户口径把同一入口平铺到这里
-            addItem(c, rowBox, sheet, R.drawable.ic_perm_shield, "权限管理",
-                    actions::permissionManage, fg, iconFg);
-            // 系统管理（原系统信息，2026-12-10 用户定名 + 换问号圆圈标识）：跳系统「应用信息」页，
-            // 与 列表长按 → 应用管理 → 系统管理 同一动作、同一图标，
-            // 只是位置和分类不同（这里平铺在主菜单，列表那边收在「应用管理」里）
-            if (actions.flatAppInfoEnabled()) {
-                addItem(c, rowBox, sheet, R.drawable.ic_action_sys_manage, "系统管理",
-                        actions::appSettings, fg, iconFg);
-            }
-        } else {
+        // 选择应用页：一级只留启动 / 冻结(解冻) / 暂停(取消暂停) / 隐藏 / 应用管理，
+        // 其余管理项统一收进「应用管理」二级面板（与列表长按同构）
+        if (!flat) {
             // 列表模式点一下就地折叠展开，宫格模式点进去开二级面板。
             // 「应用管理」本身放到所有一级项之后（用户要求：第二排最后一格），见本段末尾
         }
@@ -618,10 +592,8 @@ public final class AppActionSheet {
             // 「移除并解冻 / 移除并取消暂停」已按用户要求收进「应用管理」二级面板
             // （入口在 FreezeListActivity.showAppManageSheet 里）
         }
-        // 应用管理：固定排在所有一级项之后 = 一行五个里的第二排最后一格
-        if (!flat) {
-            addManageEntry(c, rowBox, sheet, actions, fg, iconFg);
-        }
+        // 应用管理：固定排在所有一级项之后 = 一行五个里的第二排最后一格；选择应用页与列表一致也走二级面板
+        addManageEntry(c, rowBox, sheet, actions, fg, iconFg);
         // 上面的 addItem 已经把行和条目都备好了，这里只决定先露哪一种
         applyMenuLayout(c, content, rowBox, tileBox, sheet, gridOn(c), fg, iconFg, cols);
         toggle.setImageResource(gridOn(c)

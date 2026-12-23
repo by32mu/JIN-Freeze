@@ -134,6 +134,12 @@ final class DoLHook {
         if (users.isEmpty()) {
             return;
         }
+        // HyperOS 对分身启动也会走到这里，但传入的 userId 仍是 0；同包同时有主用户和分身时
+        // 无法从这里判断点的是哪一个。宁可不提前启用，也不要误把主用户解冻；真正的
+        // executeRequest 阶段会带正确的 userId（如 999）再启用并重解析。
+        if (users.size() > 1) {
+            return;
+        }
         int userId = users.contains(0) ? 0 : users.get(0);
         if (JinFreeze.isEnabledNow(pkg, userId)) {
             return;
@@ -214,7 +220,11 @@ final class DoLHook {
                 && isThirdPartyCaller(request, intent) && !JinHookConfig.relayException(pkg);
         // 凚列表/最近行自己发起启动：直接沿用 DoL 活体解冻，在 system_server 里抹掉暂停/启用标记后立即放行，
         // 不在应用侧等 root shell / pm 子进程；效果类似黑白门「增强服务」的直接启动变灰应用。
-        boolean jinSelfOpen = isJinSelf(request);
+        // 带双开时列表改用 shell am start，调用方包名会变成 com.android.shell，所以再加一个
+        // 凚专属的 Boolean extra 作为标记，保证仍按「凚自己打开」处理，不弹系统暂停确认框。
+        boolean jinOpenMarked = intent != null && intent.getBooleanExtra(
+                com.jin.freeze.core.LaunchTarget.EXTRA_JIN_OPEN, false);
+        boolean jinSelfOpen = isJinSelf(request) || jinOpenMarked;
         boolean silentOpen = JinHookConfig.silentOpenEnabled();
         boolean linkThaw = JinHookConfig.linkThawEnabled();
         boolean launcherShow = JinHookConfig.launcherShowEnabled();

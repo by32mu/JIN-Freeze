@@ -34,6 +34,7 @@ import com.jin.freeze.core.AppIconCache;
 import com.jin.freeze.core.AuthMode;
 import com.jin.freeze.core.DhizukuGate;
 import com.jin.freeze.core.FreezeProtect;
+import com.jin.freeze.core.HideSupport;
 import com.jin.freeze.core.Pinyin;
 import com.jin.freeze.core.PrivRequest;
 import com.jin.freeze.core.PrivShell;
@@ -88,6 +89,8 @@ public class AppFreezeActivity extends BaseActivity {
         boolean frozen;
         /** 走降级通道（pm suspend）冻结。 */
         boolean suspended;
+        /** 系统隐藏位 / 隐藏账本（与冻结相互独立）。 */
+        boolean hidden;
     }
 
     /** 一个格子的视图引用：状态变化时原地更新，过滤/搜索时重建。 */
@@ -1687,6 +1690,10 @@ public class AppFreezeActivity extends BaseActivity {
 
             @Override
             public void toggleFreeze() {
+                if (a.hidden) {
+                    JinToast.show(AppFreezeActivity.this, "「" + a.label + "」是隐藏状态，请用「取消隐藏」");
+                    return;
+                }
                 if (a.frozen) {
                     doPickUnfreeze(a, cells.get(instanceKey(a.pkg, a.userId)));
                 } else {
@@ -1697,6 +1704,31 @@ public class AppFreezeActivity extends BaseActivity {
             @Override
             public boolean suspended() {
                 return a.suspended;
+            }
+
+            @Override
+            public boolean hideMode() {
+                // 与列表长按同一口径：只有 root / root 身份 Shizuku / Dhizuku 等有隐藏能力时才给入口
+                return HideSupport.modeOn(AppFreezeActivity.this)
+                        && HideSupport.available(AppFreezeActivity.this);
+            }
+
+            @Override
+            public boolean hidden() {
+                Boolean h = HideSupport.hiddenOne(AppFreezeActivity.this, a.pkg, a.userId);
+                if (h != null) {
+                    a.hidden = h;
+                }
+                return a.hidden;
+            }
+
+            @Override
+            public void toggleHide() {
+                if (a.hidden) {
+                    unhideInPicker(a);
+                } else {
+                    hideInPicker(a);
+                }
             }
 
             @Override
@@ -1752,8 +1784,13 @@ public class AppFreezeActivity extends BaseActivity {
 
             @Override
             public boolean flatAppManage() {
-                // 选择应用页：不要「应用管理」那一层，提取安装包 / 暂停 / 系统信息直接露
+                // 选择应用页仍是一级菜单直接展示，但管理项收进「应用管理」二级面板（与列表长按一致）
                 return true;
+            }
+
+            @Override
+            public void openAppManage() {
+                showAppManageSheet(a);
             }
 
             @Override
@@ -1809,6 +1846,14 @@ public class AppFreezeActivity extends BaseActivity {
             }
 
             @Override
+            public void components() {
+                startActivity(new Intent(AppFreezeActivity.this, ComponentListActivity.class)
+                        .putExtra(ComponentListActivity.EXTRA_PKG, a.pkg)
+                        .putExtra(ComponentListActivity.EXTRA_USER, a.userId)
+                        .putExtra(ComponentListActivity.EXTRA_LABEL, a.label));
+            }
+
+            @Override
             public void permissionManage() {
                 startActivity(new Intent(AppFreezeActivity.this, PermissionManageActivity.class)
                         .putExtra(PermissionManageActivity.EXTRA_PKG, a.pkg)
@@ -1816,6 +1861,118 @@ public class AppFreezeActivity extends BaseActivity {
             }
 
         });
+    }
+
+    /** 选择应用页的隐藏：与冻结列表长按的隐藏同口径；隐藏前未冻结的不把它变成冻结。 */
+    private void hideInPicker(App a) {
+        if (working) {
+            return;
+        }
+        working = true;
+        final boolean wasFrozen = a.frozen && !a.hidden;
+        IO.execute(() -> {
+            HideSupport.Result r = HideSupport.hide(this, a.pkg, a.userId);
+            if (r.ok && !wasFrozen && a.userId == 0) {
+                // pm hide 的副作用窗口后恢复启用，保持「只隐藏、不冻结」
+                android.os.SystemClock.sleep(600);
+                PrivShell.exec("pm enable --user 0 " + a.pkg + " >/dev/null 2>&1", 10);
+            }
+            final HideSupport.Result result = r;
+            main.post(() -> {
+                working = false;
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (!result.ok) {
+                    Ui.smallDialog(this, "隐藏失败", a.label + "：" + result.message, "知道了");
+                    return;
+                }
+                a.hidden = true;
+                if (!wasFrozen) {
+                    a.frozen = true;
+                }
+                Cell cell = cells.get(instanceKey(a.pkg, a.userId));
+                if (cell != null) {
+                    bindCell(a, cell);
+                }
+                SwipeFreeze.syncAsync(this);
+                JinToast.show(this, "已隐藏：" + a.label);
+            });
+        });
+    }
+
+    /** 选择应用页取消隐藏；成功后按系统真值刷新冻结状态。 */
+    private void unhideInPicker(App a) {
+        if (working) {
+            return;
+        }
+        working = true;
+        IO.execute(() -> {
+            HideSupport.Result r = HideSupport.unhide(this, a.pkg, a.userId);
+            final HideSupport.Result result = r;
+            main.post(() -> {
+                working = false;
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (!result.ok) {
+                    Ui.smallDialog(this, "取消隐藏失败", a.label + "：" + result.message, "知道了");
+                    return;
+                }
+                a.hidden = false;
+                a.frozen = false;
+                a.suspended = false;
+                Cell cell = cells.get(instanceKey(a.pkg, a.userId));
+                if (cell != null) {
+                    bindCell(a, cell);
+                }
+                SwipeFreeze.syncAsync(this);
+                JinToast.show(this, "已取消隐藏：" + a.label);
+                refreshFrozen();
+            });
+        });
+    }
+
+    /** 选择应用页的「应用管理」二级面板：项目与顺序和主列表长按保持一致。 */
+    private void showAppManageSheet(final App a) {
+        java.util.List<AppActionSheet.TextItem> list = new java.util.ArrayList<>();
+        final boolean geek = listPrefs().getBoolean("geek_mode", true);
+        if (geek) {
+            list.add(new AppActionSheet.TextItem(R.drawable.ic_shortcut_entry, "创快捷方式", null,
+                    () -> openShortcutCreate(a)));
+        }
+        list.add(new AppActionSheet.TextItem(R.drawable.ic_signature_query, "签名查询", null,
+                () -> startActivity(new Intent(AppFreezeActivity.this, SignatureInfoActivity.class)
+                        .putExtra(SignatureInfoActivity.EXTRA_PKG, a.pkg)
+                        .putExtra(SignatureInfoActivity.EXTRA_LABEL, a.label))));
+        list.add(new AppActionSheet.TextItem(R.drawable.ic_dir_link, "目录关联", null,
+                () -> startActivity(new Intent(AppFreezeActivity.this, DirLinkActivity.class)
+                        .putExtra(DirLinkActivity.EXTRA_PKG, a.pkg)
+                        .putExtra(DirLinkActivity.EXTRA_LABEL, a.label))));
+        list.add(new AppActionSheet.TextItem(R.drawable.ic_app_detail, "应用详情", null,
+                () -> startActivity(new Intent(AppFreezeActivity.this, AppDetailActivity.class)
+                        .putExtra(AppDetailActivity.EXTRA_PKG, a.pkg)
+                        .putExtra(AppDetailActivity.EXTRA_LABEL, a.label))));
+        if (geek) {
+            list.add(new AppActionSheet.TextItem(R.drawable.ic_components, "组件", null,
+                    () -> startActivity(new Intent(AppFreezeActivity.this, ComponentListActivity.class)
+                            .putExtra(ComponentListActivity.EXTRA_PKG, a.pkg)
+                            .putExtra(ComponentListActivity.EXTRA_USER, a.userId)
+                            .putExtra(ComponentListActivity.EXTRA_LABEL, a.label))));
+        }
+        list.add(new AppActionSheet.TextItem(R.drawable.ic_perm_shield, "权限管理", null,
+                () -> startActivity(new Intent(AppFreezeActivity.this, PermissionManageActivity.class)
+                        .putExtra(PermissionManageActivity.EXTRA_PKG, a.pkg)
+                        .putExtra(PermissionManageActivity.EXTRA_LABEL, a.label))));
+        if (PrivShell.mode() != PrivShell.Mode.NONE) {
+            list.add(new AppActionSheet.TextItem(R.drawable.ic_android_robot, "提取安装包", null,
+                    () -> AppFreezeActivity.this.extractApk(a)));
+        }
+        list.add(new AppActionSheet.TextItem(R.drawable.ic_action_sys_manage, "系统管理", null,
+                () -> openAppSettings(a.pkg)));
+        AppActionSheet.showTextMenu(this, "应用管理 · " + a.label,
+                WallpaperSource.MODE_PANEL, 100, list,
+                false, 5, () -> showAppSheet(a), AppActionSheet.PAD_BOTTOM_PANEL_DP);
     }
 
     private SharedPreferences listPrefs() {
@@ -2821,11 +2978,12 @@ public class AppFreezeActivity extends BaseActivity {
                 return;
             }
             PrivShell.Result r = PrivShell.exec(
-                    "am start --user " + a.userId + " -n " + comp, 15);
+                    "am start --user " + a.userId + " -n " + comp
+                            + " --ez com.jin.freeze.extra.JIN_OPEN true", 15);
             if (r == null || r.timeout || (r.out != null && r.out.contains("Error"))) {
                 PrivShell.exec("am start --user " + a.userId
                         + " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "
-                        + a.pkg, 15);
+                        + a.pkg + " --ez com.jin.freeze.extra.JIN_OPEN true", 15);
             }
             return;
         }
@@ -2836,12 +2994,14 @@ public class AppFreezeActivity extends BaseActivity {
         }
         // 有双开时直接用 startActivity 会弹「主应用还是双开」：在后台线程明确 --user 0 启动
         final Intent launch = i;
+        launch.putExtra(com.jin.freeze.core.LaunchTarget.EXTRA_JIN_OPEN, true);
         IO.execute(() -> {
             String comp = launch.getComponent() == null ? null
                     : launch.getComponent().flattenToShortString();
             boolean done = false;
             if (comp != null && PrivShell.available()) {
-                PrivShell.Result r = PrivShell.exec("am start --user 0 -n " + comp, 15);
+                PrivShell.Result r = PrivShell.exec("am start --user 0 -n " + comp
+                        + " --ez com.jin.freeze.extra.JIN_OPEN true", 15);
                 done = r != null && !r.timeout && r.out != null && !r.out.contains("Error");
             }
             if (!done) {
