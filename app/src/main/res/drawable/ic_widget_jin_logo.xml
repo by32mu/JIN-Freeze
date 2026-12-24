@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 小组件底部按钮内层图案：从凚 logo（ic_launcher_foreground）提取的透明底雪花，
+     几何与 ic_donghua_logo 一致；颜色沿用底部按钮的 @color/fab_snowflake，深浅色都跟随原按钮。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="56"
+    android:viewportHeight="56">
+
+    <group
+        android:translateX="-26"
+        android:translateY="-26">
+
+        <group
+            android:pivotX="54"
+            android:pivotY="54"
+            android:rotation="0">
+            <path
+                android:pathData="M54,30 L54,78"
+                android:strokeColor="@color/fab_snowflake"
+                android:strokeLineCap="round"
+                android:strokeWidth="4" />
+            <path
+                android:pathData="M54,37 L49,42 M54,37 L59,42 M54,71 L49,66 M54,71 L59,66"
+                android:strokeColor="@color/fab_snowflake"
+                android:strokeLineCap="round"
+                android:strokeWidth="3.6" />
+        </group>
+
+        <group
+            android:pivotX="54"
+            android:pivotY="54"
+            android:rotation="60">
+            <path
+                android:pathData="M54,30 L54,78"
+                android:strokeColor="@color/fab_snowflake"
+                android:strokeLineCap="round"
+                android:strokeWidth="4" />
+            <path
+                android:pathData="M54,37 L49,42 M54,37 L59,42 M54,71 L49,66 M54,71 L59,66"
+                android:strokeColor="@color/fab_snowflake"
+                android:strokeLineCap="round"
+                android:strokeWidth="3.6" />
+        </group>
+
+        <group
+            android:pivotX="54"
+            android:pivotY="54"
+            android:rotation="120">
+            <path
+                android:pathData="M54,30 L54,78"
+                android:strokeColor="@color/fab_snowflake"
+                android:strokeLineCap="round"
+                android:strokeWidth="4" />
+            <path
+                android:pathData="M54,37 L49,42 M54,37 L59,42 M54,71 L49,66 M54,71 L59,66"
+                android:strokeColor="@color/fab_snowflake"
+                android:strokeLineCap="round"
+                android:strokeWidth="3.6" />
+        </group>
+
+        <path
+            android:fillColor="@color/fab_snowflake"
+            android:pathData="M54,53.2 a0.9,0.9 0 1,0 0.01,0 z" />
+    </group>
+</vector>

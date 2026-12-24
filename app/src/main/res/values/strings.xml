@@ -17,4 +17,31 @@
     <string name="tile_hide_mode">凚·隐藏应用开关</string>
     <string name="tile_freeze_all">凚·一键冻结</string>
     <string name="tile_unfreeze_all">凚·一键解冻</string>
+    <!-- 桌面大文件夹小组件 -->
+    <string name="widget_folder_label">凚文件夹</string>
+    <string name="widget_folder_title">凚</string>
+    <string name="widget_folder_description">快速解冻并启动冻结名单中的应用</string>
+    <string name="widget_folder_empty">还没有应用</string>
+    <string name="widget_folder_apps">点击应用可单/多选</string>
+    <string name="widget_folder_no_apps">冻结名单里还没有可启动的应用</string>
+    <string name="widget_folder_title_label">小部件标题：</string>
+    <string name="widget_folder_title_hint">留空隐藏</string>
+    <string name="widget_show_app_names">小组件应用名</string>
+    <string name="widget_background_alpha_title">背景透明度</string>
+    <string name="widget_background_alpha">%d%%</string>
+    <string name="widget_button_alpha_title">按钮透明度</string>
+    <string name="widget_button_alpha">%d%%</string>
+    <string name="widget_icon_size_title">图标大小</string>
+    <string name="widget_icon_size_value">%d dp</string>
+        <string name="widget_columns_title">显示列数</string>
+    <string name="widget_columns_value">%d 列</string>
+    <string name="widget_press">压制</string>
+    <string name="widget_unpress">解禁</string>
+    <string name="widget_action_title">小组件操作</string>
+    <string name="widget_config_title">小组件设置</string>
+    <string name="widget_config_cancel">取消</string>
+    <string name="widget_config_save">保存</string>
+    <string name="widget_config_selected">已选 %d 个</string>
+    <string name="widget_select_all">全选</string>
+    <string name="widget_unselect_all">全不选</string>
 </resources>

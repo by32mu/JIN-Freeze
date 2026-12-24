@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/widget_background"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:src="@drawable/widget_folder_bg"
+        android:scaleType="fitXY"
+        android:contentDescription="@null" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <TextView
+            android:id="@+id/widget_title"
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:text="@string/widget_folder_title"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:textColor="@color/text_primary"
+            android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:singleLine="true" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <!-- 与最初版本一致：单个 GridView，列数用 setNumColumns 动态设置；
+                 RemoteAdapter 的 data URI 带上列数，切列时桌面会重新绑定取数 -->
+            <GridView
+                android:id="@+id/widget_app_grid"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:columnWidth="72dp"
+                android:numColumns="4"
+                android:horizontalSpacing="4dp"
+                android:verticalSpacing="6dp"
+                android:stretchMode="columnWidth"
+                android:gravity="center"
+                android:clipToPadding="false"
+                android:scrollbarStyle="outsideOverlay" />
+            <TextView
+                android:id="@+id/widget_empty"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:text="@string/widget_folder_empty"
+                android:textSize="14sp"
+                android:textColor="@color/text_secondary"
+                android:gravity="center" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- 底部中间的压制按钮：样式直接复用凚列表底部悬浮按钮（圆底+雪花），
+         外层 64dp 透明热区扩大点击范围，里面的圆底图标仍是 48dp、位置不变 -->
+    <FrameLayout
+        android:id="@+id/widget_press_hit"
+        android:layout_width="64dp"
+        android:layout_height="64dp"
+        android:layout_gravity="bottom|center_horizontal"
+        android:clickable="true"
+        android:focusable="true"
+        android:contentDescription="@string/widget_press">
+
+        <ImageView
+            android:id="@+id/widget_press"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_fab_freeze"
+            android:elevation="6dp"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_jin_logo" />
+    </FrameLayout>
+</FrameLayout>

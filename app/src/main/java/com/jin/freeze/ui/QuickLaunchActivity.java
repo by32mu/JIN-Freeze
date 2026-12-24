@@ -59,6 +59,12 @@ public class QuickLaunchActivity extends Activity {
      * 「Bad value in PersistableBundle」，整个进程崩掉。
      */
     public static final String EXTRA_TAGS = "tags";
+    /**
+     * 只对指定实例键执行（桌面大文件夹小组件的压制/解禁按钮用）。
+     * 与 {@link #EXTRA_TAGS} 同样只是先收窄名单，后面的冻结保护、分身、暂停/停用通道
+     * 和结果核对全部复用整批逻辑。
+     */
+    public static final String EXTRA_KEYS = "keys";
 
     /**
      * 与列表一致：勾了「去掉 toast 提示」后不再弹任何短提示。
@@ -76,6 +82,24 @@ public class QuickLaunchActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         dispatchIntent();
+    }
+
+    /**
+     * 小组件 item 点击也走 ACTION_LAUNCH：收壳时顺手刷新桌面大文件夹，
+     * 让刚解冻的应用图标从灰变彩。普通快捷方式带不带这个 extra，不增加开销。
+     */
+    @Override
+    public void finish() {
+        try {
+            Intent in = getIntent();
+            if (in != null && in.getBooleanExtra(
+                    com.jin.freeze.widget.JinFolderWidgetProvider.EXTRA_FROM_WIDGET, false)) {
+                com.jin.freeze.widget.JinFolderWidgetService.invalidateCloneStateCache();
+                com.jin.freeze.widget.JinFolderWidgetProvider.refreshAll(this);
+            }
+        } catch (Throwable ignored) {
+        }
+        super.finish();
     }
 
     /**
@@ -583,6 +607,15 @@ public class QuickLaunchActivity extends Activity {
         } catch (Throwable t) {
             result = null;
         }
+        // 桌面大文件夹小组件的压制/解禁：整批执行完再刷新小组件（收壳时的刷新发生在执行前）
+        try {
+            if (getIntent() != null && getIntent().getBooleanExtra(
+                    com.jin.freeze.widget.JinFolderWidgetProvider.EXTRA_FROM_WIDGET, false)) {
+                com.jin.freeze.widget.JinFolderWidgetService.invalidateCloneStateCache();
+                com.jin.freeze.widget.JinFolderWidgetProvider.refreshAll(getApplicationContext());
+            }
+        } catch (Throwable ignored) {
+        }
         final String r = result;
         final String note = protectNote;
         final String text;
@@ -862,6 +895,18 @@ public class QuickLaunchActivity extends Activity {
             Set<String> want = new HashSet<>();
             java.util.Collections.addAll(want, tagIds);
             pkgs.retainAll(com.jin.freeze.core.TagIndex.keysInTags(this, want));
+            if (pkgs.isEmpty()) {
+                return "EMPTY";
+            }
+        }
+        // 桌面小组件：只对配置里选中的应用执行；空列表也收窄成空，不能回落到整份名单
+        if (getIntent() != null && getIntent().hasExtra(EXTRA_KEYS)) {
+            String[] keys = getIntent().getStringArrayExtra(EXTRA_KEYS);
+            Set<String> want = new HashSet<>();
+            if (keys != null) {
+                java.util.Collections.addAll(want, keys);
+            }
+            pkgs.retainAll(want);
             if (pkgs.isEmpty()) {
                 return "EMPTY";
             }

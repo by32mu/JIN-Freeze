@@ -6212,6 +6212,7 @@ public class FreezeListActivity extends BaseActivity {
         if (!hasFocus) {
             return;
         }
+        refreshDesktopWidgetRow();
         // 窗口属性（模糊标志等）重新下发后，系统栏外观与可见性可能被重置，这里再压一次
         if (panelMode) {
             schedulePanelStatusTone();
@@ -7177,6 +7178,7 @@ public class FreezeListActivity extends BaseActivity {
         super.onResume();
         com.jin.freeze.core.RootFastLite.setForegroundKeepAlive(this, true);
         refreshHookActive();
+        refreshDesktopWidgetRow();
         // 2.10.63-donghua：从暂停位置继续飘雪（未到 800ms 或未开启时为空操作）
         com.jin.freeze.ui.donghua.DonghuaLaunch.onResume(this);
         // 隐私模式：验证触发（super.onResume 里 AppLock 已盖罩）时关掉所有浮层 Dialog。
@@ -7575,6 +7577,12 @@ public class FreezeListActivity extends BaseActivity {
         stopDockMarquee();
         com.jin.freeze.core.RootFastLite.setForegroundKeepAlive(this, false);
         wasStopped = true;
+        // 离开凚回到桌面时刷新大文件夹小组件：列表里刚做的暂停/冻结/解禁/解冻同步到小组件图标
+        try {
+            com.jin.freeze.widget.JinFolderWidgetService.invalidateCloneStateCache();
+            com.jin.freeze.widget.JinFolderWidgetProvider.refreshAll(getApplicationContext());
+        } catch (Throwable ignored) {
+        }
         // 下次进入凚重新检查一次解冻统计
         thawAlertShown = false;
         // 下次前台再主动同步一次配置（上次失败也能在这次补上）
@@ -23448,6 +23456,38 @@ public class FreezeListActivity extends BaseActivity {
                     syncRecentsExclusion();
                 });
 
+        // 桌面小组件列表：一键把「大文件夹」小组件添加到桌面
+        final android.appwidget.AppWidgetManager awm =
+                android.appwidget.AppWidgetManager.getInstance(this);
+        final android.content.ComponentName widgetCn = new android.content.ComponentName(
+                this, com.jin.freeze.widget.JinFolderWidgetProvider.class);
+        final boolean hasDesktopWidget = awm.getAppWidgetIds(widgetCn).length > 0;
+        LinearLayout desktopWidgetRow = okRow(R.drawable.ic_widget_jin_logo,
+                "桌面小组件列表", "一键添加凚大文件夹小组件到桌面",
+                hasDesktopWidget ? "已开启" : "已关闭",
+                hasDesktopWidget ? getColor(R.color.blue) : null, v -> {
+                    if (awm.getAppWidgetIds(widgetCn).length > 0) {
+                        toast("如需移除，请在桌面长按该小组件移除");
+                        okSetValue(v, true, null);
+                        return;
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= 26
+                            && awm.isRequestPinAppWidgetSupported()) {
+                        awm.requestPinAppWidget(widgetCn, null, null);
+                        // 先按真实状态显示：系统确认框点取消时不能还亮着「已开启」；
+                        // 用户确认添加后由焦点回来/延迟检查把开关同步为开启。
+                        okSetValue(v, false, null);
+                        toast("请在系统弹窗中确认添加");
+                        android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+                        h.postDelayed(this::refreshDesktopWidgetRow, 800L);
+                        h.postDelayed(this::refreshDesktopWidgetRow, 2500L);
+                    } else {
+                        toast("当前桌面不支持一键添加，请长按桌面添加小组件");
+                        okSetValue(v, false, null);
+                    }
+                });
+        desktopWidgetRowView = desktopWidgetRow;
+
         boolean longPressRevealOn = prefs().getBoolean(KEY_LONG_PRESS_REVEAL_HIDDEN_TABS, false);
         LinearLayout longPressRevealRow = okRow(R.drawable.ic_qp_letter_a_off,
                 "长按其它分组临时显示隐藏分组",
@@ -23897,6 +23937,7 @@ public class FreezeListActivity extends BaseActivity {
         personalBody.addView(tipRow);
         personalBody.addView(dismissRow);
         personalBody.addView(hideRecentsRow);
+        personalBody.addView(desktopWidgetRow);
         // 隐藏半屏的状态栏：2026-12-21 用户口径移到「隐藏最近任务卡片」正下方
         if (panelMode && personalHideStatusBarRow != null) {
             personalBody.addView(personalHideStatusBarRow);
@@ -27956,87 +27997,20 @@ public class FreezeListActivity extends BaseActivity {
 
     private void showIconStyleDialog() {
         settingsSubKey = "icon_style";
-        final AlertDialog[] holder = new AlertDialog[1];
-        final int current = iconStyleIndex();
-        android.widget.BaseAdapter adapter = new android.widget.BaseAdapter() {
-            @Override
-            public int getCount() {
-                return ICON_STYLE_NAMES.length;
+        AlertDialog d = IconStylePicker.show(this, "冻结图标样式", iconStyle, style -> {
+            iconStyle = style;
+            prefs().edit().putInt(KEY_ICON_STYLE, iconStyle).apply();
+            if (layoutIconStyleEntry != null) {
+                okSetValue(layoutIconStyleEntry, okValue(iconStyleEntryText()));
             }
-
-            @Override
-            public Object getItem(int position) {
-                return ICON_STYLE_NAMES[position];
+            rebindCells();
+            // 样式对所有冻结图标生效：滑出屏幕被缓存的旧格子也要重新绑定，
+            // 否则滚回屏幕时会直接复用旧样式（被设置弹窗挡住/列表底部时最明显）
+            if (gridAdapter != null) {
+                gridAdapter.rebindAllCached();
             }
-
-            @Override
-            public long getItemId(int position) {
-                return position;
-            }
-
-            @Override
-            public View getView(int position, View convertView, ViewGroup parent) {
-                LinearLayout row = new LinearLayout(FreezeListActivity.this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(Ui.dp(FreezeListActivity.this, 24), Ui.dp(FreezeListActivity.this, 9),
-                        Ui.dp(FreezeListActivity.this, 24), Ui.dp(FreezeListActivity.this, 9));
-
-                // 左侧单选圆点：选中实心蓝、未选灰色空心，与「美化同步」选项同款
-                SelectDotView dot = new SelectDotView(FreezeListActivity.this, position == current);
-                row.addView(dot, new LinearLayout.LayoutParams(
-                        Ui.dp(FreezeListActivity.this, 16), Ui.dp(FreezeListActivity.this, 16)));
-
-                // 示意图：蓝=彩色半边，灰=灰化半边，按方向切分，比直接灰化单色图标更容易分辨
-                StylePreviewView preview = new StylePreviewView(FreezeListActivity.this,
-                        ICON_STYLE_VALUES[position]);
-                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                        Ui.dp(FreezeListActivity.this, 28), Ui.dp(FreezeListActivity.this, 28));
-                plp.leftMargin = Ui.dp(FreezeListActivity.this, 12);
-                row.addView(preview, plp);
-
-                LinearLayout texts = new LinearLayout(FreezeListActivity.this);
-                texts.setOrientation(LinearLayout.VERTICAL);
-                TextView label = Ui.text(FreezeListActivity.this, ICON_STYLE_NAMES[position], 14,
-                        position == current ? Ui.BLUE : Ui.TEXT_PRIMARY, position == current);
-                texts.addView(label);
-                TextView sub = Ui.text(FreezeListActivity.this, ICON_STYLE_SUBS[position], 10,
-                        Ui.TEXT_SECONDARY, false);
-                LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                subLp.topMargin = Ui.dp(FreezeListActivity.this, 2);
-                texts.addView(sub, subLp);
-                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                tlp.leftMargin = Ui.dp(FreezeListActivity.this, 14);
-                row.addView(texts, tlp);
-                return row;
-            }
-        };
-        AlertDialog d = new AlertDialog.Builder(this)
-                .setTitle("冻结图标样式")
-                .setAdapter(adapter, (dialog, which) -> {
-                    iconStyle = ICON_STYLE_VALUES[which];
-                    prefs().edit().putInt(KEY_ICON_STYLE, iconStyle).apply();
-                    if (layoutIconStyleEntry != null) {
-                        okSetValue(layoutIconStyleEntry, okValue(iconStyleEntryText()));
-                    }
-                    rebindCells();
-                    // 样式对所有冻结图标生效：滑出屏幕被缓存的旧格子也要重新绑定，
-                    // 否则滚回屏幕时会直接复用旧样式（被设置弹窗挡住/列表底部时最明显）
-                    if (gridAdapter != null) {
-                        gridAdapter.rebindAllCached();
-                    }
-                    if (holder[0] != null) {
-                        holder[0].dismiss();
-                    }
-                })
-                .setNegativeButton("返回", null)
-                .create();
-        holder[0] = d;
+        });
         d.setOnDismissListener(dialog -> onSettingsSubClosed("icon_style"));
-        d.show();
-        Ui.roundAlertDialog(d);
         applySettingsAlignment(d);
     }
 
@@ -37400,6 +37374,25 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 设置面板卡片的真实左边缘（px），二级弹窗按它对齐。 */
     private int settingsPanelLeft = -1;
+    /** 设置页「桌面小组件列表」行；桌面添加/移除小组件后据此同步开关状态。 */
+    private android.view.View desktopWidgetRowView;
+
+    /** 按桌面当前实际存在的小组件数量刷新「桌面小组件列表」开关：没有组件就显示已关闭。 */
+    private void refreshDesktopWidgetRow() {
+        android.view.View row = desktopWidgetRowView;
+        if (row == null) {
+            return;
+        }
+        try {
+            android.appwidget.AppWidgetManager awm =
+                    android.appwidget.AppWidgetManager.getInstance(this);
+            android.content.ComponentName cn = new android.content.ComponentName(
+                    this, com.jin.freeze.widget.JinFolderWidgetProvider.class);
+            boolean has = awm.getAppWidgetIds(cn).length > 0;
+            okSetValue(row, has, null);
+        } catch (Throwable ignored) {
+        }
+    }
     /** 设置面板卡片的真实宽度（px）：二级弹窗直接复用它，保证肉眼宽度完全一致。 */
     private int settingsPanelCardWidth = -1;
 

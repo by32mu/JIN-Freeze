@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_app_root"
+    android:layout_width="72dp"
+    android:layout_height="82dp"
+    android:orientation="vertical"
+    android:gravity="center"
+    android:paddingTop="4dp"
+    android:paddingBottom="4dp"
+    android:paddingLeft="2dp"
+    android:paddingRight="2dp">
+
+    <ImageView
+        android:id="@+id/widget_app_icon"
+        android:layout_width="@dimen/widget_app_icon_size"
+        android:layout_height="@dimen/widget_app_icon_size"
+        android:scaleType="fitCenter"
+        android:contentDescription="@null" />
+
+    <!-- 与凚主列表一致：状态标放在应用名称左侧（暂停=双竖杠，冻结=实心雪花，系统停用=红圈斜杠） -->
+    <LinearLayout
+        android:id="@+id/widget_app_name_row"
+        android:layout_width="match_parent"
+        android:layout_height="18dp"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:paddingStart="1dp"
+        android:paddingEnd="1dp">
+
+        <ImageView
+            android:id="@+id/widget_app_badge"
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:layout_marginEnd="2dp"
+            android:scaleType="fitCenter"
+            android:visibility="gone"
+            android:contentDescription="@null" />
+
+        <TextView
+            android:id="@+id/widget_app_name"
+            android:layout_width="wrap_content"
+            android:layout_height="18dp"
+            android:maxWidth="55dp"
+            android:textSize="11sp"
+            android:textColor="@color/text_primary"
+            android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:singleLine="true" />
+    </LinearLayout>
+</LinearLayout>

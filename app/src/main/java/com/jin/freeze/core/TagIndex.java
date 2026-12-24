@@ -204,6 +204,49 @@ public final class TagIndex {
         return out;
     }
 
+    /** 某个实例键实际命中的分组 id；没有归属时落回内置「用户应用/系统应用」。 */
+    public static List<String> tagsOfKey(Context c, String key) {
+        Map<String, List<String>> one = tagsOfKeys(c, java.util.Collections.singletonList(key));
+        List<String> hit = one.get(key);
+        return hit == null ? new ArrayList<String>() : hit;
+    }
+
+    /**
+     * 批量取多个实例键的分组归属：tabs / app_tabs 只解析一次，避免配置页逐应用重复解析 JSON。
+     */
+    public static Map<String, List<String>> tagsOfKeys(Context c, java.util.Collection<String> keys) {
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        if (c == null || keys == null || keys.isEmpty()) {
+            return out;
+        }
+        List<Tag> tabs = tabs(c);
+        Map<String, Set<String>> mapping = appTabMap(c);
+        for (String key : keys) {
+            List<String> tags = new ArrayList<>();
+            if (key == null || key.isEmpty()) {
+                out.put(key, tags);
+                continue;
+            }
+            String pkg = packagePart(key);
+            Set<String> mapped = mapping.get(key);
+            if (mapped == null) {
+                mapped = mapping.get(pkg);
+            }
+            if (mapped != null) {
+                for (String tab : mapped) {
+                    if (contains(tabs, tab) && !tags.contains(tab)) {
+                        tags.add(tab);
+                    }
+                }
+            }
+            if (tags.isEmpty()) {
+                tags.add(isSystemApp(c, pkg) ? TAB_SYSTEM : TAB_USER);
+            }
+            out.put(key, tags);
+        }
+        return out;
+    }
+
     /** 纯包名：兼容「pkg@999」的分身实例键。 */
     private static String packagePart(String key) {
         int at = key == null ? -1 : key.lastIndexOf('@');

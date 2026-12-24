@@ -14,4 +14,26 @@
     <string name="tile_hide_mode">Jin hidden apps</string>
     <string name="tile_freeze_all">Jin freeze all</string>
     <string name="tile_unfreeze_all">Jin unfreeze all</string>
+    <!-- Desktop folder widget -->
+    <string name="widget_folder_label">Jin folder</string>
+    <string name="widget_folder_title">Jin</string>
+    <string name="widget_folder_description">Quickly unfreeze and launch apps in the freeze list</string>
+    <string name="widget_folder_empty">No apps yet</string>
+    <string name="widget_folder_apps">Tap apps to select</string>
+    <string name="widget_folder_no_apps">No launchable apps in the freeze list</string>
+    <string name="widget_folder_title_label">Widget title</string>
+    <string name="widget_folder_title_hint">Leave empty to hide the title</string>
+    <string name="widget_show_app_names">Show app names</string>
+    <string name="widget_background_alpha">Background opacity: %d%%</string>
+    <string name="widget_icon_size_value">Icon size: %d dp</string>
+    <string name="widget_columns_value">Column count: %d</string>
+    <string name="widget_press">Freeze</string>
+    <string name="widget_unpress">Unfreeze</string>
+    <string name="widget_action_title">Widget actions</string>
+    <string name="widget_config_title">Widget settings</string>
+    <string name="widget_config_cancel">Cancel</string>
+    <string name="widget_config_save">Save</string>
+    <string name="widget_config_selected">%d selected</string>
+    <string name="widget_select_all">Select all</string>
+    <string name="widget_unselect_all">Deselect all</string>
 </resources>

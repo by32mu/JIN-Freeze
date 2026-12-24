@@ -9,4 +9,7 @@
     <dimen name="page_header_action_size">13sp</dimen>
     <!-- 提示类弹窗统一圆角：dialog 底板与自绘弹层都从这里取，只改这一处 -->
     <dimen name="prompt_radius">16dp</dimen>
+    <!-- 桌面大文件夹小组件：ImageView 固定 48dp，位图画布 96dp（图标大小滑杆 48~96 对应画布内绘制尺寸） -->
+    <dimen name="widget_app_icon_size">48dp</dimen>
+    <dimen name="widget_app_icon_canvas_size">96dp</dimen>
 </resources>

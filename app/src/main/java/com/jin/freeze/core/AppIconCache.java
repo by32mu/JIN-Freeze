@@ -207,6 +207,10 @@ public final class AppIconCache {
                 // 磁盘缓存放到独立写线程：首次授权后一次要落几百个图标，
                 // 同步压缩写文件会把列表拖慢好几秒
                 DISK_WRITER.execute(() -> writeDisk(c, pkg, px, store));
+                // 统一返回已经渲染好的 BitmapDrawable（与缓存命中路径一致）：
+                // 直接返回原始 Drawable 时，MIUI 主题图标（异步加载的 MiuiIconDrawable）
+                // 在小组件里按 bounds 同步 draw 会拿到错图（多个应用显示成同一个图标）
+                return new BitmapDrawable(c.getResources(), bmp);
             }
             return d;
         } catch (Exception e) {
