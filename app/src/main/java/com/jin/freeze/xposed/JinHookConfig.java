@@ -45,9 +45,9 @@ public final class JinHookConfig {
         final Map<String, String> labels;
         /** null = 未写该字段（视为全选） */
         final Set<String> selected;
-        /** 锁屏冻结自己的标签勾选；null = 未写该字段（视为全选） */
+        /** 锁屏冻结自己的分组勾选；null = 未写该字段（视为全选） */
         final Set<String> lockSelected;
-        /** 解锁后解禁自己的标签勾选；未设置时 App 侧已同步为锁屏标签，null = 全选 */
+        /** 解锁后解禁自己的分组勾选；未设置时 App 侧已同步为锁屏分组，null = 全选 */
         final Set<String> lockUnfreezeSelected;
                 final boolean silentOpen;
         /** 网页免解链启动：任意来源启动冻结应用先解冻再放行。 */
@@ -72,11 +72,11 @@ public final class JinHookConfig {
         final boolean bgEnabled;
         /** 退到后台后的延时秒数，0 = 立即。 */
         final int bgDelaySeconds;
-        /** 应用回后台定时冻结自己的标签勾选；null = 未写该字段（视为全选）。 */
+        /** 应用回后台定时冻结自己的分组勾选；null = 未写该字段（视为全选）。 */
         final Set<String> bgSelected;
-        /** 即停Lite 自己的标签勾选；null = 未写该字段（视为全选）。 */
+        /** 即停Lite 自己的分组勾选；null = 未写该字段（视为全选）。 */
         final Set<String> tombSelected;
-        /** 不执行即停的应用（实例键）；命中则即使名单+标签也跳过即停。 */
+        /** 不执行即停的应用（实例键）；命中则即使名单+分组也跳过即停。 */
         final Set<String> tombExempt;
         /** 执行即停的系统应用（实例键）；默认系统应用不即停，勾选后放行。 */
         final Set<String> tombSystem;
@@ -313,7 +313,7 @@ public final class JinHookConfig {
     }
 
     /**
-     * 锁屏冻结用：只看名单 + 标签口径，与划卡冻结开关无关
+     * 锁屏冻结用：只看名单 + 分组口径，与划卡冻结开关无关
      * （锁屏冻结是独立开关，关掉划卡不影响锁屏）。
      */
     public static List<Instance> freezablePackages() {
@@ -331,7 +331,7 @@ public final class JinHookConfig {
         return instances;
     }
 
-    /** 解锁后解禁按标签：只恢复本次锁屏新压制且命中解锁后解禁标签的实例。 */
+    /** 解锁后解禁按分组：只恢复本次锁屏新压制且命中解锁后解禁分组的实例。 */
     public static boolean lockUnfreezeTarget(Instance instance) {
         if (instance == null) {
             return false;
@@ -342,7 +342,7 @@ public final class JinHookConfig {
 
     /**
      * 应用回后台定时冻结用：该实例退到后台后是否应该被处理。
-     * 与划卡/锁屏共用名单与白名单口径，标签过滤走自己的 bg_tags。
+     * 与划卡/锁屏共用名单与白名单口径，分组过滤走自己的 bg_tags。
      * 标记隐藏的实例也参与：到点由 freezeOne 走隐藏通道（隐藏应用模式下的「已隐藏的隐藏」）。
      */
     public static boolean bgFreezeTarget(String pkg, int userId) {
@@ -465,7 +465,7 @@ public final class JinHookConfig {
     }
 
     /**
-     * 该实例是否在冻结名单里（已排除白名单；不看当前标签勾选，供关联应用联动用）。
+     * 该实例是否在冻结名单里（已排除白名单；不看当前分组勾选，供关联应用联动用）。
      */
     public static boolean isListed(String pkg, int userId) {
         Snapshot snap = snapshot();
@@ -495,7 +495,7 @@ public final class JinHookConfig {
     }
 
     /**
-     * 即停Lite 的作用对象：名单里、标签命中、且还没被强冻结的应用。
+     * 即停Lite 的作用对象：名单里、分组命中、且还没被强冻结的应用。
      * 白名单在写配置时已从 packages 剔除，这里只按名单与 tomb_tags 判断；
      * 是否已强冻结由调用方用 JinFreeze.stronglyFrozen 再核一次。
      */
@@ -538,7 +538,7 @@ public final class JinHookConfig {
     }
 
     /**
-     * 开机补冻盘点用：当前命中即停的实例集合（名单 + 标签 + 豁免）。
+     * 开机补冻盘点用：当前命中即停的实例集合（名单 + 分组 + 豁免）。
      * 即停未开启时返回空列表；系统应用由 ProcessFreezer.freeze 内部再核并跳过。
      */
     public static List<Instance> tombPackages() {
@@ -556,13 +556,13 @@ public final class JinHookConfig {
         return instances;
     }
 
-    /** 标签口径：一个都没勾不冻；包没有标签信息则不参与过滤（按名单冻结）。 */    private static boolean passesTags(Snapshot snap, String key, Set<String> selected) {
+    /** 分组口径：一个都没勾不冻；包没有分组信息则不参与过滤（按名单冻结）。 */    private static boolean passesTags(Snapshot snap, String key, Set<String> selected) {
         if (selected != null && selected.isEmpty()) {
             return false;
         }
         Set<String> tags = snap.tags.get(key);
         if (tags == null) {
-            // 实例键查不到时退回纯包名（旧配置 / 旧标签数据）
+            // 实例键查不到时退回纯包名（旧配置 / 旧分组数据）
             tags = snap.tags.get(pkgOf(key));
         }
         if (tags == null || tags.isEmpty()) {
@@ -859,7 +859,7 @@ public final class JinHookConfig {
     }
 
     /**
-     * 计划任务的目标实例：按应用直接解析实例键；按标签与配置里的 tags 映射取交集。
+     * 计划任务的目标实例：按应用直接解析实例键；按分组与配置里的 tags 映射取交集。
      */
     static List<Instance> planTargets(Snapshot snap, Snapshot.PlanSched p) {
         List<Instance> out = new ArrayList<>();
@@ -996,7 +996,7 @@ public final class JinHookConfig {
 
     /**
      * 该包名在名单里的实例用户号（主用户 0；双开/分身 999、10 等）。
-     * DoL 只按纯包名匹配，不参与标签过滤：被冻结的实例都应该能点开。
+     * DoL 只按纯包名匹配，不参与分组过滤：被冻结的实例都应该能点开。
      */
     public static List<Integer> listedUsers(String pkg) {
         List<Integer> users = new ArrayList<>();

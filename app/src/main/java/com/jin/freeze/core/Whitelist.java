@@ -32,7 +32,7 @@ public final class Whitelist {
                 : new java.util.LinkedHashSet<>(raw);
     }
 
-    /** 整体写回白名单条目（自身快捷方式按标签加入 / 移出时用）。 */
+    /** 整体写回白名单条目（自身快捷方式按分组加入 / 移出时用）。 */
     public static void setKeys(Context c, java.util.Set<String> keys) {
         prefs(c).edit().putStringSet(KEY_KEYS, keys).apply();
     }

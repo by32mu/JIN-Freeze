@@ -355,7 +355,7 @@ public final class Ui {
                     // 只撤层、不移除监听：窗口重设属性（隐藏到定位、淡入、改 gravity）会短暂
                     // detach/attach，若这里顺手把监听摘掉，重新 attach 后就再也不会挂层——
                     // 表现为「弹窗刚出来页面是暗的，80ms 后凭空变亮」（2026-12-10 实测。
-                    // 「标签设定」提示框走的正是 hideUntilPositioned 的这条时序）。
+                    // 「分组设定」提示框走的正是 hideUntilPositioned 的这条时序）。
                     releaseScrim(d);
                 }
             });
@@ -719,7 +719,7 @@ public final class Ui {
         }
     }
 
-    /** 统计卡：左侧标签 + 右侧大数字。 */
+    /** 统计卡：左侧分组 + 右侧大数字。 */
     public static LinearLayout statCard(Context c, String label, TextView value, View.OnClickListener click) {
         LinearLayout card = card(c, R.drawable.bg_card);
         if (click != null) {

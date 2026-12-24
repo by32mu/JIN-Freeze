@@ -123,7 +123,7 @@ public class LaunchActivity extends androidx.appcompat.app.AppCompatActivity {
         boolean hideRecents = getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getBoolean(KEY_HIDE_RECENTS, false);
         Intent target = new Intent(this, FreezeListActivity.class);
-        // 复用已有任务时不播系统转场，避免 vivo 等 ROM 在这段转场里先展示旧标签那一帧
+        // 复用已有任务时不播系统转场，避免 vivo 等 ROM 在这段转场里先展示旧分组那一帧
         target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
         if (hideRecents) {
             // 隐藏后台合并到同一主界面后，用 Intent 标记让任务从创建起就不进最近任务，

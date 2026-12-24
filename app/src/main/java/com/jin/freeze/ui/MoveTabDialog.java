@@ -16,13 +16,13 @@ import com.jin.freeze.R;
 import java.util.List;
 
 /**
- * 「更改标签页」弹窗：顶部显示应用图标与名称，下面列出所有标签。
- * 点击某个标签即把应用移动到该标签（覆盖原有归属）并关闭。
- * 需要让同一个应用同时出现在多个标签，走「添加应用」入口。
+ * 「更改分组页」弹窗：顶部显示应用图标与名称，下面列出所有分组。
+ * 点击某个分组即把应用移动到该分组（覆盖原有归属）并关闭。
+ * 需要让同一个应用同时出现在多个分组，走「添加应用」入口。
  */
 public final class MoveTabDialog {
 
-    /** 一个可选标签；current 表示应用当前所在的标签，行右侧显示勾。 */
+    /** 一个可选分组；current 表示应用当前所在的分组，行右侧显示勾。 */
     public static final class Tab {
         public final String id;
         public final String name;
@@ -38,7 +38,7 @@ public final class MoveTabDialog {
     }
 
     public interface OnPick {
-        /** 点了某个标签；返回 false 表示拒绝本次移动（弹窗保持打开）。 */
+        /** 点了某个分组；返回 false 表示拒绝本次移动（弹窗保持打开）。 */
         boolean onPick(Tab tab);
     }
 
@@ -77,7 +77,7 @@ public final class MoveTabDialog {
         nameLp.rightMargin = Ui.dp(c, 16);
         root.addView(name, nameLp);
 
-        TextView hint = Ui.text(c, "移动到标签", 12, Ui.TEXT_SECONDARY, false);
+        TextView hint = Ui.text(c, "移动到分组", 12, Ui.TEXT_SECONDARY, false);
         hint.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -105,7 +105,7 @@ public final class MoveTabDialog {
         dialog.show();
         Ui.roundDialog(dialog, root, 40);
         if (dialog.getWindow() != null) {
-            // 收窄到 300dp：标签名不长，弹窗再宽只会显得空
+            // 收窄到 300dp：分组名不长，弹窗再宽只会显得空
             int width = Math.min(c.getResources().getDisplayMetrics().widthPixels - Ui.dp(c, 96),
                     Ui.dp(c, 300));
             dialog.getWindow().setLayout(Math.max(width, Ui.dp(c, 220)),
@@ -134,7 +134,7 @@ public final class MoveTabDialog {
         lp.leftMargin = Ui.dp(c, 10);
         row.addView(label, lp);
 
-        // 右端勾选标记：应用当前所在的标签
+        // 右端勾选标记：应用当前所在的分组
         ImageView check = new ImageView(c);
         check.setImageResource(R.drawable.ic_check_badge);
         check.setVisibility(t.current ? View.VISIBLE : View.GONE);

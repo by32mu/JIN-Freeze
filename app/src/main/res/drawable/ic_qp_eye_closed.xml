@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 快面板：显示应用名称（闭眼：一条下弯弧 + 三根睫毛）。
-     与「隐藏标签文字」（雪花 + 斜杠）成对：睁着 = 看得到名字，划掉 = 收起那排名字。 -->
+     与「隐藏分组文字」（雪花 + 斜杠）成对：睁着 = 看得到名字，划掉 = 收起那排名字。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"

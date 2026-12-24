@@ -4,6 +4,9 @@
     <color name="blue_dark">#3A5EA8</color>
     <color name="blue_light">#33477A</color>
     <color name="page_bg">#121317</color>
+    <!-- 主界面启动预览兜底渐变（深色，贴近深色液态背景，避免启动出现纯黑卡片） -->
+    <color name="startup_top">#17122E</color>
+    <color name="startup_bottom">#3A1633</color>
     <color name="card_bg">#1C1F24</color>
     <!-- 选中卡片底：深色下换成深蓝灰，否则浅蓝底 + 浅色应用名会看不见名字 -->
     <color name="card_selected_bg">#2E3E5C</color>
@@ -26,10 +29,10 @@
     <color name="accent_surface_stroke">#8FA3C0</color>
     <color name="accent_surface_stroke_soft">#3B4757</color>
     <color name="sel_fill">#338FA3C0</color>
-    <!-- 全屏标签页选中态：深色下同样降饱和，浅蓝字保证可读 -->
+    <!-- 全屏分组页选中态：深色下同样降饱和，浅蓝字保证可读 -->
     <color name="tab_selected_bg">#2E3E5C</color>
     <color name="tab_selected_text">#A9C2F5</color>
-    <!-- 标签设定里的默认星标：深色下提亮，保证在 #1C1F24 卡片上看得清 -->
+    <!-- 分组设定里的默认星标：深色下提亮，保证在 #1C1F24 卡片上看得清 -->
     <color name="star_default">#FFCA28</color>
     <!-- 底部冻结悬浮按钮的雪花线条：深色用夜间蓝，和设计稿深色版一致 -->
     <color name="fab_snowflake">#6D93F8</color>

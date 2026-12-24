@@ -51,7 +51,7 @@ public class QuickLaunchActivity extends Activity {
     public static final String ACTION_LOCK_FREEZE = "com.jin.freeze.action.LOCK_FREEZE";
 
     /**
-     * 只对勾选标签下的应用执行（「凚自身快捷方式」用）。
+     * 只对勾选分组下的应用执行（「凚自身快捷方式」用）。
      * 不带这个 extra 就是整份名单全量执行，与桌面自带的一键冻结/解冻完全一致。
      *
      * <p>必须是 {@code String[]}：快捷方式的 Intent 会被系统转成 PersistableBundle，
@@ -590,8 +590,8 @@ public class QuickLaunchActivity extends Activity {
             // 用户口径：没冻上就是本来没什么可冻的，别报「失败」吓人
             text = freeze ? "无需冻结" : "无需解冻";
         } else if ("EMPTY".equals(r)) {
-            // 勾的标签下一个应用都没有：别报「已全部冻结」，不然像是执行过了
-            text = "这些标签下没有应用";
+            // 勾的分组下一个应用都没有：别报「已全部冻结」，不然像是执行过了
+            text = "这些分组下没有应用";
         } else if (!note.isEmpty()) {
             // 有保护跳过：注明原因；全部被跳过时只显示原因
             text = ("0".equals(r) ? "" : (freeze ? "已全部冻结" : "已全部解冻")) + note;
@@ -740,7 +740,7 @@ public class QuickLaunchActivity extends Activity {
     private void handleSwitchAction(final String action) {
         final boolean hide = ACTION_HIDE_ON.equals(action) || ACTION_HIDE_OFF.equals(action);
         final boolean on = ACTION_HIDE_ON.equals(action) || ACTION_WL_ON.equals(action);
-        // 勾了标签就只处理这些标签下的应用（2026-12-13 用户口径）
+        // 勾了分组就只处理这些分组下的应用（2026-12-13 用户口径）
         String[] tagIds = getIntent() == null ? null
                 : getIntent().getStringArrayExtra(EXTRA_TAGS);
         final Set<String> tags = new HashSet<>();
@@ -753,8 +753,8 @@ public class QuickLaunchActivity extends Activity {
         try {
             if (hide) {
                 text = com.jin.freeze.core.SwitchActions.setHideMode(this, on, tags)
-                        ? (on ? (scoped ? "已隐藏标签内应用" : "已开启隐藏应用")
-                        : (scoped ? "已恢复标签内应用" : "已关闭隐藏应用"))
+                        ? (on ? (scoped ? "已隐藏分组内应用" : "已开启隐藏应用")
+                        : (scoped ? "已恢复分组内应用" : "已关闭隐藏应用"))
                         : "当前权限不支持隐藏应用";
             } else {
                 com.jin.freeze.core.SwitchActions.setWhitelist(this, on, tags);
@@ -846,7 +846,7 @@ public class QuickLaunchActivity extends Activity {
 
     /**
      * 桌面快捷方式的一键冻结 / 一键解冻：整份名单全量执行。
-     * 不看白名单、不看标签页 / 搜索框；分身实例键（pkg@999 等）按各自 user 执行；
+     * 不看白名单、不看分组页 / 搜索框；分身实例键（pkg@999 等）按各自 user 执行；
      * 冻结方式跟随「冻结后是否保留桌面图标」：保留时优先 pm suspend，
      * 否则 disable-user，被 ROM 拦住停用时再降级 suspend。
      * 返回值语义照搬 Hail：null = 一个都没成功；1 个 = 应用名；多个 = 数量字符串。
@@ -854,7 +854,7 @@ public class QuickLaunchActivity extends Activity {
     private String setListFrozen(boolean freeze) {
         SharedPreferences sp = getSharedPreferences("freeze_list", MODE_PRIVATE);
         Set<String> pkgs = new HashSet<>(sp.getStringSet("pkgs", new HashSet<>()));
-        // 自身快捷方式可以只对某几个标签生效：按标签索引挑出实例键，剩下的照旧走整批逻辑
+        // 自身快捷方式可以只对某几个分组生效：按分组索引挑出实例键，剩下的照旧走整批逻辑
         // （冻结保护、分身、暂停/停用通道、执行后核对全都不用重写）。
         String[] tagIds = getIntent() == null
                 ? null : getIntent().getStringArrayExtra(EXTRA_TAGS);

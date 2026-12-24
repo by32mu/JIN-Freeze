@@ -74,7 +74,7 @@ public abstract class JinPanelActivity extends BaseActivity {
     private static volatile int cardWidthPx;
     private static volatile int cardHeightPx;
 
-    /** 标签：布局监听只挂一次，避免重复测量时叠加。 */
+    /** 分组：布局监听只挂一次，避免重复测量时叠加。 */
     private static final int TAG_CARD_METRICS_HOOKED = 0x0A1B2C50;
 
     /** 最近一次挂起的居中卡片左边（相对窗口）；没量到过返回 -1。 */

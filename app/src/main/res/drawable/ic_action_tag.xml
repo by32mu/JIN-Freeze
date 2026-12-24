@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 标签页：书签（D 方案，2026-12-13 用户选定）。
+<!-- 分组页：书签（D 方案，2026-12-13 用户选定）。
      24dp 视口、1.8 圆头描边，与相邻菜单图标同口径。
-     长按菜单「更改标签页」、多选批量、移动标签弹窗、设置页「标签设定」共用这一枚。 -->
+     长按菜单「更改分组页」、多选批量、移动分组弹窗、设置页「分组设定」共用这一枚。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"

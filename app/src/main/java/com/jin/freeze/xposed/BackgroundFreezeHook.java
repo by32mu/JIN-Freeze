@@ -17,7 +17,7 @@ import java.util.Set;
  * 机制：system_server 里注册 TaskStackListener，主要靠 onTaskStackChanged（每次任务栈变化都触发），
  * 直接读 RootWindowContainer 的「栈顶已恢复 Activity」拿到真值：
  * - 前台包变了：旧包记为退到后台，按配置延时排队暂停；新包取消自己的待执行冻结。
- * - 到点时再确认「还在后台 + 仍在名单 + 标签命中」才真正暂停。
+ * - 到点时再确认「还在后台 + 仍在名单 + 分组命中」才真正暂停。
  *
  * 冻结一律 suspend（暂停）+ force-stop；再次点开由 DoL 的活体解冻放行。
  * 全程跑在独立线程，正式版不落任何调试日志。

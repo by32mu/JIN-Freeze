@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 隐藏标签文字：与「底部按钮仅冻/解当前列表」同一枚准星，加一道 45° 斜杠表示划掉。
+<!-- 隐藏分组文字：与「底部按钮仅冻/解当前列表」同一枚准星，加一道 45° 斜杠表示划掉。
      斜杠角度与全站 off 图标一致。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"

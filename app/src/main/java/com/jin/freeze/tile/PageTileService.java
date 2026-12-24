@@ -41,7 +41,7 @@ public abstract class PageTileService extends JinTileService {
             return;
         }
         if (TileStore.SELF_PKG.equals(s.pkg)) {
-            // 「添加凚自身快捷方式 → 创建到磁贴」占的槽位：cls 是动作名，key 是标签表（空 = 全部），
+            // 「添加凚自身快捷方式 → 创建到磁贴」占的槽位：cls 是动作名，key 是分组表（空 = 全部），
             // 走 QuickLaunchActivity 的同一条执行链，和桌面快捷方式一个效果
             java.util.Set<String> tags = new java.util.LinkedHashSet<>();
             if (!s.key.isEmpty()) {

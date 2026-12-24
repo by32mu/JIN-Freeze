@@ -71,7 +71,7 @@
                 android:background="@drawable/bg_sheet_handle" />
         </FrameLayout>
 
-        <!-- 标签条：文字 + 下划线指示当前标签 -->
+        <!-- 分组条：文字 + 下划线指示当前分组 -->
         <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

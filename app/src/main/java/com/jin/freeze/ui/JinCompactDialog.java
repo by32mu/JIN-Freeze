@@ -19,7 +19,7 @@ import android.widget.TextView;
  * 卡片宽度占屏 80%，居中显示。
  *
  * <p>用于「正在运行 / 耗电审计」详情页里的强制停止确认、移出列表确认，以及
- * 「加入冻结列表」的标签选择（只问标签，不问使用模式）。
+ * 「加入冻结列表」的分组选择（只问分组，不问使用模式）。
  */
 public final class JinCompactDialog {
 
@@ -31,7 +31,7 @@ public final class JinCompactDialog {
      * @param label   应用名
      * @param title   卡片标题，例如「强制停止」「加入冻结列表」
      * @param desc    灰色说明，可为 null
-     * @param extra   说明与按钮之间的自定义内容（标签单选行等），可为 null
+     * @param extra   说明与按钮之间的自定义内容（分组单选行等），可为 null
      * @param labels  按钮文字，靠右横排
      * @param actions 与 labels 一一对应，点了先关弹窗再执行
      */

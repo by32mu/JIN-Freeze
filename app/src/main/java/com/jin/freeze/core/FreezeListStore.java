@@ -18,7 +18,7 @@ import java.util.Set;
  * <ul>
  *   <li>{@code pkgs}：StringSet，判断「在不在名单里」；</li>
  *   <li>{@code order}：换行分隔的自定义顺序，决定列表里的排列；</li>
- *   <li>{@code app_tabs}：JSON，记录每个应用落在哪个标签页。</li>
+ *   <li>{@code app_tabs}：JSON，记录每个应用落在哪个分组页。</li>
  * </ul>
  * 只写其中一份会出现「加进去了但列表里看不见」或「顺序里残留已移除的包」，
  * 所以这里统一三份一起改，改完通知模块同步名单。
@@ -90,9 +90,9 @@ public final class FreezeListStore {
     }
 
     /**
-     * 指定标签加入名单：app_tabs 存的是「包名 → 标签 id 数组」，与列表页口径一致。
+     * 指定分组加入名单：app_tabs 存的是「包名 → 分组 id 数组」，与列表页口径一致。
      *
-     * @param tabId 为空时按系统/用户应用自动落内置标签
+     * @param tabId 为空时按系统/用户应用自动落内置分组
      */
     public static boolean add(Context c, String pkg, String tabId) {
         if (pkg == null || pkg.isEmpty()) {
@@ -145,7 +145,7 @@ public final class FreezeListStore {
         SwipeFreeze.syncAsync(c);
     }
 
-    /** 系统应用落「系统应用」标签，其余落「用户应用」。 */
+    /** 系统应用落「系统应用」分组，其余落「用户应用」。 */
     private static String tabOf(Context c, String pkg) {
         try {
             ApplicationInfo ai = c.getPackageManager()

@@ -16,7 +16,7 @@ import java.util.List;
  *   ProcessSceneCleaner.handleSwipeKill -> WindowProcessUtils.removeTask ->
  *   ActivityTaskSupervisor.removeTask，不经过 ATMS.removeTask，必须补这个点。
  *
- * 是否生效完全由 /data/system/jin_freeze_list.json 决定（enabled + 名单 + 标签），
+ * 是否生效完全由 /data/system/jin_freeze_list.json 决定（enabled + 名单 + 分组），
  * 所以 Hook 总是装上，开关变化不需要重新注入。
  */
 final class SwipeFreezeHook {

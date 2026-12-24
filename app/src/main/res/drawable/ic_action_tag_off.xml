@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 隐藏标签文字（全屏/半屏）：与 ic_action_tag 同款书签造型，
-     再叠一道 45° 斜杠表示「划掉那排标签名」。斜杠角度与全站 off 图标一致。 -->
+<!-- 隐藏分组文字（全屏/半屏）：与 ic_action_tag 同款书签造型，
+     再叠一道 45° 斜杠表示「划掉那排分组名」。斜杠角度与全站 off 图标一致。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"

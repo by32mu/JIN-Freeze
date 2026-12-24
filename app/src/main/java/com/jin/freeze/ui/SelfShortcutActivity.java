@@ -28,15 +28,15 @@ import java.util.Set;
 /**
  * 设置 → 快捷方式管理 →「添加凚自身快捷方式」。
  *
- * <p>八个动作：一键压制 / 一键解禁（可按标签）、开/关隐藏应用、开/关白名单、
- * 压制并锁屏 / 解禁并锁屏（后四个都是整机动作，不看标签）。
+ * <p>八个动作：一键压制 / 一键解禁（可按分组）、开/关隐藏应用、开/关白名单、
+ * 压制并锁屏 / 解禁并锁屏（后四个都是整机动作，不看分组）。
  * 建出来的桌面图标点一下就执行，执行时弹带凚图标的自绘提示（{@link FrozenTip}）。
  *
  * <p>名字和图标复用现成的 {@link ShortcutPrompt} 卡片（与「添加到桌面」同一个弹窗）；
  * 不选图就用默认图：冻结 / 解冻沿用长按凚图标里那两条的雪花与解冻图，隐藏用眼睛、
  * 白名单用盾牌、锁屏用锁头。
  *
- * <p>执行不在这里做：图标点开走 {@link QuickLaunchActivity}，冻结/解冻带标签 extra 复用整批通道，
+ * <p>执行不在这里做：图标点开走 {@link QuickLaunchActivity}，冻结/解冻带分组 extra 复用整批通道，
  * 两个开关复用 {@link com.jin.freeze.core.SwitchActions}（与快捷设置磁贴同一份实现），
  * 压制并锁屏 / 解禁并锁屏都走 {@link com.jin.freeze.core.LockScreen}（与 Hail 一样注入电源键）。
  */
@@ -57,16 +57,16 @@ public class SelfShortcutActivity extends JinPanelActivity {
 
     /** 当前选中的动作。 */
     private String action = SelfShortcutStore.ACT_FREEZE;
-    /** 勾选的标签 id；空集 = 全部应用。 */
+    /** 勾选的分组 id；空集 = 全部应用。 */
     private final Set<String> checked = new HashSet<>();
 
     /** 动作按钮：action → 按钮。 */
     private final Map<String, TextView> cells = new LinkedHashMap<>();
-    /** 标签区（标题 / 复选列表 / 说明）：两个总开关不看标签，整块收起。 */
+    /** 分组区（标题 / 复选列表 / 说明）：两个总开关不看分组，整块收起。 */
     private TextView tagTitle;
-    /** 标签整条（横向滚动，标签多了左右划）。 */
+    /** 分组整条（横向滚动，分组多了左右划）。 */
     private android.widget.HorizontalScrollView tagScroll;
-    /** 标签胶囊：tagId → 胶囊，点一下切选中态。 */
+    /** 分组胶囊：tagId → 胶囊，点一下切选中态。 */
     private final Map<String, TextView> tagPills = new LinkedHashMap<>();
     private TextView tagNote;
     private LinearLayout listBox;
@@ -81,7 +81,7 @@ public class SelfShortcutActivity extends JinPanelActivity {
         setPanelTitle("添加凚自身快捷方式");
 
         TextView note = Ui.text(this,
-                "选一个动作，建到桌面或磁贴。压制 / 解禁可按标签挑应用；隐藏、白名单、锁屏是整机动作。打开半屏列表会以无动画悬浮窗弹出。",
+                "选一个动作，建到桌面或磁贴。压制 / 解禁可按分组挑应用；隐藏、白名单、锁屏是整机动作。打开半屏列表会以无动画悬浮窗弹出。",
                 12, Ui.TEXT_SECONDARY, false);
         note.setLineSpacing(Ui.dp(this, 2), 1f);
         note.setPadding(Ui.dp(this, 4), 0, 0, 0);
@@ -110,10 +110,10 @@ public class SelfShortcutActivity extends JinPanelActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         paintCells();
 
-        // 2. 标签（只对冻结 / 解冻有效）
-        tagTitle = section("标签");
+        // 2. 分组（只对冻结 / 解冻有效）
+        tagTitle = section("分组");
         body.addView(tagTitle);
-        // 标签横着排：一行胶囊，多了左右划（与设置页 / 选择应用同一套胶囊底）
+        // 分组横着排：一行胶囊，多了左右划（与设置页 / 选择应用同一套胶囊底）
         LinearLayout tagRow = new LinearLayout(this);
         tagRow.setOrientation(LinearLayout.HORIZONTAL);
         tagRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -143,10 +143,10 @@ public class SelfShortcutActivity extends JinPanelActivity {
         slp.topMargin = Ui.dp(this, 2);
         body.addView(tagScroll, slp);
 
-        tagNote = Ui.text(this, "一个都不勾 = 整机生效；勾了只处理这些标签下的应用", 10,
+        tagNote = Ui.text(this, "一个都不勾 = 整机生效；勾了只处理这些分组下的应用", 10,
                 Ui.TEXT_SECONDARY, false);
         tagNote.setPadding(Ui.dp(this, 4), 0, 0, 0);
-        // 与上面标签格拉开一点距离，不然贴着像标签的附属文字
+        // 与上面分组格拉开一点距离，不然贴着像分组的附属文字
         LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         noteLp.topMargin = Ui.dp(this, 10);
@@ -195,7 +195,7 @@ public class SelfShortcutActivity extends JinPanelActivity {
         prompt.onActivityResult(requestCode, resultCode, data);
     }
 
-    /** 一颗标签胶囊：多选，选中的换浅蓝底深蓝字；一个都不选 = 全部应用。 */
+    /** 一颗分组胶囊：多选，选中的换浅蓝底深蓝字；一个都不选 = 全部应用。 */
     private TextView tagPill(final TagIndex.Tag tag) {
         final TextView pill = new TextView(this);
         pill.setText(tag.name);
@@ -236,7 +236,7 @@ public class SelfShortcutActivity extends JinPanelActivity {
     }
 
     /**
-     * 一个动作按钮：胶囊底与文字色直接取「选择应用」页那排标签胶囊的同一套口径
+     * 一个动作按钮：胶囊底与文字色直接取「选择应用」页那排分组胶囊的同一套口径
      * （{@link PillStyle}），未选中也是蓝字加粗，点下去换选中态那股浅蓝。
      */
     private TextView cell(final String act, String text) {
@@ -261,7 +261,7 @@ public class SelfShortcutActivity extends JinPanelActivity {
             t.setBackground(PillStyle.bgStrong(this, on));
             t.setTextColor(PillStyle.textColor(this, on));
         }
-        // 隐藏 / 白名单 / 锁屏都是整机动作，标签区整块收起，免得让人以为能按标签挑
+        // 隐藏 / 白名单 / 锁屏都是整机动作，分组区整块收起，免得让人以为能按分组挑
         boolean usesTags = SelfShortcutStore.usesTags(action);
         int vis = usesTags ? View.VISIBLE : View.GONE;
         if (tagTitle != null) {
@@ -288,7 +288,7 @@ public class SelfShortcutActivity extends JinPanelActivity {
         return SelfShortcutStore.usesTags(action);
     }
 
-    /** 默认名：动作名；冻结 / 解冻再加第一个标签（多于一个写「等」）。 */
+    /** 默认名：动作名；冻结 / 解冻再加第一个分组（多于一个写「等」）。 */
     private String defaultName() {
         String base = SelfShortcutStore.actionLabel(action);
         if (!usesTags() || checked.isEmpty()) {
@@ -334,9 +334,9 @@ public class SelfShortcutActivity extends JinPanelActivity {
     }
 
     /**
-     * 绑到磁贴槽位：同一动作再绑一次是原地更新（名字 / 图标 / 标签跟着走）。
+     * 绑到磁贴槽位：同一动作再绑一次是原地更新（名字 / 图标 / 分组跟着走）。
      *
-     * <p>槽位里存 key = 标签表（逗号分隔，空 = 全部）、cls = 动作名，
+     * <p>槽位里存 key = 分组表（逗号分隔，空 = 全部）、cls = 动作名，
      * 点磁贴时 {@link PageTileService} 按这两个字段走 QuickLaunchActivity 的同一条执行链。
      */
     private void bindTile(String name, String iconPath, int wantedSlot) {
@@ -365,8 +365,8 @@ public class SelfShortcutActivity extends JinPanelActivity {
     /**
      * 建桌面图标。
      *
-     * <p>ID 由「动作 + 标签组合」稳定生成：同一个组合再建一次是原地更新名字/图标，
-     * 不会在桌面上多出第二个一模一样的图标；换了标签就是另一个 ID、另一个图标。
+     * <p>ID 由「动作 + 分组组合」稳定生成：同一个组合再建一次是原地更新名字/图标，
+     * 不会在桌面上多出第二个一模一样的图标；换了分组就是另一个 ID、另一个图标。
      */
     private void create(String name, String iconPath) {
         final String act = action;
@@ -429,7 +429,7 @@ public class SelfShortcutActivity extends JinPanelActivity {
         }
     }
 
-    /** 已创建的一行：图标 + 名称 + 动作（+ 标签）+ 桌面状态 + 删除。 */
+    /** 已创建的一行：图标 + 名称 + 动作（+ 分组）+ 桌面状态 + 删除。 */
     private View recRow(final SelfShortcutStore.Rec r, boolean onDesktop) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);

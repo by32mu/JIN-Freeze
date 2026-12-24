@@ -19,7 +19,7 @@ import java.util.Map;
 /**
  * 锁屏冻结：灭屏后按设置延时冻结名单内应用。
  *
- * - 开关与延时秒数都写在 /data/system/jin_freeze_list.json，名单与标签口径和划卡冻结一致；
+ * - 开关与延时秒数都写在 /data/system/jin_freeze_list.json，名单与分组口径和划卡冻结一致；
  * - 延时 0 秒 = 锁屏立即冻结；1-300 秒用精确闹钟（深度睡眠也能到点）；
  * - 中途解锁（ACTION_USER_PRESENT）取消尚未触发的闹钟；
  * - 接收器常驻注册，改设置只需重写配置，不用重启 system_server。

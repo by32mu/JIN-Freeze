@@ -25,7 +25,7 @@ import com.jin.freeze.JinApp;
 /**
  * 划卡冻结（LSPosed 模块）的应用侧实现。
  *
- * system_server 读不到凚 的私有目录，所以开关、名单、标签勾选都由凚 在 root 通道下
+ * system_server 读不到凚 的私有目录，所以开关、名单、分组勾选都由凚 在 root 通道下
  * 写成系统可读的一份 JSON：/data/system/jin_freeze_list.json（system:system, 644，
  * 先写 .tmp 再 mv 原子替换）。hook 侧只按 mtime + 长度的 stamp 变化重读。
  */
@@ -39,7 +39,7 @@ public final class SwipeFreeze {
     public static final String KEY_LOCK_ENABLED = "lock_freeze_enabled";
     /** 锁屏后延时秒数（0-300），0 表示立即冻结。 */
     public static final String KEY_LOCK_DELAY = "lock_freeze_delay_seconds";
-    /** 锁屏冻结自己的标签过滤（与划卡冻结互不影响）。 */
+    /** 锁屏冻结自己的分组过滤（与划卡冻结互不影响）。 */
     public static final String KEY_LOCK_TAGS = "lock_freeze_tags";
     /** 解锁后解冻开关：只恢复本次锁屏压制新冻住的应用，默认关闭。 */
     public static final String KEY_LOCK_UNFREEZE_ENABLED = "lock_unfreeze_enabled";
@@ -49,7 +49,7 @@ public final class SwipeFreeze {
     public static final String KEY_BG_ENABLED = "bg_freeze_enabled";
     /** 后台延时秒数（0-300），0 表示退到后台立即冻结。 */
     public static final String KEY_BG_DELAY = "bg_freeze_delay_seconds";
-    /** 应用回后台定时冻结自己的标签过滤。 */
+    /** 应用回后台定时冻结自己的分组过滤。 */
     public static final String KEY_BG_TAGS = "bg_freeze_tags";
         /** 静默打开置灰图标：真正取消暂停后静默打开，回后台也不再自动暂停，默认关。 */
     public static final String KEY_SILENT_OPEN = "silent_open_enabled";
@@ -84,9 +84,9 @@ public final class SwipeFreeze {
     public static final String KEY_TOMB_MODE = "tomb_mode";
     /** 极客专属开关切换普通模式时的记忆（JSON：键 -> 原值），切回极客恢复后清空。 */
     public static final String KEY_GEEK_ONLY_BACKUP = "geek_only_backup";
-    /** 即停Lite 自己的标签过滤（与划卡/锁屏/后台互不影响）。 */
+    /** 即停Lite 自己的分组过滤（与划卡/锁屏/后台互不影响）。 */
     public static final String KEY_TOMB_TAGS = "tomb_tags";
-    /** 不执行即停的应用（实例键）：即使命中名单与标签，也不做即停冻结。 */
+    /** 不执行即停的应用（实例键）：即使命中名单与分组，也不做即停冻结。 */
     public static final String KEY_TOMB_EXEMPT = "tomb_exempt";
     /** 执行即停的系统应用（实例键）：默认系统应用不即停，勾选后放行。 */
     public static final String KEY_TOMB_SYSTEM = "tomb_sys";
@@ -114,7 +114,7 @@ public final class SwipeFreeze {
     private static final String TAB_USER = "user";
     private static final String TAB_SYSTEM = "system";
 
-    /** 标签：id 稳定，name 只用于显示（改名不会影响已勾选的过滤）。 */
+    /** 分组：id 稳定，name 只用于显示（改名不会影响已勾选的过滤）。 */
     public static final class Tag {
         public final String id;
         public final String name;
@@ -183,12 +183,12 @@ public final class SwipeFreeze {
         prefs(context).edit().putInt(KEY_LOCK_UNFREEZE_DELAY, value).apply();
     }
 
-    /** 解锁解禁直接沿用锁屏压制名单，不再单独维护标签。 */
+    /** 解锁解禁直接沿用锁屏压制名单，不再单独维护分组。 */
     public static Set<String> lockUnfreezeSelectedTags(Context context) {
         return lockSelectedTags(context);
     }
 
-    /** 锁屏冻结的标签过滤；null = 从未改过，按「全选」处理。 */
+    /** 锁屏冻结的分组过滤；null = 从未改过，按「全选」处理。 */
     public static Set<String> lockSelectedTags(Context context) {
         if (!prefs(context).contains(KEY_LOCK_TAGS)) {
             return null;
@@ -221,7 +221,7 @@ public final class SwipeFreeze {
         prefs(context).edit().putInt(KEY_BG_DELAY, value).apply();
     }
 
-    /** 应用回后台定时冻结的标签过滤；null = 从未改过，按「全选」处理。 */
+    /** 应用回后台定时冻结的分组过滤；null = 从未改过，按「全选」处理。 */
     public static Set<String> bgSelectedTags(Context context) {
         if (!prefs(context).contains(KEY_BG_TAGS)) {
             return null;
@@ -545,7 +545,7 @@ public final class SwipeFreeze {
         prefs(context).edit().putString(KEY_TOMB_MODE, value).apply();
     }
 
-    /** 即停Lite 的标签过滤；null = 从未改过，按「全选」处理。 */
+    /** 即停Lite 的分组过滤；null = 从未改过，按「全选」处理。 */
     public static Set<String> tombSelectedTags(Context context) {
         if (!prefs(context).contains(KEY_TOMB_TAGS)) {
             return null;
@@ -597,7 +597,7 @@ public final class SwipeFreeze {
         return PrivShell.mode() == PrivShell.Mode.ROOT;
     }
 
-    // ---------------- 标签 ----------------
+    // ---------------- 分组 ----------------
 
     private static List<Tag> allTabs(Context context) {
         List<Tag> tabs = new ArrayList<>();
@@ -655,7 +655,7 @@ public final class SwipeFreeze {
                     continue;
                 }
                 Set<String> tabs = new LinkedHashSet<>();
-                // 新版本存数组（一个应用可属于多个标签），旧版本存单个字符串
+                // 新版本存数组（一个应用可属于多个分组），旧版本存单个字符串
                 Object v = o.opt(pkg);
                 if (v instanceof JSONArray) {
                     JSONArray arr = (JSONArray) v;
@@ -677,7 +677,7 @@ public final class SwipeFreeze {
         return map;
     }
 
-    /** 凚 的全部标签（「按标签冻结」勾选界面用），默认全选。 */
+    /** 凚 的全部分组（「按分组冻结」勾选界面用），默认全选。 */
     public static List<Tag> allTags(Context context) {
         return allTabs(context);
     }
@@ -721,7 +721,7 @@ public final class SwipeFreeze {
             if (mapped == null) {
                 mapped = mapping.get(pkg);
             }
-            // 一个应用可能同时属于多个标签，全部带上；没有归属或标签已被删时落回内置标签
+            // 一个应用可能同时属于多个分组，全部带上；没有归属或分组已被删时落回内置分组
             Set<String> set = new HashSet<>();
             if (mapped != null) {
                 for (String tab : mapped) {
@@ -878,18 +878,20 @@ public final class SwipeFreeze {
     /** 后台同步，不阻塞 UI；非 root 直接跳过（Shizuku 是 uid 2000，写不进 /data/system）。 */
     public static void syncAsync(Context context) {
         Context app = context.getApplicationContext();
-        JinApp.IO.execute(() -> {
+        // 独立 SYNC 队列：写 hook 配置、中继/极速守护同步在 Motorola 上可能耗时数秒，
+        // 不能占 JinApp.IO，否则紧随其后的 reload() 会被堵住，底部冻结图标迟迟不刷新。
+        JinApp.SYNC.execute(() -> {
             sync(app);
             // 冻结/解冻/开关变化后同步支付宝桥接别名：仅在免解中继开启且支付宝冻结时暴露。
             RelayConfig.sync(app);
-            // Root极速通道：名单/标签/开关每次变化都无条件同步给 root 守护，
+            // Root极速通道：名单/分组/开关每次变化都无条件同步给 root 守护，
             // 不再看授权方式或 LSPosed 计划通道判定，避免 RootFlash 守护拿旧配置。
             try {
                 RootFastLite.syncBlocking(app);
             } catch (Throwable ignored) {
             }
         });
-        // 名单/标签/开关的任何变更都顺带推给 Shizuku 通道（未启用时内部直接跳过）
+        // 名单/分组/开关的任何变更都顺带推给 Shizuku 通道（未启用时内部直接跳过）
         ShizukuLite.syncAsync(app);
     }
 
@@ -907,7 +909,7 @@ public final class SwipeFreeze {
     }
 
     /**
-     * 按勾选的标签解析出名单里的实例键（含下拉回退、白名单剔除、剔除凚自身）。
+     * 按勾选的分组解析出名单里的实例键（含下拉回退、白名单剔除、剔除凚自身）。
      * selected 为 null 时按「全选」处理，与设置页的默认勾选一致。
      */
     public static Set<String> packagesForTags(Context context, Set<String> selected) {

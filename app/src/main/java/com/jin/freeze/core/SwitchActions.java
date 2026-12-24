@@ -59,8 +59,8 @@ public final class SwitchActions {
     }
 
     /**
-     * 按标签开关隐藏应用（自身快捷方式用）：空标签 = 整机，原行为；
-     * 带标签 = 只隐藏 / 只恢复这些标签下的应用，总开关状态不动。
+     * 按分组开关隐藏应用（自身快捷方式用）：空分组 = 整机，原行为；
+     * 带分组 = 只隐藏 / 只恢复这些分组下的应用，总开关状态不动。
      */
     public static boolean setHideMode(Context c, boolean on, Set<String> tagIds) {
         if (tagIds == null || tagIds.isEmpty()) {
@@ -93,8 +93,8 @@ public final class SwitchActions {
     }
 
     /**
-     * 按标签改白名单（自身快捷方式用）：空标签 = 整机开关，原行为；
-     * 带标签 = 只把这些应用加入 / 移出白名单，总开关状态不动。
+     * 按分组改白名单（自身快捷方式用）：空分组 = 整机开关，原行为；
+     * 带分组 = 只把这些应用加入 / 移出白名单，总开关状态不动。
      */
     public static void setWhitelist(Context c, boolean on, Set<String> tagIds) {
         if (tagIds == null || tagIds.isEmpty()) {

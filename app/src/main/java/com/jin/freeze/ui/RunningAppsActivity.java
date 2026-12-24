@@ -99,7 +99,7 @@ public class RunningAppsActivity extends JinPanelActivity {
     private PanelSearchBar searchBar;
     private TextView filterChip;
 
-    /** 范围筛选选项：胶囊点开才出现；「用户」即第三方应用，与标签页的叫法一致。 */
+    /** 范围筛选选项：胶囊点开才出现；「用户」即第三方应用，与分组页的叫法一致。 */
     private static final String[] SCOPE_LABELS = {"全部", "系统", "用户"};
     /** 排序口径选项：运存 / CPU。 */
     private static final String[] SORT_LABELS = {"运存", "CPU"};
@@ -184,7 +184,7 @@ public class RunningAppsActivity extends JinPanelActivity {
         tlp.bottomMargin = Ui.dp(this, 6);
         // 第一颗胶囊不能再负边距外推：左侧背景会被卡片裁掉，只保留正常内容边距
         tlp.leftMargin = 0;
-        // 与耗电审计同一套：切换标签（带胶囊）在左，点胶囊才展开选项
+        // 与耗电审计同一套：切换分组（带胶囊）在左，点胶囊才展开选项
         filterChip = chip("全部 ▾");
         filterChip.setOnClickListener(v -> Ui.showChipMenu(filterChip, SCOPE_LABELS, scope, i -> {
             scope = i;
@@ -220,7 +220,7 @@ public class RunningAppsActivity extends JinPanelActivity {
         listBox.postDelayed(poll, POLL_MS);
     }
 
-    /** 切换标签胶囊：与耗电审计页同款 bg_btn_soft 圆角底。 */
+    /** 切换分组胶囊：与耗电审计页同款 bg_btn_soft 圆角底。 */
     private TextView chip(String text) {
         TextView t = Ui.text(this, text, 12, Ui.TEXT_SECONDARY, false);
         t.setBackgroundResource(R.drawable.bg_btn_soft);
@@ -663,7 +663,7 @@ public class RunningAppsActivity extends JinPanelActivity {
         return r;
     }
 
-    /** 范围筛选选项：胶囊点开才出现；「用户」即第三方应用，与标签页的叫法一致。 */
+    /** 范围筛选选项：胶囊点开才出现；「用户」即第三方应用，与分组页的叫法一致。 */
     private static String nameFromProcs(PackageManager pm, List<Proc> procs) {
         if (procs == null || procs.isEmpty()) {
             return null;

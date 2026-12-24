@@ -12,6 +12,8 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.core.content.ContextCompat;
 
@@ -42,8 +44,18 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
     public static final String KEY_ENABLED = "refreeze_on_update";
     /** 已压制快照：JSON，key=实例键，value=上次记录时的 package lastUpdateTime。 */
     private static final String KEY_SNAPSHOT = "refreeze_suppressed_times";
+    private static final String KEY_SNAPSHOT_DIRTY = "refreeze_snapshot_dirty";
+    private static final String KEY_LAST_MAINTAIN = "refreeze_last_maintain";
+    private static final String KEY_LAST_KEYS = "refreeze_last_keys";
     private static final String KEY_KEEP_LAUNCHER_ICON = "keep_launcher_icon";
     private static final int JOB_ID = 0x4A1F;
+    /** 打开列表后等界面稳定再检查快照，合并同一轮多次 reload。 */
+    private static final long MAINTAIN_DELAY_MS = 1500L;
+    /** 没有更新事件时也保留一次兜底巡检，避免进程被杀期间漏掉广播。 */
+    private static final long MAINTAIN_FALLBACK_MS = 15 * 60 * 1000L;
+
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static Runnable sPendingMaintain;
 
     /** 串行化所有快照读改写，避免主线程/IO/Receiver 并发写回旧值。 */
     private static final Object SNAPSHOT_LOCK = new Object();
@@ -198,7 +210,96 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
         final Context app = c.getApplicationContext();
         final Set<String> copy = frozenKeys == null
                 ? Collections.<String>emptySet() : new HashSet<>(frozenKeys);
-        com.jin.freeze.JinApp.IO.execute(() -> syncSnapshot(app, copy));
+        com.jin.freeze.JinApp.SNAPSHOT.execute(() -> {
+            syncSnapshot(app, copy);
+            markMaintained(app, copy);
+        });
+    }
+
+    /**
+     * 打开列表时的兜底维护：不再每次 reload 全量扫描。
+     *
+     * <p>只有收到应用更新广播、冻结名单与快照不一致、或距上次巡检超过 15 分钟时才真正扫描；
+     * 且延迟到界面稳定后合并执行，避免刚打开列表/连续刷新时反复查 PackageManager。
+     */
+    public static void maintainAsync(Context c, Set<String> frozenKeys,
+                                     java.util.function.Consumer<Boolean> onRefroze) {
+        if (c == null) {
+            return;
+        }
+        final Context app = c.getApplicationContext();
+        if (!isEnabled(app)) {
+            return;
+        }
+        final Set<String> copy = frozenKeys == null
+                ? Collections.<String>emptySet() : new HashSet<>(frozenKeys);
+        Runnable task = () -> {
+            sPendingMaintain = null;
+            if (!isEnabled(app)) {
+                return;
+            }
+            com.jin.freeze.JinApp.SNAPSHOT.execute(() -> {
+                if (!isEnabled(app) || !needsMaintain(app, copy)) {
+                    return;
+                }
+                syncSnapshot(app, copy);
+                boolean refroze = refreezeAllUpdated(app);
+                markMaintained(app, copy);
+                if (refroze && onRefroze != null) {
+                    onRefroze.accept(true);
+                }
+            });
+        };
+        if (sPendingMaintain != null) {
+            MAIN.removeCallbacks(sPendingMaintain);
+        }
+        sPendingMaintain = task;
+        MAIN.postDelayed(task, MAINTAIN_DELAY_MS);
+    }
+
+    /** 记录一次完整巡检完成，并清掉更新广播留下的脏标记。 */
+    public static void markMaintained(Context c, Set<String> frozenKeys) {
+        if (c == null) {
+            return;
+        }
+        prefs(c.getApplicationContext()).edit()
+                .putLong(KEY_LAST_MAINTAIN, System.currentTimeMillis())
+                .putBoolean(KEY_SNAPSHOT_DIRTY, false)
+                .putString(KEY_LAST_KEYS, keySignature(frozenKeys))
+                .apply();
+    }
+
+    /** 周期巡检只代表“查过更新”，不改当前冻结名单签名。 */
+    public static void markChecked(Context c) {
+        if (c == null) {
+            return;
+        }
+        prefs(c.getApplicationContext()).edit()
+                .putLong(KEY_LAST_MAINTAIN, System.currentTimeMillis())
+                .putBoolean(KEY_SNAPSHOT_DIRTY, false)
+                .apply();
+    }
+
+    private static String keySignature(Set<String> keys) {
+        if (keys == null || keys.isEmpty()) {
+            return "";
+        }
+        List<String> list = new ArrayList<>(keys);
+        Collections.sort(list);
+        return list.toString();
+    }
+
+    private static boolean needsMaintain(Context c, Set<String> frozenKeys) {
+        SharedPreferences p = prefs(c);
+        if (p.getBoolean(KEY_SNAPSHOT_DIRTY, false)) {
+            return true; // 收到过应用更新广播
+        }
+        if (!keySignature(frozenKeys).equals(p.getString(KEY_LAST_KEYS, null))) {
+            return true; // 冻结/解冻/名单变化，快照需要对齐
+        }
+        long last = p.getLong(KEY_LAST_MAINTAIN, 0L);
+        long now = System.currentTimeMillis();
+        return last <= 0L || now < last || now - last >= MAINTAIN_FALLBACK_MS;
     }
 
     public static void markSuppressed(Context c, String key) {
@@ -326,6 +427,8 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
             return;
         }
         final Context app = context.getApplicationContext();
+        // 更新广播是“有更新”的明确信号：标记脏，下次打开列表只补一次延迟巡检
+        prefs(app).edit().putBoolean(KEY_SNAPSHOT_DIRTY, true).apply();
         final PendingResult pending = goAsync();
         new Thread(() -> {
             try {
@@ -392,24 +495,20 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
 
     private static boolean refreezePackages(Context c, Map<String, List<String>> keysByPkg,
                                             Map<String, Long> snap) {
-        Set<String> whitelist = Whitelist.enabled(c) ? Whitelist.keys(c) : new HashSet<>();
         if (isBlocked(c)) {
             return false; // Dhizuku 下禁止重新压制
         }
-        if (com.jin.freeze.core.SwipeFreeze.refreezeUpdateActive()) {
-            return false; // LSPosed system_server hook 已在原生处理，不再走 shell 补压
-        }
-        if (com.jin.freeze.core.RootFastLite.rootFlashDaemonRefreezeActive(c)) {
-            return false; // RootFlash 守护进程已接管更新监听与补压
-        }
-        boolean globalPause = prefs(c).getBoolean(KEY_KEEP_LAUNCHER_ICON, false);
-        Map<String, Long> updates = new HashMap<>();
+        Set<String> whitelist = Whitelist.enabled(c) ? Whitelist.keys(c) : new HashSet<>();
+        // 先判断是否真有升级项；没有升级时直接返回，不再每次执行 root 探测
+        Map<String, List<String>> pending = new HashMap<>();
+        Map<String, Long> pendingTimes = new HashMap<>();
         for (Map.Entry<String, List<String>> pe : keysByPkg.entrySet()) {
             String pkg = pe.getKey();
             long now = updateTime(c, pkg);
             if (now <= 0) {
                 continue;
             }
+            List<String> changed = null;
             for (String key : pe.getValue()) {
                 Long savedTime = snap.get(key);
                 if (savedTime == null || now == savedTime.longValue()) {
@@ -419,7 +518,32 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
                 if (whitelist.contains(key) || whitelist.contains(pkg)) {
                     continue;
                 }
-                String label = appLabel(c, pkg);
+                if (changed == null) {
+                    changed = new ArrayList<>();
+                }
+                changed.add(key);
+            }
+            if (changed != null) {
+                pending.put(pkg, changed);
+                pendingTimes.put(pkg, now);
+            }
+        }
+        if (pending.isEmpty()) {
+            return false;
+        }
+        if (com.jin.freeze.core.SwipeFreeze.refreezeUpdateActive()) {
+            return false; // LSPosed system_server hook 已在原生处理，不再走 shell 补压
+        }
+        if (com.jin.freeze.core.RootFastLite.rootFlashDaemonRefreezeActive(c)) {
+            return false; // RootFlash 守护进程已接管更新监听与补压
+        }
+        boolean globalPause = prefs(c).getBoolean(KEY_KEEP_LAUNCHER_ICON, false);
+        Map<String, Long> updates = new HashMap<>();
+        for (Map.Entry<String, List<String>> pe : pending.entrySet()) {
+            String pkg = pe.getKey();
+            long now = pendingTimes.get(pkg);
+            String label = appLabel(c, pkg);
+            for (String key : pe.getValue()) {
                 boolean pause = FreezeStyle.usePause(c, key, pkg, globalPause);
                 boolean ok;
                 if (pause) {

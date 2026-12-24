@@ -249,7 +249,7 @@ public final class PlanStore {
             return "未开启";
         }
         if (labels.isEmpty()) {
-            // 已开启但没有完整任务（标签 / 定时模式 / 定时时间缺一）
+            // 已开启但没有完整任务（分组 / 定时模式 / 定时时间缺一）
             return "未设定";
         }
         if (labels.size() == 1) {
@@ -258,7 +258,7 @@ public final class PlanStore {
         return "已设置";
     }
 
-    /** 标签计划是否完整：标签、定时模式、定时时间都已选好。 */
+    /** 分组计划是否完整：分组、定时模式、定时时间都已选好。 */
     public static boolean isCompleteTagTask(Plan p) {
         if (p == null || !p.byTags()) {
             return false;
@@ -292,7 +292,7 @@ public final class PlanStore {
         return false;
     }
 
-    /** 是否至少有一条启用且完整的标签任务（标签、定时模式、定时时间都已选）。 */
+    /** 是否至少有一条启用且完整的分组任务（分组、定时模式、定时时间都已选）。 */
     public static boolean hasCompleteEnabled(Context c) {
         for (Plan p : load(c)) {
             if (p.enabled && isCompleteTagTask(p)) {
@@ -352,7 +352,7 @@ public final class PlanStore {
 
     /**
      * 写给 Shizuku 侧常驻服务（JinLiteService / jin_lite 守护）的计划 JSON：
-     * 标签在这里就解析成实例键，守护进程只认 keys。
+     * 分组在这里就解析成实例键，守护进程只认 keys。
      */
     public static JSONArray liteJson(Context c) {
         JSONArray arr = new JSONArray();

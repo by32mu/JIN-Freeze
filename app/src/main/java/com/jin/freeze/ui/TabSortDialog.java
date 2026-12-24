@@ -20,7 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 标签排序弹窗：只保留上下拖动这一种手势，其他操作全部屏蔽。
+ * 分组排序弹窗：只保留上下拖动这一种手势，其他操作全部屏蔽。
  * 拖动过程只动弹窗里的临时顺序，点「完成」才回写。
  */
 public final class TabSortDialog {
@@ -53,7 +53,7 @@ public final class TabSortDialog {
         root.setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 4));
 
         // 标题与「白名单列表」同一套：内容内左对齐，15sp 加粗
-        TextView title = Ui.text(c, "标签排序", 15, Ui.TEXT_PRIMARY, true);
+        TextView title = Ui.text(c, "分组排序", 15, Ui.TEXT_PRIMARY, true);
         title.setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), 0);
         root.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -176,7 +176,7 @@ public final class TabSortDialog {
         Ui.keepAboveBottomLimit(dialog, panelTopY, statusBarInset, Ui.dp(c, 8));
     }
 
-    /** 把透明度铺到整棵视图树；标签行是 RecyclerView 动态创建的，另外在行里单独刷。 */
+    /** 把透明度铺到整棵视图树；分组行是 RecyclerView 动态创建的，另外在行里单独刷。 */
     private static void applyAlpha(View v, int alpha) {
         if (v == null) {
             return;

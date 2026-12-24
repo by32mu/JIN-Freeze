@@ -212,7 +212,7 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_ICON_DP = "grid_icon_dp";
     private static final String KEY_ICON_MANUAL = "grid_icon_manual";
     private static final String KEY_SHOW_NAME = "grid_show_name";
-    /** 列表顶部显示最近打开过的应用图标：总开关 + 各标签各自一份最近打开顺序（换行分隔的实例键）。 */
+    /** 列表顶部显示最近打开过的应用图标：总开关 + 各分组各自一份最近打开顺序（换行分隔的实例键）。 */
     private static final String KEY_RECENT_ICONS = "recent_icons_on";
     /** 个性设置-已解冻最近任务：底部浮条显示最近打开且仍未冻结的应用，上滑冻结。 */
     private static final String KEY_UNFROZEN_RECENTS_ON = "unfrozen_recents_on";
@@ -223,12 +223,12 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_UNFROZEN_RECENTS_COLLAPSED = "unfrozen_recents_collapsed";
     private static final String KEY_UNFROZEN_RECENTS_DOCK_X = "unfrozen_recents_dock_x";
     private static final String KEY_UNFROZEN_RECENTS_DOCK_Y = "unfrozen_recents_dock_y";
-    private static final int UNFROZEN_RECENTS_MAX = 12;
+    private static final int UNFROZEN_RECENTS_MAX = 12; // 最近打开记录上限；浮条展示全部已解冻应用，最近打开排前面
     /** 个性设置：应用更新后，列表里原本冻结/暂停的应用自动重新压制。 */
     private static final String KEY_REFREEZE_ON_UPDATE = "refreeze_on_update";
-    /** 个性设置：长按非当前标签页时临时显示隐藏标签。 */
+    /** 个性设置：长按非当前分组页时临时显示隐藏分组。 */
     private static final String KEY_LONG_PRESS_REVEAL_HIDDEN_TABS = "long_press_reveal_hidden_tabs";
-    /** 前缀 + 标签 id 即一条偏好，例如 recent_open_tab_user、recent_open_tab_system。 */
+    /** 前缀 + 分组 id 即一条偏好，例如 recent_open_tab_user、recent_open_tab_system。 */
     private static final String KEY_RECENT_OPEN = "recent_open_tab_";
     /** 最近打开最多记 8 个（列数上限 8）；实际显示个数按当前列数截取。 */
     private static final int RECENT_ICONS_MAX = 8;
@@ -267,7 +267,7 @@ public class FreezeListActivity extends BaseActivity {
             "https://github.com/by32mu/JIN-Freeze/releases/latest";
     /** 酷安开发者主页：GitHub 连不上时的备用下载入口。 */
     private static final String COOLAPK_USER_URL = "https://www.coolapk.com/u/360588";
-    /** 标签勾选界面操作哪一份勾选：划卡 / 锁屏 / 后台延时。 */
+    /** 分组勾选界面操作哪一份勾选：划卡 / 锁屏 / 后台延时。 */
     private static final int TAG_MODE_SWIPE = 0;
     private static final int TAG_MODE_LOCK = 1;
     private static final int TAG_MODE_BG = 2;
@@ -311,7 +311,7 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_FULL_FAB_SEED = "full_fab_seed_39";
     /** 全屏底部按钮透明度默认 15% → 40% 的一次性迁移标记。 */
     private static final String KEY_FULL_FAB_SEED_40 = "full_fab_seed_40";
-    /** 标签：内置「用户应用 / 系统应用」+ 自定义；顺序、显隐、名称与每个应用的归属都落盘。 */
+    /** 分组：内置「用户应用 / 系统应用」+ 自定义；顺序、显隐、名称与每个应用的归属都落盘。 */
     private static final String KEY_TABS = "tabs";
     private static final String KEY_APP_TABS = "app_tabs";
     /** 设置里「其他」分组的折叠状态：关于凚/更新日志/开源项目/致谢名单/赞赏开发者只藏这一组。 */
@@ -320,7 +320,7 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_SETTINGS_BACKUP_COLLAPSED = "settings_backup_collapsed";
     /** 设置里「快捷方式管理」分组的折叠状态：点行就地展开两个子项，不再跳一页。 */
     private static final String KEY_SETTINGS_SHORTCUT_COLLAPSED = "settings_shortcut_collapsed";
-    /** 设置里「手势功能 / 列表图标 / 底部冻结按钮 / 标签」几块的折叠状态。 */
+    /** 设置里「手势功能 / 列表图标 / 底部冻结按钮 / 分组」几块的折叠状态。 */
     private static final String KEY_SETTINGS_GESTURE_COLLAPSED = "settings_gesture_collapsed";
     private static final String KEY_SETTINGS_ICON_COLLAPSED = "settings_icon_collapsed";
     private static final String KEY_SETTINGS_FAB_COLLAPSED = "settings_fab_collapsed";
@@ -375,9 +375,9 @@ public class FreezeListActivity extends BaseActivity {
     /** 应用自定义显示名：JSON「实例键 → 名称」，只影响列表显示，不改包名。 */
     private static final String KEY_APP_NAMES = "app_names";
     private static final String KEY_CURRENT_TAB = "current_tab";
-    /** 默认标签：进入冻结列表时优先停在这里；空表示没设置，落到上次停留标签或第一个可见标签。 */
+    /** 默认分组：进入冻结列表时优先停在这里；空表示没设置，落到上次停留分组或第一个可见分组。 */
     private static final String KEY_DEFAULT_TAB = "default_tab";
-    /** 是否允许在列表区域左右滑动切换标签；关掉后只能点标签。 */
+    /** 是否允许在列表区域左右滑动切换分组；关掉后只能点分组。 */
     private static final String KEY_TAB_SWIPE = "tab_swipe";
     /** 白名单标识位置：默认贴图标左下角，可切到右下角。 */
     private static final String KEY_WHITE_BADGE_RIGHT = "white_badge_right";
@@ -410,7 +410,7 @@ public class FreezeListActivity extends BaseActivity {
     private Drawable dianzangOrigQpBg;
     private Drawable dianzangOrigSearchBg;
     private int dianzangOrigHeaderHeight = -1;
-    /** 是否由「半屏式」改写过顶栏/搜索框/标签栏：只用于切回默认/典藏/经典时还原 XML 原值。 */
+    /** 是否由「半屏式」改写过顶栏/搜索框/分组栏：只用于切回默认/典藏/经典时还原 XML 原值。 */
     private boolean halfPanelChromeApplied;
     /** 半屏式右上角快面板图标的显示尺寸（dp），定稿值。 */
     private static final int QP_ICON_DP = 20;
@@ -420,7 +420,7 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_ICON_THEME_MODE = "icon_theme_mode";
     /** 列表图标透明度：0 = 不透明，100 = 全透明（只影响列表里的应用图标）。 */
     private static final String KEY_ICON_ALPHA = "icon_alpha";
-    /** 全局美化：自定义壁纸 / 列表图标 / 界面透明度 / 底部冻结按钮 / 标签文字 / 应用名称在半屏、全屏之间同步。 */
+    /** 全局美化：自定义壁纸 / 列表图标 / 界面透明度 / 底部冻结按钮 / 分组文字 / 应用名称在半屏、全屏之间同步。 */
     private static final String KEY_GLOBAL_THEME = "global_theme";
     private static final String[] ICON_THEME_MODE_NAMES = {"原生图标", "系统默认"};
     private static final String[] ICON_STYLE_NAMES = {
@@ -441,7 +441,7 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_SUB_PAIRS = "sub_app_pairs";
     /** 冻结白名单：名单里的实例键一律不参与冻结（单冻 / 一键冻结 / 多选冻结 / 副应用联动都跳过）。 */
     private static final String KEY_WHITELIST = "freeze_whitelist";
-    /** 隐藏标签页文字：半屏存 panel_ 前缀、全屏存原名，两者独立生效。 */
+    /** 隐藏分组页文字：半屏存 panel_ 前缀、全屏存原名，两者独立生效。 */
     private static final String KEY_HIDE_TAB_ROW = "hide_tab_row";
     /** 全屏系统应用页的提示是否已被「不再提醒」关掉。 */
     private static final String KEY_SYS_HINT_HIDDEN = "hide_sys_hint";
@@ -522,7 +522,7 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_PANEL_RADIUS = "panel_radius";
     /** 出厂 0：直角，与全屏顶边一致；想圆就自己往上拖。 */
     private static final int PANEL_RADIUS_DEFAULT = 0;
-    /** 满档 28dp：再大就接近胶囊，圆角会把顶部把手和标签挤变形。 */
+    /** 满档 28dp：再大就接近胶囊，圆角会把顶部把手和分组挤变形。 */
     private static final float PANEL_RADIUS_MAX_DP = 28f;
     /** 「出厂值 70 → 0」的一次性迁移标记，清过一次就置位。 */
     private static final String KEY_PANEL_RADIUS_SEEDED = "panel_radius_seeded";
@@ -543,7 +543,7 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_HEADER_SURFACE = "header_surface";
     /** 横幅默认改全透明的一次性迁移标记。 */
     private static final String KEY_HEADER_CLEAR_SEED = "header_clear_seed_41";
-    /** 全屏标签页胶囊整体档位：单独记忆，默认实心。 */
+    /** 全屏分组页胶囊整体档位：单独记忆，默认实心。 */
     private static final String KEY_TAB_SURFACE = "tab_surface";
     /** 搜索框颜色档位：独立记忆，与全屏/半屏背景都解耦。 */
     private static final String KEY_SEARCH_SURFACE = "search_surface";
@@ -569,7 +569,7 @@ public class FreezeListActivity extends BaseActivity {
     private int iconDp = 52;
     private boolean iconManual;
     private boolean showName = true;
-    /** 列表顶部显示最近打开过的应用图标：开关；最近顺序按标签分别存 recentByTab。 */
+    /** 列表顶部显示最近打开过的应用图标：开关；最近顺序按分组分别存 recentByTab。 */
     private boolean showRecentIcons;
     /** 个性设置-已解冻最近任务：底部最近打开且未冻结应用的浮条。 */
     private boolean showUnfrozenRecents;
@@ -596,7 +596,7 @@ public class FreezeListActivity extends BaseActivity {
     private final java.util.Map<String, java.util.List<String>> recentByTab = new java.util.HashMap<>();
     /**
      * 从「最近图标」点开应用时记住列表锚点：返回后按这个应用的新位置滚回去，
-     * 标签、搜索词和滚动位置都保持点击前的状态。
+     * 分组、搜索词和滚动位置都保持点击前的状态。
      */
     private String pendingAnchorPkg;
     private int pendingAnchorOffset;
@@ -612,7 +612,7 @@ public class FreezeListActivity extends BaseActivity {
     private long anchorSetAt;
     /** 本次锚点是从磁盘读回来的（窗口重建），恢复一次后就把磁盘那份清掉。 */
     private boolean anchorFromDisk;
-    /** 锚点落盘，窗口被系统回收重建后也能恢复标签与位置。 */
+    /** 锚点落盘，窗口被系统回收重建后也能恢复分组与位置。 */
     private static final String KEY_ANCHOR_PKG = "recent_anchor_pkg";
     private static final String KEY_ANCHOR_OFF = "recent_anchor_off";
     private static final String KEY_ANCHOR_TAB = "recent_anchor_tab";
@@ -691,7 +691,7 @@ public class FreezeListActivity extends BaseActivity {
         String id;
         String name;
         boolean visible = true;
-        /** 自定义标签可删除；内置的两个是应用归属的兜底，不允许删，但允许改名。 */
+        /** 自定义分组可删除；内置的两个是应用归属的兜底，不允许删，但允许改名。 */
         boolean custom;
     }
 
@@ -707,6 +707,10 @@ public class FreezeListActivity extends BaseActivity {
             new java.util.concurrent.atomic.AtomicBoolean();
     private final java.util.concurrent.atomic.AtomicBoolean reloadQueued =
             new java.util.concurrent.atomic.AtomicBoolean();
+    /** reload 排队期间若来自冻结收尾，下一次刷新跳过更新压制巡检。 */
+    private boolean reloadQueuedSkipMaintain;
+    /** 悬浮条刷新是否已排到主列表提交后的下一帧，避免重复 post。 */
+    private boolean dockRefreshPosted;
     /** 暂停真值后台复核是否在跑，避免连续 reload 重复排队 dumpsys。 */
     private final java.util.concurrent.atomic.AtomicBoolean suspendVerifying =
             new java.util.concurrent.atomic.AtomicBoolean();
@@ -770,10 +774,10 @@ public class FreezeListActivity extends BaseActivity {
     };
     private final List<Item> items = new ArrayList<>();
     private final List<Tab> tabs = new ArrayList<>();
-    /** 应用 → 所属标签集合（可同时属于多个标签）；没有映射时按 FLAG_SYSTEM 落回内置标签。 */
+    /** 应用 → 所属分组集合（可同时属于多个分组）；没有映射时按 FLAG_SYSTEM 落回内置分组。 */
     private final Map<String, java.util.LinkedHashSet<String>> appTabs = new HashMap<>();
     private String currentTabId = TAB_USER;
-    /** 本次进入页面临时显示被隐藏的标签页：长按非当前标签后展开，离开页面再进入恢复隐藏。 */
+    /** 本次进入页面临时显示被隐藏的分组页：长按非当前分组后展开，离开页面再进入恢复隐藏。 */
     private boolean hiddenTabsTempShown;
 
     private TextView count;
@@ -791,7 +795,7 @@ public class FreezeListActivity extends BaseActivity {
     private boolean recentSwipeTriggered;
     private boolean recentSwipeReady;
     private boolean recentHeaderGestureLock;
-    /** 从底部「已解冻最近任务」浮条起手：本次手势只交给浮条，不触发左右滑切标签/长按空白滑标签。 */
+    /** 从底部「已解冻最近任务」浮条起手：本次手势只交给浮条，不触发左右滑切分组/长按空白滑分组。 */
     private boolean dockGestureLock;
     private boolean recentHeaderTouch;
     private boolean recentSwipeConsumed;
@@ -860,7 +864,7 @@ public class FreezeListActivity extends BaseActivity {
     private static int sEmptyOrientation;
     private static int sEmptyWidthDp;
     private static int sEmptyHeightDp;
-    /** 本次选应用从哪个标签点「+」进来：新加入的应用落到该标签（用户应用进系统标签会被拒绝）。 */
+    /** 本次选应用从哪个分组点「+」进来：新加入的应用落到该分组（用户应用进系统分组会被拒绝）。 */
     private String pickerTargetTab;
     private android.app.Dialog layoutDialog;
     private int layoutShadowPad;
@@ -957,7 +961,7 @@ public class FreezeListActivity extends BaseActivity {
     private boolean coldStartMask;
     /** 快捷方式带进来的待执行动作，数据就绪后消费一次。 */
     private String pendingAction;
-    /** 选应用回传后的第一个新包名：刷新完成后切到它所属的标签并滚过去。 */
+    /** 选应用回传后的第一个新包名：刷新完成后切到它所属的分组并滚过去。 */
     private String pendingRevealPkg;
     /** 移动模式：点一下选中（高亮），再点目标项即插到它前面并立即落盘。 */
     private boolean moveMode;
@@ -1008,7 +1012,7 @@ public class FreezeListActivity extends BaseActivity {
     private boolean onboardingEmptyWanted;
     /** 即停Lite 当前选择的方式（v1/v2/kill/api），空 = 未开启；列表名称旁显示同名标识。 */
     private String tombModeLabel = "";
-    /** 即停Lite 的「按标签执行」子行：仅在启用即停时显示。 */
+    /** 即停Lite 的「按分组执行」子行：仅在启用即停时显示。 */
     private LinearLayout tombTagChild;
     private LinearLayout tombExemptRow;
     /** 「执行即停的系统应用」行：默认系统应用不即停，勾选后放行。 */
@@ -1054,7 +1058,7 @@ public class FreezeListActivity extends BaseActivity {
     private TextView planBadge;
     /** 计划编辑向导的草稿（跨「选择应用」页返回保留）。 */
     private com.jin.freeze.core.PlanStore.Plan planDraft;
-    /** 按标签定时配置弹窗的草稿：标签 / 重复模式 / 冻结时间 / 解冻时间。 */
+    /** 按分组定时配置弹窗的草稿：分组 / 重复模式 / 冻结时间 / 解冻时间。 */
     private boolean planCfgEnabled;
     /** 正在编辑的计划记录 key（null=新记录）；列表可保存多条记录。 */
     private String planCfgEditPrefix;
@@ -1132,7 +1136,7 @@ public class FreezeListActivity extends BaseActivity {
     private int planCfgUY, planCfgUMo = 1, planCfgUD = 1;
     /** 设置页「主题模式」行右侧的状态文字：二级弹窗重建后重放时用它回写。 */
     private TextView themeModeStateView;
-    /** 最近一次打开的标签勾选弹窗的模式：切深浅重建后按原样重开。 */
+    /** 最近一次打开的分组勾选弹窗的模式：切深浅重建后按原样重开。 */
     private int settingsTagMode = TAG_MODE_SWIPE;
     /** 主题皮肤行的状态字（默认/流光），切皮肤时原地刷新。 */
     private TextView skinStateView;
@@ -1177,7 +1181,7 @@ public class FreezeListActivity extends BaseActivity {
     private View layoutFeatureModeEntry;
     /** 「手势调节」正文（上/下滑与左右边缘四个滑块）：按 LSPosed 特权的滑块排面对齐。 */
     private LinearLayout gestureSectionBody;
-    /** 已按「└ 标题」排过的手势行标签：外部 setText 覆盖后要靠它把前缀补回去。 */
+    /** 已按「└ 标题」排过的手势行分组：外部 setText 覆盖后要靠它把前缀补回去。 */
     private final java.util.Set<TextView> branchSliderLabels =
             java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
     /** 「Root极速特权」栏目头与内容：只在当前授权方式为 Root（极速）时显示，排在 LSPosed特权上面。 */
@@ -1215,7 +1219,7 @@ public class FreezeListActivity extends BaseActivity {
         /** 「列表应用更新重新压制」行：挂 LSPosed特权 / RootFlash特权 / Shizuku特权，Dhizuku 下不显示也不生效。 */
     private final java.util.List<LinearLayout> refreezeUpdateRows = new ArrayList<>();
     private boolean relayExHintAccepted;
-    /** 设置面板里「列表标签栏：显示/隐藏」（原隐藏标签页文字，2026-12-21 移到界面调节）。 */
+    /** 设置面板里「列表分组栏：显示/隐藏」（原隐藏分组页文字，2026-12-21 移到界面调节）。 */
     private View settingsHideTabRowBox;
     /** 主题界面「美化同步：全局/独立」右侧状态字（原全局美化同步）。 */
     private TextView globalSyncStateView;
@@ -1268,11 +1272,11 @@ public class FreezeListActivity extends BaseActivity {
     private String openSheetKey;
     /** 切深浅重建时暂存的搜索框关键字：重建即清空，不补回来等于「搜到一半白搜」。 */
     private static String uiRestoreQuery;
-    /** 切深浅重建时暂存的当前标签页：currentTabId 是实例字段，不记就落回默认标签。 */
+    /** 切深浅重建时暂存的当前分组页：currentTabId 是实例字段，不记就落回默认分组。 */
     private static String uiRestoreTabId;
     /** 切深浅重建时搜索框是否有焦点：恢复文本还不够，焦点丢了键盘就收起来了。 */
     private static boolean uiRestoreSearchFocus;
-    /** 切深浅重建时标签栏的横向滚动位置（标签多时当前标签可能在视野外）。 */
+    /** 切深浅重建时分组栏的横向滚动位置（分组多时当前分组可能在视野外）。 */
     private static int uiRestoreTabBarScrollX;
     /** 切深浅重建时权限缺失弹窗是否开着，以及它带的那段补充说明。 */
     private static boolean uiRestorePrivShowing;
@@ -1328,19 +1332,19 @@ public class FreezeListActivity extends BaseActivity {
     /** render() 生成的绑定快照：滚动复用格子时不再逐次读偏好、采样壁纸。 */
     private Set<String> whitelistSnap;
     private Set<String> tombExemptSnap;
-    /** render() 生成的快照：命中「即停按标签执行」勾选标签的实例键。与模块 tombTarget 的标签口径一致。 */
+    /** render() 生成的快照：命中「即停按分组执行」勾选分组的实例键。与模块 tombTarget 的分组口径一致。 */
     private Set<String> tombTagSnap;
     private boolean whitelistOnSnap;
     private int cellNameColor;
-    /** 列表区域左右滑动切标签；布局设置可关。 */
+    /** 列表区域左右滑动切分组；布局设置可关。 */
     private boolean tabSwipeEnabled = true;
-    /** 长按空白处左右滑翻标签时是否振动；布局设置可关。 */
+    /** 长按空白处左右滑翻分组时是否振动；布局设置可关。 */
     private boolean scrubVibrate = true;
     /** 冻结图标样式：0=全彩，1..8=不同方向的半灰半彩。 */
     private int iconStyle;
     /** 列表图标透明度：0=不透明，100=全透明。 */
     private int iconAlpha;
-    /** 隐藏标签文字：只收起标签名那一排，列表与滑动手势照常工作。 */
+    /** 隐藏分组文字：只收起分组名那一排，列表与滑动手势照常工作。 */
     private boolean hideTabRow;
     /** 白名单标识位置：false=贴图标左下角（默认），true=右下角。 */
     private boolean whiteBadgeRight;
@@ -1351,17 +1355,17 @@ public class FreezeListActivity extends BaseActivity {
     private float swipeDownX;
     private float swipeDownY;
     private boolean swipeTracking;
-    /** 横向滑动按下的时刻：松手时据此判断是否属于快速轻扫（距离短也切标签）。 */
+    /** 横向滑动按下的时刻：松手时据此判断是否属于快速轻扫（距离短也切分组）。 */
     private long swipeDownAt;
-    /** 标签滑动切页动画进行中：不接管新的横向手势，避免叠加。 */
+    /** 分组滑动切页动画进行中：不接管新的横向手势，避免叠加。 */
     private boolean tabAnimating;
-    /** 标签切换动画开始的时间：用于动画回调丢失时（cancel 不触发 withEndAction）兜底复位。 */
+    /** 分组切换动画开始的时间：用于动画回调丢失时（cancel 不触发 withEndAction）兜底复位。 */
     private long tabAnimatingAt;
-    /** 长按空白处后左右滑快速翻标签：长按是否已到位 / 手势起点 / 位移锚点。 */
+    /** 长按空白处后左右滑快速翻分组：长按是否已到位 / 手势起点 / 位移锚点。 */
     private boolean scrubArmed;
     private float scrubDownX;
     private float scrubDownY;
-    /** 本次长按手势已经翻过标签：之后不再触发上滑 / 下滑切形态。 */
+    /** 本次长按手势已经翻过分组：之后不再触发上滑 / 下滑切形态。 */
     private boolean scrubTabMoved;
     /** 长按空白处手势总开关：关闭后长按不再起手势。 */
     private boolean gestureEnabled = false;
@@ -1379,7 +1383,7 @@ public class FreezeListActivity extends BaseActivity {
     private final Runnable scrubArmRunnable = () -> {
         scrubArmed = true;
         // 只在手势触发（长按到位）时震一下；与长按图标的反馈完全同一套。
-        // 只有一个标签页时也要震：长按空白仍可上下滑切半屏/全屏，不能因为没得翻标签就静音。
+        // 只有一个分组页时也要震：长按空白仍可上下滑切半屏/全屏，不能因为没得翻分组就静音。
         if (scrubVibrate) {
             View target = grid != null && grid.isAttachedToWindow()
                     ? grid : getWindow().getDecorView();
@@ -1420,7 +1424,7 @@ public class FreezeListActivity extends BaseActivity {
         // 长按底栏直接弹面板，不做震动反馈
         showQuickPanel();
     };
-    /** 曾经离开前台：下次 onStart 视为「重新进入列表」，落回默认标签。 */
+    /** 曾经离开前台：下次 onStart 视为「重新进入列表」，落回默认分组。 */
     private boolean wasStopped;
 
     /** 启动过渡：半屏外整屏压暗的那层（布局内，位于面板之下）。 */
@@ -1517,8 +1521,8 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 // 不再按「系统关键应用」拦加入：普通模式也允许把系统应用加进列表并冻结
                 Set<String> cur = new HashSet<>(pkgs());
-                // 添加应用是「把应用放进当前标签」的入口：已在名单里的应用也能再添加，
-                // 从而同时出现在多个标签页；长按图标的「更改标签页」才是移动。
+                // 添加应用是「把应用放进当前分组」的入口：已在名单里的应用也能再添加，
+                // 从而同时出现在多个分组页；长按图标的「更改分组页」才是移动。
                 Set<String> listedNow = new LinkedHashSet<>();
                 boolean changed = false;
                 boolean blocked = false;
@@ -1538,7 +1542,7 @@ public class FreezeListActivity extends BaseActivity {
                             continue;
                         }
                         if (cur.contains(key)) {
-                            // 已在名单：只补当前标签，原有标签保留
+                            // 已在名单：只补当前分组，原有分组保留
                             if (tabsOfKey(key, system).contains(pickerTargetTab)) {
                                 continue;
                             }
@@ -1547,7 +1551,7 @@ public class FreezeListActivity extends BaseActivity {
                                 allAlready = false;
                             }
                         } else {
-                            // 新加入名单的应用只进当前标签
+                            // 新加入名单的应用只进当前分组
                             java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
                             set.add(pickerTargetTab);
                             appTabs.put(key, set);
@@ -1560,16 +1564,23 @@ public class FreezeListActivity extends BaseActivity {
                         saveAppTabs();
                     }
                     if (blocked) {
-                        toast("用户应用禁止移入系统应用标签");
+                        toast("用户应用禁止移入系统应用分组");
                     } else if (allAlready && !normalized.isEmpty()) {
                         toast("选中项都已在「" + tabNameOf(pickerTargetTab) + "」");
                     }
                 }
                 String reveal = !listedNow.isEmpty() ? listedNow.iterator().next()
                         : (normalized.isEmpty() ? null : normalized.get(0));
+                final String targetTab = pickerTargetTab;
                 pickerTargetTab = null;
                 if (reveal != null) {
                     pendingRevealPkg = reveal;
+                    // 回到列表前先把分组落到位：离开去选应用时不能中途切回默认分组，
+                    // 否则选完回来会先画一帧旧分组，再等 reload 回调切到新分组（vivo 尤其明显）。
+                    Tab target = targetTab == null ? null : findTab(targetTab);
+                    if (target != null && target.visible && !target.id.equals(currentTabId)) {
+                        selectTab(target.id);
+                    }
                 }
                 cur.addAll(normalized);
                 prefs().edit().putStringSet(KEY_PKGS, cur).apply();
@@ -1625,6 +1636,30 @@ public class FreezeListActivity extends BaseActivity {
                 importBackupUri(uri);
             });
 
+    /** 桌面图标直接拉到主界面（与 IceBox MainAppActivity 一致，不再经透明入口壳中转）。 */
+    private boolean isDirectLauncherIntent(Intent intent) {
+        return intent != null
+                && Intent.ACTION_MAIN.equals(intent.getAction())
+                && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+                && !intent.hasExtra(EXTRA_FORCE_PANEL);
+    }
+
+    /** 给桌面直接启动的 Intent 补齐原来由 LaunchActivity 注入的启动参数。 */
+    private void normalizeDirectLauncherIntent(Intent intent) {
+        if (!isDirectLauncherIntent(intent)) {
+            return;
+        }
+        boolean fullscreen = prefs().getBoolean(KEY_FULLSCREEN_OPEN, true);
+        intent.putExtra(EXTRA_CHECK_PRIV, true);
+        intent.putExtra(EXTRA_FORCE_PANEL, !fullscreen);
+        if (!fullscreen) {
+            intent.putExtra(EXTRA_PLAY_INTRO, true);
+        }
+        if (prefs().getBoolean(KEY_PANEL_HIDE_RECENTS, false)) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         Intent launchIntent = getIntent();
@@ -1642,6 +1677,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             panelMode = recreateMode;
         } else {
+            normalizeDirectLauncherIntent(launchIntent);
             panelMode = resolvePanelMode(launchIntent);
         }
         boolean wantsFloat = launchIntent != null
@@ -1656,6 +1692,10 @@ public class FreezeListActivity extends BaseActivity {
         // 先同步当前形态，Skin.get 才能按本形态是否设了自定义壁纸解析皮肤
         WallpaperSource.setUiMode(srcMode());
         super.onCreate(savedInstanceState);
+        // 主题里的启动兜底背景只给系统启动预览用；实际窗口必须恢复透明，
+        // 否则全屏背景透明度/自定义壁纸会被这层渐变挡住。
+        getWindow().setBackgroundDrawable(
+                new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
         // 老版本选自定义壁纸时会把全局皮肤改成 DEFAULT，先按记录的旧皮肤恢复；
         // 现在由 Skin.get 按当前形态是否有壁纸临时解析为 DEFAULT，不再污染另一形态。
         int wpPrevSkin = prefs().getInt(KEY_WALLPAPER_PREV_SKIN, -1);
@@ -1679,8 +1719,8 @@ public class FreezeListActivity extends BaseActivity {
         // 隐藏后台已合并到本 Activity，尽早按偏好同步任务属性，避免新任务在首帧前出现在最近任务里。
         panelHideRecents = prefs().getBoolean(KEY_PANEL_HIDE_RECENTS, false);
         syncRecentsExclusion();
-        // 借鉴冰箱：在 setContentView 之前就把退出时所在的标签恢复好，保证首帧就是
-        // 退出时的标签页，不会先画一帧默认的「用户应用」。
+        // 借鉴冰箱：在 setContentView 之前就把退出时所在的分组恢复好，保证首帧就是
+        // 退出时的分组页，不会先画一帧默认的「用户应用」。
         loadTabs();
         // 半屏形态的列表页是「浮层页」：状态栏透明压在桌面/壁纸上，图标深浅由
         // applyPanelStatusIcons 按壁纸亮度自己算。登记一下，弹窗压暗时 Ui 就不会再把
@@ -1920,7 +1960,7 @@ public class FreezeListActivity extends BaseActivity {
             });
         }
 
-        // 全屏顶部标题：长按直接弹改名框（与标签改名同一套卡片），允许空名隐藏文字
+        // 全屏顶部标题：长按直接弹改名框（与分组改名同一套卡片），允许空名隐藏文字
         titleView = findViewById(R.id.title);
         if (titleView != null) {
             titleView.setMinimumWidth(Ui.dp(this, 88));
@@ -2087,12 +2127,18 @@ public class FreezeListActivity extends BaseActivity {
         gestureEdgeRightDp = clampEdgeDp(
                 prefs().getInt(KEY_GESTURE_EDGE_RIGHT, GESTURE_EDGE_DP_DEFAULT));
         showName = prefs().getBoolean(lk(KEY_SHOW_NAME), true);
-        // 最近图标：开关全局一份；最近打开顺序按标签各存各的（半屏/全屏共享同一标签的记录）
+        // 最近图标：开关全局一份；最近打开顺序按分组各存各的（半屏/全屏共享同一分组的记录）
         showRecentIcons = prefs().getBoolean(KEY_RECENT_ICONS, false);
         showUnfrozenRecents = prefs().getBoolean(KEY_UNFROZEN_RECENTS_ON, true);
         dockCollapsed = prefs().getBoolean(KEY_UNFROZEN_RECENTS_COLLAPSED, false);
         float dockDensity = getResources().getDisplayMetrics().density;
-        dockOffsetX = prefs().getFloat(KEY_UNFROZEN_RECENTS_DOCK_X, 0f) * dockDensity;
+        // 没保存过位置时默认给一个屏幕宽的正偏移：落下后会被夹到右边缘，且初始化阶段
+        // 所有左右样式判断直接按右侧算，不需要布局后再改样式触发重排。
+        float defaultDockX = !prefs().contains(KEY_UNFROZEN_RECENTS_DOCK_X)
+                ? getResources().getDisplayMetrics().widthPixels : 0f;
+        dockOffsetX = prefs().contains(KEY_UNFROZEN_RECENTS_DOCK_X)
+                ? prefs().getFloat(KEY_UNFROZEN_RECENTS_DOCK_X, 0f) * dockDensity
+                : defaultDockX;
         dockOffsetY = prefs().getFloat(KEY_UNFROZEN_RECENTS_DOCK_Y, 0f) * dockDensity;
         // 窗口被回收重建：三分钟内从最近图标点开的锚点仍然有效
         long anchorAt = prefs().getLong(KEY_ANCHOR_AT, 0L);
@@ -2110,15 +2156,15 @@ public class FreezeListActivity extends BaseActivity {
         // 移动图标改成一次性动作（长按操作单进入），启动时不再恢复上次状态
         moveMode = false;
         hideToasts = prefs().getBoolean(KEY_HIDE_TOASTS, false);
-        // 左右滑动切换标签固定开启（线上不再提供关闭入口），旧版本关过的用户也一并恢复
+        // 左右滑动切换分组固定开启（线上不再提供关闭入口），旧版本关过的用户也一并恢复
         tabSwipeEnabled = true;
-        // 长按空白处左右滑翻标签时的振动：固定开启，不再提供开关
+        // 长按空白处左右滑翻分组时的振动：固定开启，不再提供开关
         scrubVibrate = true;
         // 冻结图标样式默认全彩；1..8 为不同方向的半灰半彩
         iconStyle = clampInt(prefs().getInt(KEY_ICON_STYLE, 0), 0, ICON_STYLE_NAMES.length - 1);
         // 列表图标透明度：0 不透明，越大越透明；半屏与全屏各存一份
         iconAlpha = clampInt(prefs().getInt(lk(KEY_ICON_ALPHA), 0), 0, 100);
-        // 隐藏标签页文字：半屏与全屏各存一份，互不影响
+        // 隐藏分组页文字：半屏与全屏各存一份，互不影响
         hideTabRow = prefs().getBoolean(lk(KEY_HIDE_TAB_ROW), false);
         whiteBadgeRight = prefs().getBoolean(KEY_WHITE_BADGE_RIGHT, true);
         hiddenBadgeRight = prefs().getBoolean(KEY_HIDDEN_BADGE_RIGHT, true);
@@ -2207,8 +2253,8 @@ public class FreezeListActivity extends BaseActivity {
                         (v, l, t, r, b, ol, ot, or, ob) -> applyFabPosition());
             }
         }
-        // 窗口被回收重建：从最近图标点开的那次还没回来，先把标签切回点开时所在的，
-        // 免得首帧先闪一下默认标签（render 里还有一层同样的兜底）
+        // 窗口被回收重建：从最近图标点开的那次还没回来，先把分组切回点开时所在的，
+        // 免得首帧先闪一下默认分组（render 里还有一层同样的兜底）
         if (pendingAnchorPkg != null && pendingAnchorTab != null) {
             Tab anchorTab = findTab(pendingAnchorTab);
             if (anchorTab != null && anchorTab.visible) {
@@ -2218,7 +2264,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         setSysHintVisible();
         renderTabBar();
-        // 进页面就把名单文件刷新一次：新装/卸载、标签变化都靠这次对齐
+        // 进页面就把名单文件刷新一次：新装/卸载、分组变化都靠这次对齐
         SwipeFreeze.syncAsync(this);
 
         if (search != null) {
@@ -2251,7 +2297,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             List<Item> targets = batchTargets();
             if (targets.isEmpty() && !pkgs().isEmpty()) {
-                // 冷启动 / 刚切标签时内存列表可能还没装载，第一次点击会被当成「没有目标」：
+                // 冷启动 / 刚切分组时内存列表可能还没装载，第一次点击会被当成「没有目标」：
                 // 先用 PackageInfo 快速补一份再取一次，避免用户要点两次
                 Set<String> wanted = pkgs();
                 items.clear();
@@ -3223,7 +3269,7 @@ public class FreezeListActivity extends BaseActivity {
                 applyFabBackdrop();
             }
             refreshGlobalSurfaceBg();
-            // 页面文字/搜索框/标签/四角图标：切到流光是原地刷新，不重建 Activity，
+            // 页面文字/搜索框/分组/四角图标：切到流光是原地刷新，不重建 Activity，
             // 这里必须重算一遍，否则会保留上一套壁纸反色（深壁纸白字压在浅色色光上看不见）
             applyPageWallpaperTextColors();
             return;
@@ -3544,7 +3590,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 主列表/面板上的文字与壁纸同步：应用名、标签、半屏底部搜索框。
+     * 主列表/面板上的文字与壁纸同步：应用名、分组、半屏底部搜索框。
      * 全屏顶栏在没有实心横幅时也跟随壁纸明暗（见 applyHeaderTone）。
      */
     private void applyPageWallpaperTextColors() {
@@ -3792,7 +3838,7 @@ public class FreezeListActivity extends BaseActivity {
                 prefs().getInt(KEY_HEADER_SURFACE, HEADER_SURFACE_DEFAULT)));
     }
 
-    /** 全屏标签页胶囊整体档位：默认实心，与页面背景互不影响。 */
+    /** 全屏分组页胶囊整体档位：默认实心，与页面背景互不影响。 */
     private int tabSurfacePct() {
         return Math.max(0, Math.min(100, prefs().getInt(KEY_TAB_SURFACE, SURFACE_SOLID)));
     }
@@ -3817,7 +3863,7 @@ public class FreezeListActivity extends BaseActivity {
      * 全屏底板：全工程唯一允许写「全屏背景」透明度的位置。
      * 直接画在 page_root 这一层（不再交给 Window.setBackgroundDrawable：窗口背景在部分 ROM 上
      * 换实例也不重绘，表现就是拖滑块整页背景不动）。每次新建 drawable 实例，保证立刻重绘。
-     * 规则（不可回归）：图标、文字、标签、搜索框一律不参与这一档 alpha；
+     * 规则（不可回归）：图标、文字、分组、搜索框一律不参与这一档 alpha；
      * 它们都绘制在 page_root 之上，背景层变化不会改变它们的颜色与不透明度。
      * 半屏的底板是带圆角、只占下半屏的面板，窗口背景保持主题里的完全透明。
      */
@@ -4291,7 +4337,7 @@ public class FreezeListActivity extends BaseActivity {
         return (v == 0 || v == 1 || v == 2 || v == 3) ? v : 2;
     }
 
-    /** 全屏风格「半屏式」：把半屏面板那套直接放大成全屏，只留标签页贴在状态栏下方 + 底部半屏底栏。 */
+    /** 全屏风格「半屏式」：把半屏面板那套直接放大成全屏，只留分组页贴在状态栏下方 + 底部半屏底栏。 */
     private boolean halfPanelFullStyle() {
         return !panelMode && fullStyle() == 3;
     }
@@ -4333,14 +4379,14 @@ public class FreezeListActivity extends BaseActivity {
         // 半屏式专属改写：默认/典藏/经典完全沿用 2.10.61 的布局属性，不动 XML 原值。
         // 只有从半屏式切回其它风格时才还原以下控件属性，避免将半屏式样式带到其它风格。
         if (halfPanel) {
-            // 直接沿用半屏面板的结构——没有顶栏标题和搜索框，标签页首行贴在状态栏下面
+            // 直接沿用半屏面板的结构——没有顶栏标题和搜索框，分组页首行贴在状态栏下面
             View pageHeaderForStyle = findViewById(R.id.page_header);
             if (pageHeaderForStyle != null) {
                 pageHeaderForStyle.setVisibility(View.GONE);
             }
             View topArea = findViewById(R.id.top_area);
             if (topArea != null) {
-                // 左右内边距直接同步「默认」风格（14dp），标签页与图标网格左右对齐一致
+                // 左右内边距直接同步「默认」风格（14dp），分组页与图标网格左右对齐一致
                 int ph = Ui.dp(this, 14);
                 topArea.setPadding(ph, Ui.dp(this, 4), ph, 0);
             }
@@ -4356,7 +4402,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             View tabScroll = findViewById(R.id.tab_scroll);
             if (tabScroll != null) {
-                // 直接同步「默认」风格的标签条左内边距（XML 原值 12dp）
+                // 直接同步「默认」风格的分组条左内边距（XML 原值 12dp）
                 tabScroll.setPadding(Ui.dp(this, 12), tabScroll.getPaddingTop(),
                         tabScroll.getPaddingRight(), tabScroll.getPaddingBottom());
             }
@@ -4506,7 +4552,7 @@ public class FreezeListActivity extends BaseActivity {
     /**
      * 典藏风格头部：只在全屏「典藏」档生效。
      * 上半部分按参考图还原（白色大圆角卡片、左对齐大标题、实时统计副标题、
-     * 右上角蓝色圆形快面板按钮、纯白圆角搜索框；蓝色下划线标签沿用现有实现），
+     * 右上角蓝色圆形快面板按钮、纯白圆角搜索框；蓝色下划线分组沿用现有实现），
      * 下半部分（列表 / 底栏 / 空态 / 悬浮按钮）完全沿用「默认（半屏式）」，一点不动。
      * 字体只用系统默认字族（setTypeface(null, BOLD)），不引入任何自定义字体。
      */
@@ -4629,8 +4675,8 @@ public class FreezeListActivity extends BaseActivity {
             applySearchSurface();
         }
         // 参考图原口径：搜索框底 → 「用户应用」文字顶 27.3dp（topMargin 16dp 推得）。
-        // 用户 22:05「搜索框到标签页行距不美观」：16 → 10dp，视觉收到约 21dp，
-        // 与副标题→搜索框新间距 16dp 的节奏接近（标签自带 8dp padding + 3dp ascent）。
+        // 用户 22:05「搜索框到分组页行距不美观」：16 → 10dp，视觉收到约 21dp，
+        // 与副标题→搜索框新间距 16dp 的节奏接近（分组自带 8dp padding + 3dp ascent）。
         View tabRow = findViewById(R.id.tab_row);
         if (tabRow != null) {
             LinearLayout.LayoutParams tlp = (LinearLayout.LayoutParams) tabRow.getLayoutParams();
@@ -4695,7 +4741,7 @@ public class FreezeListActivity extends BaseActivity {
         View tabRow = findViewById(R.id.tab_row);
         if (tabRow != null) {
             LinearLayout.LayoutParams tlp = (LinearLayout.LayoutParams) tabRow.getLayoutParams();
-            // 新「半屏式」：标签页贴状态栏，不能还原成 10dp 留白
+            // 新「半屏式」：分组页贴状态栏，不能还原成 10dp 留白
             tlp.topMargin = Ui.dp(this, halfPanelFullStyle() ? 0 : 10);
             tabRow.setLayoutParams(tlp);
         }
@@ -5394,7 +5440,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 全屏底板按各自的档位铺：顶栏走「横幅透明度」，标签页胶囊整条走「标签页透明度」，
+     * 全屏底板按各自的档位铺：顶栏走「横幅透明度」，分组页胶囊整条走「分组页透明度」，
      * 移动模式下的选中高亮框仍跟「全屏背景」（整页底色在窗口背景上）。
      * 列表每次重绘后要再调一次，避免新建的视图漏掉。
      */
@@ -5406,7 +5452,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         // 横幅档位变了，顶栏文字/图标跟着重新取色（实心横幅用主题色，透出壁纸用壁纸色）
         applyHeaderTone();
-        // 标签页胶囊整条一组：选中/未选中一起缩放，与页面背景互不影响
+        // 分组页胶囊整条一组：选中/未选中一起缩放，与页面背景互不影响
         if (tabBar != null) {
             int tabPct = tabSurfacePct();
             for (int i = 0; i < tabBar.getChildCount(); i++) {
@@ -5447,7 +5493,7 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
-    /** 列表/标签重绘后补一遍：新加的胶囊、格子、高亮框也要跟着当前档位。 */
+    /** 列表/分组重绘后补一遍：新加的胶囊、格子、高亮框也要跟着当前档位。 */
     private void reapplyFullscreenSurfaces() {
         if (panelMode) {
             return;
@@ -5704,6 +5750,7 @@ public class FreezeListActivity extends BaseActivity {
         if (intent != null) {
             // singleTask 默认不把新 Intent 回写给 Activity，这里同步过来，后续形态判断与重建都用它。
             setIntent(intent);
+            normalizeDirectLauncherIntent(intent);
             boolean targetPanel = resolvePanelMode(intent);
             if (targetPanel != panelMode) {
                 // 同一个 Activity 内原位重建切换半屏/全屏，任务记录不变，不再启新的形态 Activity。
@@ -5732,9 +5779,9 @@ public class FreezeListActivity extends BaseActivity {
         if (panelMode) {
             schedulePanelStatusTone();
         }
-        // 桌面图标再次拉起也算新一次进入：落回默认标签；
-        // 但从最近图标点开后返回时，标签与滚动位置都要保持原样
-        if (pendingAnchorPkg == null) {
+        // 桌面图标再次拉起也算新一次进入：落回默认分组；
+        // 但从最近图标点开后返回时，分组与滚动位置都要保持原样
+        if (pendingAnchorPkg == null && pendingRevealPkg == null) {
             resetToDefaultTab();
         }
         // 旧半屏子类 onNewIntent 会在最后重读一遍名单，合并后保留这一行为。
@@ -6300,7 +6347,7 @@ public class FreezeListActivity extends BaseActivity {
         pickerTargetTab = currentTabId;
         Intent i = new Intent(this, AppFreezeActivity.class);
         i.putExtra(AppFreezeActivity.EXTRA_PICK, true);
-        // 选择页默认停在发起时所在的标签（用户应用/系统应用），选完回到这里
+        // 选择页默认停在发起时所在的分组（用户应用/系统应用），选完回到这里
         i.putExtra(AppFreezeActivity.EXTRA_PICK_SYSTEM, TAB_SYSTEM.equals(currentTabId));
         picker.launch(i);
     }
@@ -6317,7 +6364,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 列表区域左右滑动切标签。
+     * 列表区域左右滑动切分组。
      * 移动模式优先级最高：此时横向手势一律不接管，全部让给选中 / 拖动换位。
      */
     @Override
@@ -6332,7 +6379,7 @@ public class FreezeListActivity extends BaseActivity {
             decor.postDelayed(toneAfterTouch, 80);
         }
         // 从「最近使用应用」整块区域起手的触摸：本次手势只交给最近行上滑逻辑，
-        // 不参与左右滑切标签/长按空白切标签，避免上滑时手歪一点就切了标签
+        // 不参与左右滑切分组/长按空白切分组，避免上滑时手歪一点就切了分组
         if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
             recentHeaderGestureLock = isPointInRecentHeader(ev.getRawX(), ev.getRawY());
             dockGestureLock = inUnfrozenDock(ev.getRawX(), ev.getRawY());
@@ -6353,18 +6400,18 @@ public class FreezeListActivity extends BaseActivity {
             }
             return handled;
         }
-        // 长按列表空白处再左右滑：快速逐格翻标签（不依赖「左右滑动切换标签」开关）
+        // 长按列表空白处再左右滑：快速逐格翻分组（不依赖「左右滑动切换分组」开关）
         if (handleBlankScrub(ev)) {
             return true;
         }
         // 动画回调可能被系统/复用打断（cancel 不触发 withEndAction），
-        // 停留过久就复位，避免「左右滑标签有概率滑不动」；阈值与动画总时长（150+190）对齐
+        // 停留过久就复位，避免「左右滑分组有概率滑不动」；阈值与动画总时长（150+190）对齐
         if (tabAnimating
                 && android.os.SystemClock.uptimeMillis() - tabAnimatingAt > 420) {
             tabAnimating = false;
         }
-        // 冻结/解冻执行中（working）只锁批量动作本身，不再挡住左右滑切标签：
-        // 批量慢时用户滑标签会被误当成「卡住」
+        // 冻结/解冻执行中（working）只锁批量动作本身，不再挡住左右滑切分组：
+        // 批量慢时用户滑分组会被误当成「卡住」
         if (!tabSwipeEnabled || moveMode || editMode || tabAnimating) {
             return super.dispatchTouchEvent(ev);
         }
@@ -6414,16 +6461,16 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 长按列表空白处不松手再左右滑：按手指滑动速度翻标签。
+     * 长按列表空白处不松手再左右滑：按手指滑动速度翻分组。
      * 划得快就翻得快、慢慢拖就一格一格慢慢翻，速度直接跟随手指。
-     * 和「左右滑动切换标签」并存，但长按手势优先；返回 true 表示本次事件已被这个手势消费。
+     * 和「左右滑动切换分组」并存，但长按手势优先；返回 true 表示本次事件已被这个手势消费。
      */
     private boolean handleBlankScrub(android.view.MotionEvent ev) {
         switch (ev.getActionMasked()) {
             case android.view.MotionEvent.ACTION_DOWN:
                 cancelBlankScrub();
                 // 全屏底部预留带（列表底部底栏上沿以下）长按：直接弹「快面板」，
-                // 这个触点专用于弹面板，不再装长按滑标签手势；即使底栏透明、
+                // 这个触点专用于弹面板，不再装长按滑分组手势；即使底栏透明、
                 // 底下滚上来图标也优先归快面板，其余空白照旧
                 if (inQuickPanelBar(ev.getRawX(), ev.getRawY())) {
                     quickPanelTouch = true;
@@ -6510,7 +6557,7 @@ public class FreezeListActivity extends BaseActivity {
         // 长按空白后上下滑切换形态：半屏只认上滑（进全屏），全屏只认下滑（回半屏）。
         // 触发距离由设置页的「手势触发距离」两个滑块决定，实时生效；
         // 勾选「仅在屏幕边缘触发上下滑」后，只有从左右边缘开始的手势才切换形态。
-        // 本次手势已经左右翻过标签的，不再触发上下滑切形态，避免一次长按里两种手势互相打断。
+        // 本次手势已经左右翻过分组的，不再触发上下滑切形态，避免一次长按里两种手势互相打断。
         float dy = ev.getRawY() - scrubDownY;
         boolean trigger = !scrubTabMoved && (panelMode
                 ? dy < -Ui.dp(this, gestureUpDp)
@@ -6672,7 +6719,7 @@ public class FreezeListActivity extends BaseActivity {
     private long switchPreviewPurgeUntil = 0L;
     /** 上一次同步清理的时间：onPause 已清过，onStop 紧跟着时就不必再起一次 su。 */
     private long lastPreviewPurgeAt = 0L;
-    /** vivo 退出预览清理的节流时间，避免连续 onPause 重复起 su。 */
+    /** vivo 退出预览清理的节流时间，避免连续调用重复起 su。 */
     private long lastVivoPreviewPurgeAt = 0L;
 
     private void scheduleTaskSnapshotPurge() {
@@ -6683,7 +6730,7 @@ public class FreezeListActivity extends BaseActivity {
         switchPreviewPurgeUntil = android.os.SystemClock.uptimeMillis() + 6000L;
         final int taskId = getTaskId();
         // 面板起来的首帧就清一次，不等 1.2s：切完立刻退桌面/划掉任务时也能清掉旧全屏预览。
-        IO.execute(() -> purgeLaunchPreviewCachesSync(taskId, true));
+        com.jin.freeze.JinApp.PREVIEW.execute(() -> purgeLaunchPreviewCachesSync(taskId, true));
         // 切换那一下系统可能正在给退场的全屏页补拍快照，等它拍完再删
         scheduleOwnSnapshotPurge(1200);
         // 同时把系统预启动预览图清掉，防止全屏列表画面在下次半屏冷启动时被铺满整屏
@@ -6722,10 +6769,10 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * vivo 退出时清掉旧标签页的启动预览缓存。
+     * vivo 退出时清掉旧分组页的启动预览缓存。
      *
-     * <p>OriginOS 会把旧任务画面留作下次呼出动画的首帧；应用内切标签后，
-     * 重新进入会先闪旧标签页，再显示正确标签。这里在 onPause 刚触发、系统
+     * <p>OriginOS 会把旧任务画面留作下次呼出动画的首帧；应用内切分组后，
+     * 重新进入会先闪旧分组页，再显示正确分组。这里在 onPause 刚触发、系统
      * 还未保存新快照前先删掉本包的旧快照和 pre_starting_bitmap，
      * 让系统重新记录当前退场画面；随后再延迟只清一次 pre_starting_bitmap，
      * 防止系统在退场后补写旧预览，同时不删新快照，保留最近任务缩略图。
@@ -6750,7 +6797,7 @@ public class FreezeListActivity extends BaseActivity {
                     + "rm -f /data/system_ce/*/pre_starting_bitmap/" + pkg + "_*";
             PrivShell.execRootFirst(cmd, 3);
             final String preOnly = "rm -f /data/system_ce/*/pre_starting_bitmap/" + pkg + "_*";
-            main.postDelayed(() -> IO.execute(() -> {
+            main.postDelayed(() -> com.jin.freeze.JinApp.PREVIEW.execute(() -> {
                 try {
                     PrivShell.execRootFirst(preOnly, 3);
                 } catch (Throwable ignored) {
@@ -6763,7 +6810,7 @@ public class FreezeListActivity extends BaseActivity {
     /** 等 delayMs 之后删一次本任务的快照（删的动作走后台线程，root/Shizuku 执行）。 */
     private void scheduleOwnSnapshotPurge(long delayMs) {
         final int taskId = getTaskId();
-        main.postDelayed(() -> IO.execute(() -> purgeOwnTaskSnapshot(taskId)), delayMs);
+        main.postDelayed(() -> com.jin.freeze.JinApp.PREVIEW.execute(() -> purgeOwnTaskSnapshot(taskId)), delayMs);
     }
 
     /**
@@ -6810,7 +6857,7 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 等 delayMs 后清一次预启动预览图（后台线程，root/Shizuku 执行）。 */
     private void schedulePreStartingPurge(long delayMs) {
-        main.postDelayed(() -> IO.execute(this::purgePreStartingBitmap), delayMs);
+        main.postDelayed(() -> com.jin.freeze.JinApp.PREVIEW.execute(this::purgePreStartingBitmap), delayMs);
     }
 
     /** 触点是否落在底部「已解冻最近任务」浮条实际可见区域（收起时就是那个圆形悬浮图标）。 */
@@ -6834,7 +6881,7 @@ public class FreezeListActivity extends BaseActivity {
     /** 手势起点是否落在列表的空白处（没压到应用图标本身，格子留白与名称行都算空白）。 */
     private boolean inBlankListArea(float rawX, float rawY) {
         // 悬浮按钮浮在列表之上，按在它上面不算空白：否则长按冻结按钮会同时武装
-        // 「长按空白滑标签」，两边各震一次
+        // 「长按空白滑分组」，两边各震一次
         return inGridArea(rawX, rawY)
                 && !inView(fabGroup, rawX, rawY)
                 && !inView(unfreezeFab, rawX, rawY)
@@ -6864,7 +6911,7 @@ public class FreezeListActivity extends BaseActivity {
                 && !edgeReserved(rawX);
     }
 
-    /** 触点是否压在真正的图标方块上：只有这里长按才弹操作单，其他位置留给长按滑标签。 */
+    /** 触点是否压在真正的图标方块上：只有这里长按才弹操作单，其他位置留给长按滑分组。 */
     private boolean onAppIcon(float rawX, float rawY) {
         if (grid == null || grid.getVisibility() != View.VISIBLE) {
             return false;
@@ -6882,7 +6929,7 @@ public class FreezeListActivity extends BaseActivity {
             hit = (Cell) child.getTag();
         } else if (child != null && child.getTag(R.id.recent_header_tag) != null) {
             // 最近使用图标在表头里面：同样按图标方块命中处理，长按只弹操作单，
-            // 不再被当成空白区域触发长按滑标签/上下滑切形态
+            // 不再被当成空白区域触发长按滑分组/上下滑切形态
             hit = findRecentCellAt(grid, x, y);
         }
         if (hit == null) {
@@ -6898,7 +6945,7 @@ public class FreezeListActivity extends BaseActivity {
                 && rawY >= ip[1] && rawY < ip[1] + icon.getHeight();
     }
 
-    /** 长按手势切标签：一次可跨多格，按可见标签顺序前后翻，到头停住。 */
+    /** 长按手势切分组：一次可跨多格，按可见分组顺序前后翻，到头停住。 */
     private void scrubSwitchTabs(int dir, int count) {
         if (tabAnimating || working || count <= 0) {
             return;
@@ -6924,7 +6971,7 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         selectTab(visible.get(next).id);
-        // 本次长按手势已经用过左右翻标签：后续位移不再触发上下滑切形态
+        // 本次长按手势已经用过左右翻分组：后续位移不再触发上下滑切形态
         scrubTabMoved = true;
         // 每翻一格都震一下（与触发长按那一震同一套忽略系统触感开关的口径）
         if (scrubVibrate) {
@@ -6934,7 +6981,7 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
-    /** 跟手拖动：有相邻标签时列表按手指位移移动，边缘只剩 1/4 位移做阻尼。 */
+    /** 跟手拖动：有相邻分组时列表按手指位移移动，边缘只剩 1/4 位移做阻尼。 */
     private void followTabSwipe(float dx) {
         View v = tabSlideView();
         if (v == null) {
@@ -6943,11 +6990,11 @@ public class FreezeListActivity extends BaseActivity {
         int dir = dx < 0 ? 1 : -1;
         float move = hasTabNeighbor(dir) ? dx : dx * 0.25f;
         float cap = v.getWidth() * 0.6f;
-        v.setTranslationX(Math.max(-cap, Math.min(cap, move)));
+        setTabSlideTranslation(Math.max(-cap, Math.min(cap, move)));
     }
 
     /**
-     * 松手收尾：过阈值且有相邻标签就滑出 → 切换 → 从另一侧滑入；
+     * 松手收尾：过阈值且有相邻分组就滑出 → 切换 → 从另一侧滑入；
      * 否则回弹。全程位移动画，不做瞬间跳变。
      * 阈值放低到 30dp（原来 56dp 太远，短距离滑动会被误以为「卡住」）；
      * 快速轻扫（300ms 内完成）只要横向意图成立也直接切页。
@@ -6962,10 +7009,7 @@ public class FreezeListActivity extends BaseActivity {
         boolean flick = dt > 0 && dt < 300 && dist > Ui.dp(this, 18);
         boolean canSwitch = (dist > Ui.dp(this, 30) || flick) && hasTabNeighbor(dir);
         if (!canSwitch) {
-            v.animate().translationX(0f)
-                    .setDuration(180)
-                    .setInterpolator(new DecelerateInterpolator())
-                    .start();
+            animateTabSlideTo(0f, 180, null);
             return;
         }
         final float w = v.getWidth();
@@ -6974,23 +7018,48 @@ public class FreezeListActivity extends BaseActivity {
         // 兜底复位：视图被重建或动画被系统取消时 withEndAction 不执行，
         // 这里按动画总时长（150+190）留一点余量解锁，避免后续滑动一直被吞
         v.postDelayed(() -> tabAnimating = false, 420);
-        v.animate().translationX(dir > 0 ? -w : w)
-                .setDuration(150)
-                .setInterpolator(new DecelerateInterpolator())
-                .withEndAction(() -> {
-                    if (isFinishing() || isDestroyed()) {
-                        tabAnimating = false;
-                        return;
-                    }
-                    switchTabBySwipe(dir);
-                    v.setTranslationX(dir > 0 ? w : -w);
-                    v.animate().translationX(0f)
-                            .setDuration(190)
-                            .setInterpolator(new DecelerateInterpolator())
-                            .withEndAction(() -> tabAnimating = false)
-                            .start();
-                })
+        animateTabSlideTo(dir > 0 ? -w : w, 150, () -> {
+            if (isFinishing() || isDestroyed()) {
+                tabAnimating = false;
+                return;
+            }
+            switchTabBySwipe(dir);
+            setTabSlideTranslation(dir > 0 ? w : -w);
+            animateTabSlideTo(0f, 190, () -> tabAnimating = false);
+        });
+    }
+
+    /** 列表区域左右滑切分组时一起跟手/收尾的视图：宫格 + 空列表提示（整屏空态是宫格兄弟节点）。 */
+    private void setTabSlideTranslation(float tx) {
+        View v = tabSlideView();
+        if (v != null) {
+            v.setTranslationX(tx);
+        }
+        if (emptyState != null) {
+            emptyState.setTranslationX(tx);
+        }
+    }
+
+    /** 让宫格与空列表提示同步滑动，结束动作只挂一份，避免两边重复收尾。 */
+    private void animateTabSlideTo(float tx, long duration, Runnable endAction) {
+        View v = tabSlideView();
+        if (v == null) {
+            return;
+        }
+        android.view.animation.Interpolator ip = new DecelerateInterpolator();
+        v.animate().cancel();
+        v.animate().translationX(tx)
+                .setDuration(duration)
+                .setInterpolator(ip)
+                .withEndAction(endAction)
                 .start();
+        if (emptyState != null) {
+            emptyState.animate().cancel();
+            emptyState.animate().translationX(tx)
+                    .setDuration(duration)
+                    .setInterpolator(ip)
+                    .start();
+        }
     }
 
     /** 横向滑动动画作用的视图（列表区域）。 */
@@ -6998,7 +7067,7 @@ public class FreezeListActivity extends BaseActivity {
         return scrollView;
     }
 
-    /** 当前标签在 dir 方向（-1 上一条 / 1 下一条）是否还有可见标签。 */
+    /** 当前分组在 dir 方向（-1 上一条 / 1 下一条）是否还有可见分组。 */
     private boolean hasTabNeighbor(int dir) {
         List<Tab> visible = new ArrayList<>();
         for (Tab t : tabs) {
@@ -7039,7 +7108,7 @@ public class FreezeListActivity extends BaseActivity {
                 && rawY >= loc[1] && rawY <= loc[1] + v.getHeight();
     }
 
-    /** 按当前标签排列顺序切到上一条 / 下一条可见标签（dir=-1 上一条，1 下一条）。 */
+    /** 按当前分组排列顺序切到上一条 / 下一条可见分组（dir=-1 上一条，1 下一条）。 */
     private void switchTabBySwipe(int dir) {
         List<Tab> visible = new ArrayList<>();
         for (Tab t : tabs) {
@@ -7151,7 +7220,7 @@ public class FreezeListActivity extends BaseActivity {
             configSyncDone = true;
             SwipeFreeze.syncAsync(this);
         }
-        // 切深浅重建后回到原标签页：currentTabId 是实例字段，不补回来就落回默认标签
+        // 切深浅重建后回到原分组页：currentTabId 是实例字段，不补回来就落回默认分组
         if (uiRestoreTabId != null) {
             final String wantTab = uiRestoreTabId;
             uiRestoreTabId = null;
@@ -7163,7 +7232,7 @@ public class FreezeListActivity extends BaseActivity {
                 render();
             }
         }
-        // 标签栏横向滚动位置：标签多时重建后当前标签可能在视野外，滚回原位置
+        // 分组栏横向滚动位置：分组多时重建后当前分组可能在视野外，滚回原位置
         if (uiRestoreTabBarScrollX > 0) {
             final int wantX = uiRestoreTabBarScrollX;
             uiRestoreTabBarScrollX = 0;
@@ -7368,7 +7437,7 @@ public class FreezeListActivity extends BaseActivity {
             // 全屏风格可能被另一侧实例改过：回到页面重新套用顶栏/底栏
             applyFullStyle();
         }
-        // 选择应用页里也能改标签页，这里重读一次归属，否则返回列表后仍按旧内存数据分组
+        // 选择应用页里也能改分组页，这里重读一次归属，否则返回列表后仍按旧内存数据分组
         loadAppTabs();
         // 磁贴可能临时关掉隐藏应用模式：回到页面重读一次，操作菜单与标识跟着变
         hideMode = HideSupport.modeOn(this) && HideSupport.available(this);
@@ -7434,6 +7503,12 @@ public class FreezeListActivity extends BaseActivity {
         // 被强行停止后 AlarmManager 会被系统清空：冷启动首帧后（IdleHandler）在后台把计划闹钟补回来，
         // 不在这里同步 arm，避免拖慢首帧
         armPlansAfterFirstFrame();
+        // 升级后只清一次旧版本残留的系统启动预览（旧版可能留下“0/0 · 未授权”的旧帧）。
+        // 不能每次退出都清：清了最新快照后，vivo 启动动画没有画面可播，会先黑一下再显示。
+        if (isVivoOriginOs() && !prefs().getBoolean("vivo_old_preview_purged_once", false)) {
+            prefs().edit().putBoolean("vivo_old_preview_purged_once", true).apply();
+            main.postDelayed(() -> com.jin.freeze.JinApp.PREVIEW.execute(this::purgeVivoExitPreviewCaches), 600L);
+        }
     }
 
     /** 计划闹钟冷启动恢复：每个进程只在首帧后（主线程空闲时）在后台 arm 一次。 */
@@ -7483,13 +7558,13 @@ public class FreezeListActivity extends BaseActivity {
         super.onStart();
         if (wasStopped) {
             wasStopped = false;
-            // 从后台回前台算新一次进入，落回默认标签；进选应用页这类内部跳转不算。
-            // 从最近图标点开后返回时保持当前位置，不切标签也不回顶。
-            if (!pickerOpen && pendingAnchorPkg == null && !isFinishing()) {
+            // 从后台回前台算新一次进入，落回默认分组；进选应用页这类内部跳转不算。
+            // 从最近图标点开后返回时保持当前位置，不切分组也不回顶。
+            if (!pickerOpen && pendingAnchorPkg == null && pendingRevealPkg == null && !isFinishing()) {
                 hiddenTabsTempShown = false;
                 resetToDefaultTab();
             }
-            // 临时展开的隐藏标签只在当次停留期间有效，重新进入继续隐藏。
+            // 临时展开的隐藏分组只在当次停留期间有效，重新进入继续隐藏。
             renderTabBar();
         }
     }
@@ -7514,7 +7589,9 @@ public class FreezeListActivity extends BaseActivity {
         final int stopTaskId = getTaskId();
         final boolean purgeSnapshot = panelMode
                 && android.os.SystemClock.uptimeMillis() < switchPreviewPurgeUntil;
-        purgeLaunchPreviewCachesSync(stopTaskId, purgeSnapshot);
+        if (!pickerOpen && purgeSnapshot) {
+            purgeLaunchPreviewCachesSync(stopTaskId, true);
+        }
     }
 
     /**
@@ -7552,19 +7629,24 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 离开应用前把窗口画面同步到“下次启动将要显示的标签”。
+     * 离开应用前把窗口画面同步到“下次启动将要显示的分组”。
      *
-     * <p>vivo / iQOO 的启动动画会直接复用应用窗口的最后一帧。设了默认标签时，
-     * 离场前切回默认标签；没设默认标签时，下次启动沿用上次停留的标签，
+     * <p>vivo / iQOO 的启动动画会直接复用应用窗口的最后一帧。设了默认分组时，
+     * 离场前切回默认分组；没设默认分组时，下次启动沿用上次停留的分组，
      * 这里至少强制重绘一遍当前页，确保最后一帧与下次启动页一致，
-     * 不会在 onNewIntent 再切标签时先闪一帧旧「用户应用」列表。
-     * 形态切换、重建和从应用内最近图标跳出时不动标签。
+     * 不会在 onNewIntent 再切分组时先闪一帧旧「用户应用」列表。
+     * 形态切换、重建和从应用内最近图标跳出时不动分组。
      */
     private void syncDefaultTabBeforeLeave() {
         if (isFinishing() || isDestroyed() || isChangingConfigurations()) {
             return;
         }
-        if (sRecreatePanelMode != null || pendingAnchorPkg != null) {
+        if (sRecreatePanelMode != null || pendingAnchorPkg != null || pendingRevealPkg != null) {
+            return;
+        }
+        // 只是从页内打开选择应用页，并没有离开应用：这时不能按默认分组悄悄切页，
+        // 否则选完回来会先露出默认分组那一帧，再等 reload 把分组切回去。
+        if (pickerOpen) {
             return;
         }
         String target = defaultTabId();
@@ -7580,8 +7662,8 @@ public class FreezeListActivity extends BaseActivity {
             render();
             scrollToTop();
         } else {
-            // 没设默认标签时 defaultTabId() 就是“上次停留的标签”。虽然标签没变，
-            // 离开前仍强制重绘一次，把最新一帧刷进窗口缓冲，避免系统启动动画拿到旧标签帧。
+            // 没设默认分组时 defaultTabId() 就是“上次停留的分组”。虽然分组没变，
+            // 离开前仍强制重绘一次，把最新一帧刷进窗口缓冲，避免系统启动动画拿到旧分组帧。
             renderTabBar();
             render();
         }
@@ -7592,7 +7674,7 @@ public class FreezeListActivity extends BaseActivity {
 
     @Override
     protected void onUserLeaveHint() {
-        // 按 Home 时 onUserLeaveHint 早于 onPause：提前把标签切回进入目标并重绘，
+        // 按 Home 时 onUserLeaveHint 早于 onPause：提前把分组切回进入目标并重绘，
         // 争取在 OriginOS 拍离场帧之前就把正确画面刷进窗口缓冲。
         syncDefaultTabBeforeLeave();
         super.onUserLeaveHint();
@@ -7601,12 +7683,15 @@ public class FreezeListActivity extends BaseActivity {
     @Override
     protected void onPause() {
         syncDefaultTabBeforeLeave();
-        // 离开前先同步清掉预启动整页预览图（半屏默认模式还连带清旧快照）。
-        // 必须赶在 onStop 之前做：用户按完最近任务 200ms 内就划掉卡片时，onStop 可能还没跑到进程就被杀了。
-        purgeLaunchPreviewCachesSync(getTaskId(),
-                panelMode && android.os.SystemClock.uptimeMillis() < switchPreviewPurgeUntil);
-        // vivo/iQOO：退出前清掉旧标签启动预览缓存，避免重新进入先闪旧标签页
-        purgeVivoExitPreviewCaches();
+        // 打开页内选择应用页只是临时被盖住，不算离开应用；别在这时动任务预览。
+        // 冰箱不删系统快照：删掉最新快照后 vivo 反而会拿更早的旧分组缓存来播启动动画。
+        // 只在「全屏切半屏」这类明确要丢弃旧形态画面的过渡窗口里清一次。
+        if (!pickerOpen) {
+            pendingRevealPkg = null;
+            if (panelMode && android.os.SystemClock.uptimeMillis() < switchPreviewPurgeUntil) {
+                purgeLaunchPreviewCachesSync(getTaskId(), true);
+            }
+        }
         super.onPause();
         // 2.10.63-donghua：退后台先冻结雪花轨迹，省电；回前台原地续播
         com.jin.freeze.ui.donghua.DonghuaLaunch.onPause(this);
@@ -7621,7 +7706,7 @@ public class FreezeListActivity extends BaseActivity {
         if (!panelMode) {
             syncRecentsExclusion();
         }
-        // 长按翻标签的计时器在离开页面时清掉
+        // 长按翻分组的计时器在离开页面时清掉
         cancelBlankScrub();
         // 离开页面就把状态栏图标恢复成跟随深浅色，不残留过渡时的强制白色
         if (panelMode) {
@@ -7697,7 +7782,7 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 关闭当前页：半屏走收起过渡并移除任务，全屏直接 finish，落点交给系统。 */
     private void closeSelf() {
-        // 用户主动关闭：这次「从最近图标点开」的位置记忆到此结束，下次进入按默认标签
+        // 用户主动关闭：这次「从最近图标点开」的位置记忆到此结束，下次进入按默认分组
         removePersistedAnchor();
         if (panelMode) {
             closeWithIntro(() -> {
@@ -7733,7 +7818,7 @@ public class FreezeListActivity extends BaseActivity {
 
     /**
      * 布局参数按承载形态各存一份：半屏浮层加 panel_ 前缀。
-     * 名单、标签归属、排序、冻结状态仍然共用同一套 key。
+     * 名单、分组归属、排序、冻结状态仍然共用同一套 key。
      */
     private String lk(String base) {
         return panelMode ? "panel_" + base : base;
@@ -7817,7 +7902,7 @@ public class FreezeListActivity extends BaseActivity {
         return list;
     }
 
-    // ---------------- 标签 ----------------
+    // ---------------- 分组 ----------------
 
     private Tab findTab(String id) {
         if (id == null) {
@@ -7831,7 +7916,7 @@ public class FreezeListActivity extends BaseActivity {
         return null;
     }
 
-    /** 长按非当前标签页临时显示隐藏标签：默认关闭，可在个性设置里开启。 */
+    /** 长按非当前分组页临时显示隐藏分组：默认关闭，可在个性设置里开启。 */
     private boolean longPressRevealHiddenTabsEnabled() {
         return prefs().getBoolean(KEY_LONG_PRESS_REVEAL_HIDDEN_TABS, false);
     }
@@ -7855,7 +7940,7 @@ public class FreezeListActivity extends BaseActivity {
         return false;
     }
 
-    /** 标签当前是否可显示/可选：正常只认 visible，临时展开时隐藏标签也放行。 */
+    /** 分组当前是否可显示/可选：正常只认 visible，临时展开时隐藏分组也放行。 */
     private boolean tabAvailable(Tab t) {
         return t != null && (t.visible || hiddenTabsTempShown);
     }
@@ -7888,14 +7973,14 @@ public class FreezeListActivity extends BaseActivity {
                     if (t.id.isEmpty() || findTab(t.id) != null) {
                         continue;
                     }
-                    // 内置标签只认固定 id，其余一律按自定义处理
+                    // 内置分组只认固定 id，其余一律按自定义处理
                     t.custom = !TAB_USER.equals(t.id) && !TAB_SYSTEM.equals(t.id);
                     tabs.add(t);
                 }
             } catch (Exception ignored) {
             }
         }
-        // 内置标签必须在且排在最前；旧版本没有标签数据时也靠这里补齐
+        // 内置分组必须在且排在最前；旧版本没有分组数据时也靠这里补齐
         if (findTab(TAB_USER) == null) {
             Tab t = new Tab();
             t.id = TAB_USER;
@@ -7909,7 +7994,7 @@ public class FreezeListActivity extends BaseActivity {
             tabs.add(Math.min(1, tabs.size()), t);
         }
         loadAppTabs();
-        // 旧版本允许把标签全部取消勾选，落盘后标签栏会空掉；这里兜底恢复两个内置标签
+        // 旧版本允许把分组全部取消勾选，落盘后分组栏会空掉；这里兜底恢复两个内置分组
         if (visibleTabCount() == 0) {
             for (Tab t : tabs) {
                 if (TAB_USER.equals(t.id) || TAB_SYSTEM.equals(t.id)) {
@@ -7918,10 +8003,10 @@ public class FreezeListActivity extends BaseActivity {
             }
             saveTabs();
         }
-        // 进入列表时的标签选择：
-        // - 用户显式设过「默认标签」且仍可见 → 用默认标签；
-        // - 没设默认标签 → 延续用户上次停留的标签（KEY_CURRENT_TAB）；
-        // - 记忆的标签已删除/隐藏，或压根没有 → 回落到第一个可见标签。
+        // 进入列表时的分组选择：
+        // - 用户显式设过「默认分组」且仍可见 → 用默认分组；
+        // - 没设默认分组 → 延续用户上次停留的分组（KEY_CURRENT_TAB）；
+        // - 记忆的分组已删除/隐藏，或压根没有 → 回落到第一个可见分组。
         String explicitDefault = prefs().getString(KEY_DEFAULT_TAB, null);
         Tab defTab = explicitDefault == null ? null : findTab(explicitDefault);
         if (defTab != null && defTab.visible) {
@@ -7935,7 +8020,7 @@ public class FreezeListActivity extends BaseActivity {
         rememberCurrentTab(currentTabId);
     }
 
-    /** 记住当前标签（旧方案：只写 current_tab）。 */
+    /** 记住当前分组（旧方案：只写 current_tab）。 */
     private void rememberCurrentTab(String id) {
         if (id == null || id.isEmpty()) {
             return;
@@ -7943,7 +8028,7 @@ public class FreezeListActivity extends BaseActivity {
         prefs().edit().putString(KEY_CURRENT_TAB, id).apply();
     }
 
-    /** 默认标签：显式设置过且仍可见就用它；否则延续上次停留的标签；再否则落到第一个可见标签。 */
+    /** 默认分组：显式设置过且仍可见就用它；否则延续上次停留的分组；再否则落到第一个可见分组。 */
     private String defaultTabId() {
         String id = prefs().getString(KEY_DEFAULT_TAB, null);
         if (id != null) {
@@ -7962,14 +8047,14 @@ public class FreezeListActivity extends BaseActivity {
         return firstVisibleTabId();
     }
 
-    /** 标签被删除或改名后清掉默认键，出厂状态是「没有任何标签被设为默认」。 */
+    /** 分组被删除或改名后清掉默认键，出厂状态是「没有任何分组被设为默认」。 */
     private void clearDefaultTabIf(String tabId) {
         if (tabId != null && tabId.equals(prefs().getString(KEY_DEFAULT_TAB, ""))) {
             prefs().edit().remove(KEY_DEFAULT_TAB).apply();
         }
     }
 
-    /** 回到默认标签（切换列表内容与标签条）；已在默认标签上则不动。 */
+    /** 回到默认分组（切换列表内容与分组条）；已在默认分组上则不动。 */
     private void resetToDefaultTab() {
         String id = defaultTabId();
         if (id.equals(currentTabId)) {
@@ -8000,7 +8085,7 @@ public class FreezeListActivity extends BaseActivity {
         SwipeFreeze.syncAsync(this);
     }
 
-    /** 标签排序：拖动完把新顺序写回 tabs 并重绘标签栏与当前列表。 */
+    /** 分组排序：拖动完把新顺序写回 tabs 并重绘分组栏与当前列表。 */
     private void showTabSortDialog(Runnable refresh) {
         List<TabSortDialog.Tab> entries = new ArrayList<>();
         for (Tab t : tabs) {
@@ -8014,7 +8099,7 @@ public class FreezeListActivity extends BaseActivity {
                     reordered.add(t);
                 }
             }
-            // 兜底：没出现在弹窗里的标签（理论上不会有）按原顺序补在末尾
+            // 兜底：没出现在弹窗里的分组（理论上不会有）按原顺序补在末尾
             for (Tab t : tabs) {
                 if (!reordered.contains(t)) {
                     reordered.add(t);
@@ -8032,31 +8117,31 @@ public class FreezeListActivity extends BaseActivity {
                 panelMode ? openBottomLimitPx() : -1, statusBarHeightPx());
     }
 
-    /** 长按标签页：改名、设默认、排序、隐藏标签列表。 */
+    /** 长按分组页：改名、设默认、排序、隐藏分组列表。 */
     private void showTabLongPressMenu(Tab t) {
         if (t == null) {
             return;
         }
         java.util.List<AppActionSheet.TextItem> items = new java.util.ArrayList<>();
-        // 新建标签、重命名在标题栏右上角（宫格/列表切换左边），顺序：重命名 → 新建标签 → 列表和宫格。
+        // 新建分组、重命名在标题栏右上角（宫格/列表切换左边），顺序：重命名 → 新建分组 → 列表和宫格。
         java.util.List<AppActionSheet.TextItem> headerActions = new java.util.ArrayList<>();
         headerActions.add(new AppActionSheet.TextItem(R.drawable.ic_action_edit, "重命名", null,
                 () -> showTabNameDialog(t, this::renderTabBar)));
-        headerActions.add(new AppActionSheet.TextItem(R.drawable.ic_tag_add, "新建标签", null,
+        headerActions.add(new AppActionSheet.TextItem(R.drawable.ic_tag_add, "新建分组", null,
                 () -> showTabNameDialog(null, null)));
-        // 批量页操作：长按哪个标签页就处理哪个标签页（不受当前所在标签影响）
+        // 批量页操作：长按哪个分组页就处理哪个分组页（不受当前所在分组影响）
         items.add(new AppActionSheet.TextItem(R.drawable.ic_sc_fab_freeze, "压制当前页", null,
                 () -> runTabBatch(t, true)));
         items.add(new AppActionSheet.TextItem(R.drawable.ic_sc_unlock_snow, "解禁当前页", null,
                 () -> runTabBatch(t, false)));
-        // 菜单余项顺序：压制当前页 → 解禁当前页 → 设为默认 → 隐藏该标签 → 排序标签
-        // 只认显式设过的默认：没有设置时 defaultTabId() 会回落到第一个标签，
+        // 菜单余项顺序：压制当前页 → 解禁当前页 → 设为默认 → 隐藏该分组 → 排序分组
+        // 只认显式设过的默认：没有设置时 defaultTabId() 会回落到第一个分组，
         // 这里不能拿它判断，否则永远显示「已开启」且点一下就变成取消
         final String explicitDefault = prefs().getString(KEY_DEFAULT_TAB, null);
         final boolean isDefault = t.id.equals(explicitDefault);
         // 列表模式沿用上版本（2.10.47）口径：右侧「已开启」蓝 / 「未开启」正常色；
         // 宫格模式另由 AppActionSheet.buildTile 改成只留一行大标题（见那里）
-        // 与设置页「标签设定」的默认星标同款同色：默认实心星 star_default 黄，
+        // 与设置页「分组设定」的默认星标同款同色：默认实心星 star_default 黄，
         // 非默认空心星次要色；颜色在此 resolve 成具体值传给菜单项（列表/宫格两种形态一致）
         int starTint = androidx.core.content.ContextCompat.getColor(this,
                 isDefault ? R.color.star_default : R.color.text_primary);
@@ -8066,27 +8151,27 @@ public class FreezeListActivity extends BaseActivity {
             if (isDefault) {
                 prefs().edit().remove(KEY_DEFAULT_TAB)
                         .putString(KEY_CURRENT_TAB, currentTabId).apply();
-                toast("已取消默认标签，下次进入退出时标签");
+                toast("已取消默认分组，下次进入退出时分组");
             } else {
                 prefs().edit().putString(KEY_DEFAULT_TAB, t.id).apply();
-                toast("「" + t.name + "」已设为默认标签");
+                toast("「" + t.name + "」已设为默认分组");
             }
             renderTabBar();
         }, starTint));
-        // 隐藏该标签（按用户要求加回来）：与「标签设定」里那枚眼睛按钮同一口径，
-        // 至少留一个可见标签，否则标签栏会整条空掉
+        // 隐藏该分组（按用户要求加回来）：与「分组设定」里那枚眼睛按钮同一口径，
+        // 至少留一个可见分组，否则分组栏会整条空掉
         items.add(new AppActionSheet.TextItem(
                 t.visible ? R.drawable.ic_qp_eye_off : R.drawable.ic_tag_eye,
-                t.visible ? "隐藏该标签" : "显示该标签", null, () -> {
+                t.visible ? "隐藏该分组" : "显示该分组", null, () -> {
             boolean on = !t.visible;
             if (!on && visibleTabCount() == 1) {
-                toast("至少保留一个标签");
+                toast("至少保留一个分组");
                 return;
             }
             t.visible = on;
             Tab cur = findTab(currentTabId);
             if (cur == null || !cur.visible) {
-                // 当前标签不可见了：刚打开的就切过去，否则落到第一个可见标签
+                // 当前分组不可见了：刚打开的就切过去，否则落到第一个可见分组
                 currentTabId = on ? t.id : firstVisibleTabId();
                 rememberCurrentTab(currentTabId);
             }
@@ -8095,7 +8180,7 @@ public class FreezeListActivity extends BaseActivity {
             renderTabBar();
             render();
         }));
-        items.add(new AppActionSheet.TextItem(R.drawable.ic_drag_handle, "排序标签", null,
+        items.add(new AppActionSheet.TextItem(R.drawable.ic_drag_handle, "排序分组", null,
                 () -> showTabSortDialog(null)));
         // 与长按图标弹出的选项框同一套宽度、圆角、壁纸与背景透明度；列数同样 5（行距/间距共用一套公式）
         int sheetAlpha = panelMode
@@ -8105,14 +8190,14 @@ public class FreezeListActivity extends BaseActivity {
                 items, true, 5, null, sheetBottomDp(), headerActions);
     }
 
-    /** 长按标签页菜单的「解禁当前页 / 压制当前页」：固定处理被长按的那个标签页。 */
+    /** 长按分组页菜单的「解禁当前页 / 压制当前页」：固定处理被长按的那个分组页。 */
     private void runTabBatch(Tab t, boolean freeze) {
         if (t == null || working) {
             return;
         }
         List<Item> targets = filteredForTab(t.id);
         if (targets.isEmpty()) {
-            FrozenTip.show(this, "该标签页为空");
+            FrozenTip.show(this, "该分组为空");
             return;
         }
         runBatch(freeze, targets, true);
@@ -8145,13 +8230,13 @@ public class FreezeListActivity extends BaseActivity {
                     continue;
                 }
                 java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
-                // 旧版本存的是单个标签字符串，新版本存数组，两种都要能读
+                // 旧版本存的是单个分组字符串，新版本存数组，两种都要能读
                 Object v = o.opt(pkg);
                 if (v instanceof JSONArray) {
                     JSONArray arr = (JSONArray) v;
                     for (int k = 0; k < arr.length(); k++) {
                         String tab = arr.optString(k, "");
-                        // 标签已被删掉时不做映射，tabsOf 会按 FLAG_SYSTEM 落回内置标签
+                        // 分组已被删掉时不做映射，tabsOf 会按 FLAG_SYSTEM 落回内置分组
                         if (!tab.isEmpty() && findTab(tab) != null) {
                             set.add(tab);
                         }
@@ -8188,12 +8273,12 @@ public class FreezeListActivity extends BaseActivity {
         SwipeFreeze.syncAsync(this);
     }
 
-    /** 该应用所在的全部标签；没有显式归属时按 FLAG_SYSTEM 落回内置标签。 */
+    /** 该应用所在的全部分组；没有显式归属时按 FLAG_SYSTEM 落回内置分组。 */
     private Set<String> tabsOf(Item it) {
         return tabsOfKey(it.pkg, it.system);
     }
 
-    /** 按实例键取标签归属，添加应用页拿到的是键、没有 Item 时用这个。 */
+    /** 按实例键取分组归属，添加应用页拿到的是键、没有 Item 时用这个。 */
     private Set<String> tabsOfKey(String pkgKey, boolean system) {
         java.util.LinkedHashSet<String> set = appTabs.get(pkgKey);
         if (set != null) {
@@ -9079,7 +9164,7 @@ public class FreezeListActivity extends BaseActivity {
         return s != null && s.startsWith("· ") ? s.substring(2) : s;
     }
 
-    /** 原地更新 OK 行标题文字（标题随状态变化的行用，如「隐藏标签页文字」）。 */
+    /** 原地更新 OK 行标题文字（标题随状态变化的行用，如「隐藏分组页文字」）。 */
     private void okSetTitle(View row, String text) {
         View v = okFindByTag(row, "ok_title");
         if (v instanceof TextView) {
@@ -9332,7 +9417,7 @@ public class FreezeListActivity extends BaseActivity {
         return y;
     }
 
-    /** 当前标签之外，该应用是否还属于别的标签（属于时只做当前标签的移除）。 */
+    /** 当前分组之外，该应用是否还属于别的分组（属于时只做当前分组的移除）。 */
     private boolean inOtherTabs(Item it) {
         for (String id : tabsOf(it)) {
             if (!id.equals(currentTabId)) {
@@ -9347,21 +9432,21 @@ public class FreezeListActivity extends BaseActivity {
         return t == null ? id : t.name;
     }
 
-    /** 加入标签：保留原有归属，一个应用可以同时出现在多个标签页。 */
+    /** 加入分组：保留原有归属，一个应用可以同时出现在多个分组页。 */
     private boolean addAppToTab(String pkgKey, String tabId, boolean system) {
         java.util.LinkedHashSet<String> set = appTabs.get(pkgKey);
         if (set == null) {
             set = new java.util.LinkedHashSet<>();
-            // 没有显式归属时应用本来落在「用户应用 / 系统应用」标签里：
-            // 先把这份隐式归属写进集合，否则加入新标签后它会从原标签消失，
-            // 看起来像被「移动」而不是「同时出现在多个标签」
+            // 没有显式归属时应用本来落在「用户应用 / 系统应用」分组里：
+            // 先把这份隐式归属写进集合，否则加入新分组后它会从原分组消失，
+            // 看起来像被「移动」而不是「同时出现在多个分组」
             set.add(system ? TAB_SYSTEM : TAB_USER);
             appTabs.put(pkgKey, set);
         }
         return set.add(tabId);
     }
 
-    /** 从某个标签移出；该应用在其他标签里的归属不受影响。 */
+    /** 从某个分组移出；该应用在其他分组里的归属不受影响。 */
     private boolean removeAppFromTab(String pkgKey, String tabId) {
         java.util.LinkedHashSet<String> set = appTabs.get(pkgKey);
         if (set == null || !set.remove(tabId)) {
@@ -9373,7 +9458,7 @@ public class FreezeListActivity extends BaseActivity {
         return true;
     }
 
-    /** 加入名单后要跳去的标签：优先「+」发起时的标签，否则取它所在第一个可见标签。 */
+    /** 加入名单后要跳去的分组：优先「+」发起时的分组，否则取它所在第一个可见分组。 */
     private String landingTabOf(Item it) {
         Set<String> mine = tabsOf(it);
         if (pickerTargetTab != null && mine.contains(pickerTargetTab)) {
@@ -9390,7 +9475,7 @@ public class FreezeListActivity extends BaseActivity {
         return firstVisibleTabId();
     }
 
-    /** 标签排显示/收起：收起时把这一行的高度完全让给列表，并立刻重新测量，不等下次刷新。 */
+    /** 分组排显示/收起：收起时把这一行的高度完全让给列表，并立刻重新测量，不等下次刷新。 */
     private void applyTabRowVisibility(boolean show) {
         if (tabBar == null) {
             return;
@@ -9404,8 +9489,8 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         tabRow.setVisibility(want);
-        // 全屏形态里这一行还放着「布局/备份/恢复」：收起标签条后补一个占位，
-        // 让这三个入口仍贴右边，不因标签条消失而挤到最左
+        // 全屏形态里这一行还放着「布局/备份/恢复」：收起分组条后补一个占位，
+        // 让这三个入口仍贴右边，不因分组条消失而挤到最左
         if (tabRow.getParent() instanceof LinearLayout) {
             LinearLayout row = (LinearLayout) tabRow.getParent();
             if (row.getOrientation() == LinearLayout.HORIZONTAL) {
@@ -9437,7 +9522,7 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         tabBar.removeAllViews();
-        // 隐藏标签页文字对两种形态独立生效
+        // 隐藏分组页文字对两种形态独立生效
         applyTabRowVisibility(!hideTabRow);
         if (visibleTabCount() == 0) {
             return;
@@ -9449,7 +9534,7 @@ public class FreezeListActivity extends BaseActivity {
                 continue;
             }
             boolean on = t.id.equals(currentTabId);
-            // 全屏与半屏统一同一套标签样式：文字 + 下划线，字号、颜色、间距完全一致
+            // 全屏与半屏统一同一套分组样式：文字 + 下划线，字号、颜色、间距完全一致
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -9459,7 +9544,7 @@ public class FreezeListActivity extends BaseActivity {
             label.setSingleLine(true);
             label.setGravity(Gravity.CENTER);
             label.setPadding(Ui.dp(this, 2), Ui.dp(this, 8), Ui.dp(this, 2), Ui.dp(this, 8));
-            // 有自定义壁纸时，标签文字跟着壁纸自动白/黑（全屏/半屏同一套）
+            // 有自定义壁纸时，分组文字跟着壁纸自动白/黑（全屏/半屏同一套）
             boolean tabOnWp = pageOnWallpaper();
             label.setTextColor(on
                     ? (tabOnWp ? wpPageFg(getColor(R.color.text_primary))
@@ -9482,8 +9567,8 @@ public class FreezeListActivity extends BaseActivity {
             item.setMinimumWidth(Ui.dp(this, 24));
             item.setOnClickListener(v -> selectTab(t.id));
             item.setOnLongClickListener(v -> {
-                // 长按当前标签：原标签菜单；
-                // 长按非当前标签：仅开启临时显示且有隐藏标签时展开隐藏页，否则无反应（不借用当前标签的菜单）。
+                // 长按当前分组：原分组菜单；
+                // 长按非当前分组：仅开启临时显示且有隐藏分组时展开隐藏页，否则无反应（不借用当前分组的菜单）。
                 if (!t.id.equals(currentTabId)) {
                     if (longPressRevealHiddenTabsEnabled() && hasHiddenTabs()) {
                         if (!hiddenTabsTempShown) {
@@ -9499,7 +9584,7 @@ public class FreezeListActivity extends BaseActivity {
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            // 只在非首个标签上加左间距，避免末尾多出一截导致整体看起来偏左
+            // 只在非首个分组上加左间距，避免末尾多出一截导致整体看起来偏左
             if (!firstPanelTab) {
                 lp.leftMargin = Ui.dp(this, 10);
             }
@@ -9513,7 +9598,7 @@ public class FreezeListActivity extends BaseActivity {
         reapplyFullscreenSurfaces();
     }
 
-    /** 选中标签变化后把对应项滚进可视区：标签多到超出屏幕宽度时也能看到当前项。 */
+    /** 选中分组变化后把对应项滚进可视区：分组多到超出屏幕宽度时也能看到当前项。 */
     private void scrollTabIntoView(View item) {
         if (item == null || tabBar == null) {
             return;
@@ -9533,7 +9618,7 @@ public class FreezeListActivity extends BaseActivity {
         if (!tabAvailable(t)) {
             return;
         }
-        // 用户主动切标签：这次「从最近图标点开」的位置记忆结束
+        // 用户主动切分组：这次「从最近图标点开」的位置记忆结束
         clearScrollAnchor();
         currentTabId = id;
         rememberCurrentTab(id);
@@ -9543,14 +9628,14 @@ public class FreezeListActivity extends BaseActivity {
         scrollToTop();
     }
 
-    /** 新建 / 重命名标签；允许空名（显示为无文字），只禁止与其它标签重名。 */
+    /** 新建 / 重命名分组；允许空名（显示为无文字），只禁止与其它分组重名。 */
     private void showTabNameDialog(Tab tab, Runnable done) {
-        showRenameDialog(tab == null ? "新建标签" : "重命名标签",
-                tab == null ? "" : tab.name, "标签名称", name -> {
+        showRenameDialog(tab == null ? "新建分组" : "重命名分组",
+                tab == null ? "" : tab.name, "分组名称", name -> {
                     if (!name.isEmpty()) {
                         for (Tab t : tabs) {
                             if (t != tab && t.name.equals(name)) {
-                                toast("已有同名标签");
+                                toast("已有同名分组");
                                 return false;
                             }
                         }
@@ -9563,7 +9648,7 @@ public class FreezeListActivity extends BaseActivity {
                         tabs.add(t);
                     } else {
                         tab.name = name;
-                        // 改名后默认设置失效，回到「没有默认标签」的出厂状态
+                        // 改名后默认设置失效，回到「没有默认分组」的出厂状态
                         clearDefaultTabIf(tab.id);
                     }
                     saveTabs();
@@ -9576,8 +9661,8 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 紧凑改名卡片：标签改名与全屏标题改名共用。
-     * 输入框留空或只输空格即视为空名（标题/标签不显示文字）；onOk 返回 false 时保留弹窗。
+     * 紧凑改名卡片：分组改名与全屏标题改名共用。
+     * 输入框留空或只输空格即视为空名（标题/分组不显示文字）；onOk 返回 false 时保留弹窗。
      */
     private void showRenameDialog(String dlgTitle, String initial, String hint,
                                   java.util.function.Predicate<String> onOk) {
@@ -9586,7 +9671,7 @@ public class FreezeListActivity extends BaseActivity {
 
     /**
      * 带「恢复默认名」的改名框（2026-12-11）：onRestore 非空时，在「取消」左边多一个
-     * 「恢复默认名」按钮，点了执行 onRestore 并关框。只有标题改名传，应用/标签改名传 null。
+     * 「恢复默认名」按钮，点了执行 onRestore 并关框。只有标题改名传，应用/分组改名传 null。
      */
     private void showRenameDialog(String dlgTitle, String initial, String hint,
                                   java.util.function.Predicate<String> onOk,
@@ -9990,9 +10075,9 @@ public class FreezeListActivity extends BaseActivity {
         return "一键压制完成后自动退出列表";
     }
 
-    /** 「底部按钮仅压/解当前标签页」标题。 */
+    /** 「底部按钮仅压/解当前分组页」标题。 */
     private String batchTabOnlyLabel() {
-        return "底部按钮仅压/解当前标签页";
+        return "底部按钮仅压/解当前分组";
     }
 
     private String lspSwipeHint() {
@@ -10160,7 +10245,7 @@ public class FreezeListActivity extends BaseActivity {
     /** 定时任务行：RootFlash / LSPosed / Shizuku 特权各建一份，状态与点击逻辑共用。 */
     private LinearLayout makePlanTaskRow(boolean lspCopy) {
         LinearLayout row = okRow(R.drawable.ic_action_tag, "定时任务",
-                "按标签定时冻结 / 解冻所选标签的应用", "未设置", null,
+                "按分组定时冻结 / 解冻所选分组的应用", "未设置", null,
                 v -> showPlanTaskHint(privilegeBackendTip(lspCopy),
                         this::showTagPlanRecordListDialog));
         okRowSmallTitle(row);
@@ -10232,7 +10317,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     
-    /** 回冻延时滑块标签：-1 不回冻 / 0 立即 / 1-300 秒（复用 lockDelayLabel 的秒数文案）。 */
+    /** 回冻延时滑块分组：-1 不回冻 / 0 立即 / 1-300 秒（复用 lockDelayLabel 的秒数文案）。 */
     private static String refreezeDelayLabel(int seconds) {
         if (seconds < 0) {
             return "不回冻";
@@ -10423,7 +10508,7 @@ public class FreezeListActivity extends BaseActivity {
      * 与 LSPosed 那几行「回冻延时 / 快捷方式回冻」完全同一套排布：标题在左、滑块占中间、
      * 数值灰色小字带括号贴在右端）。
      *
-     * <p>调用点一行都不用改：标签仍按老写法 {@code setText("界面调节：64%")}，这里挂一个
+     * <p>调用点一行都不用改：分组仍按老写法 {@code setText("界面调节：64%")}，这里挂一个
      * TextWatcher，把「：」之后那段搬到右端括号里 —— 拖动时数值照样实时刷新。
      *
      * <p>没有「：」的行（回冻延时那种本来就是这个排布）原样不动。
@@ -10562,7 +10647,7 @@ public class FreezeListActivity extends BaseActivity {
 
     /**
      * 把「标题：数值」+ 滑块重排成「标题 / 滑块 + 右端数值」。
-     * 原标签的布局参数搬到新行上，间距保持不变。
+     * 原分组的布局参数搬到新行上，间距保持不变。
      */
     private void splitSliderValueRow(ViewGroup parent, final TextView label, SeekBar bar) {
         int idx = parent.indexOfChild(label);
@@ -10652,7 +10737,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
 
-    /** 把标签文本按「：」切成标题与数值：标题留在上面，数值写进右端小字。 */
+    /** 把分组文本按「：」切成标题与数值：标题留在上面，数值写进右端小字。 */
     private void splitSliderValue(TextView label, TextView value) {
         String full = label.getText().toString();
         int cut = Math.max(full.lastIndexOf('：'), full.lastIndexOf(':'));
@@ -10679,7 +10764,7 @@ public class FreezeListActivity extends BaseActivity {
     /** Shizuku 单个开关的提醒正文：标题=该功能，正文=作用 + 前提。 */
     private String shizukuFeatureHint(String title, String action) {
         return "「" + title + "」\n"
-                + "·作用:" + action + "，按勾选的标签生效。\n"
+                + "·作用:" + action + "，按勾选的分组生效。\n"
                 + "·提示:该功能使用Shizuku(shell)进程，无需凚在后台也可执行；";
     }
 
@@ -10755,7 +10840,7 @@ public class FreezeListActivity extends BaseActivity {
         showEnableHintRich(key, styledHintBody(bodyText), onConfirm, onCancel);
     }
 
-    /** 同上，正文用富文本（可内嵌真实图标）；「标签设定」展开提醒走这条。 */
+    /** 同上，正文用富文本（可内嵌真实图标）；「分组设定」展开提醒走这条。 */
     private void showEnableHintRich(String key, CharSequence bodyText,
                                     Runnable onConfirm, Runnable onCancel) {
         if (hintSuffixHidden(key)) {
@@ -11012,7 +11097,7 @@ public class FreezeListActivity extends BaseActivity {
 
         TextView body = new TextView(this);
         String planBody = "「定时任务」\n"
-                + "·说明：冻结/解冻到点执行可按标签；\n"
+                + "·说明：冻结/解冻到点执行可按分组；\n"
                 + "·提示:" + backendTip + "；";
         body.setText(styledHintBody(planBody));
         body.setTextSize(12);
@@ -11062,24 +11147,24 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 「标签设定」展开提醒：与「全局美化同步」同款（不再提醒 / 确认 / 返回）。
-     * 说明里的显示/隐藏用真实眼睛图标表达（与标签设定的图标一致），不是文字。
+     * 「分组设定」展开提醒：与「全局美化同步」同款（不再提醒 / 确认 / 返回）。
+     * 说明里的显示/隐藏用真实眼睛图标表达（与分组设定的图标一致），不是文字。
      */
     private void showTabExpandHint() {
         showEnableHintRich("tab_expand", tabHintBody(), null, null);
     }
 
-    /** 「标签设定」说明富文本：眼睛/斜杠眼睛/实心星均为真实 drawable，三行图标列与文字列各自对齐。 */
+    /** 「分组设定」说明富文本：眼睛/斜杠眼睛/实心星均为真实 drawable，三行图标列与文字列各自对齐。 */
     private CharSequence tabHintBody() {
         android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
-        sb.append("「标签设定」\n");
+        sb.append("「分组设定」\n");
         int titleEnd = sb.length() - 1;
         sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
                 0, titleEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         sb.setSpan(new android.text.style.ForegroundColorSpan(Ui.wpPrimary(this)),
                 0, titleEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        appendIconLine(sb, R.drawable.ic_tag_eye, "为显示该标签；\n", getColor(R.color.blue));
-        appendIconLine(sb, R.drawable.ic_qp_eye_off, "为隐藏该标签；\n",
+        appendIconLine(sb, R.drawable.ic_tag_eye, "为显示该分组；\n", getColor(R.color.blue));
+        appendIconLine(sb, R.drawable.ic_qp_eye_off, "为隐藏该分组；\n",
                 getColor(R.color.text_secondary));
         // 第三行也走同一套「· + 图标 + 文字」：实心星与上面两枚眼睛同列，文字列自然对齐
         appendIconLine(sb, R.drawable.ic_star_filled, "点亮星标，启动优先打开。",
@@ -12211,7 +12296,7 @@ public class FreezeListActivity extends BaseActivity {
     private float sliderPreviewDim = -1f;
     /** 拖动预览：浮在滑块上方的数值气泡（整页都隐掉了，数值得看得见）。 */
     private TextView sliderPreviewValueChip;
-    /** 拖动预览：数值气泡跟着哪条小字走（滑块的标签，标签文本已带数值）。 */
+    /** 拖动预览：数值气泡跟着哪条小字走（滑块的分组，分组文本已带数值）。 */
     private TextView sliderPreviewValueSource;
     /** 新排布下数值在滑块右端，标题单独记一份，气泡正文拼成「标题：数值」。 */
     private TextView sliderPreviewTitleSource;
@@ -12255,7 +12340,7 @@ public class FreezeListActivity extends BaseActivity {
                     || action == android.view.MotionEvent.ACTION_CANCEL) {
                 endSliderPreview();
             } else {
-                // 拖动过程里数值气泡跟着标签文本走：本条事件先到，SeekBar 还没算进度，
+                // 拖动过程里数值气泡跟着分组文本走：本条事件先到，SeekBar 还没算进度，
                 // 所以 post 到下一拍再取，拿到的是刚更新过的文本
                 refreshSliderPreviewValue();
             }
@@ -12394,7 +12479,7 @@ public class FreezeListActivity extends BaseActivity {
         }).start();
     }
 
-    /** 拖动预览的数值气泡：贴在滑块上方，文本直接跟滑块标签同步（标签写法已带数值）。 */
+    /** 拖动预览的数值气泡：贴在滑块上方，文本直接跟滑块分组同步（分组写法已带数值）。 */
     private void showSliderPreviewValue(SeekBar bar) {
         if (settingsSurfaceRoot == null || bar == null) {
             return;
@@ -12465,7 +12550,7 @@ public class FreezeListActivity extends BaseActivity {
         sliderPreviewValueChip = chip;
     }
 
-    /** 气泡文本跟着滑块标签刷新；post 一拍，等 SeekBar 把新进度算完、标签写完再取。 */
+    /** 气泡文本跟着滑块分组刷新；post 一拍，等 SeekBar 把新进度算完、分组写完再取。 */
     private void refreshSliderPreviewValue() {
         if (sliderPreviewValueChip == null || sliderPreviewValueSource == null) {
             return;
@@ -12575,7 +12660,7 @@ public class FreezeListActivity extends BaseActivity {
         body.setText(styledHintBody("「全局美化同步」\n"
                 + "·全局美化同步：开启后，全屏/半屏，共用部分设置项；\n"
                 + "·首次开启：以当前列表数据同步。\n"
-                + "·同步项：主题界面、列表图标、界面透明度、底部按钮、隐藏标签文字、显示应用名称。"));
+                + "·同步项：主题界面、列表图标、界面透明度、底部按钮、隐藏分组文字、显示应用名称。"));
         body.setTextSize(12);
         body.setTextColor(getColor(R.color.text_secondary));
         body.setLineSpacing(Ui.dp(this, 2), 1f);
@@ -12649,18 +12734,18 @@ public class FreezeListActivity extends BaseActivity {
         refreshGlobalBeautyEntries();
     }
 
-    /** 全局美化打开后，「隐藏半屏/全屏的标签文字」统一显示为「隐藏标签文字」。 */
+    /** 全局美化打开后，「隐藏半屏/全屏的分组文字」统一显示为「隐藏分组文字」。 */
     private String hideTabRowLabel() {
         if (panelMode) {
-            return "隐藏半屏标签文字";
+            return "隐藏半屏分组文字";
         }
         if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
-            return "隐藏标签文字";
+            return "隐藏分组文字";
         }
-        return "隐藏全屏标签文字";
+        return "隐藏全屏分组文字";
     }
 
-    /** 隐藏标签文字落盘：全局美化打开时两个形态一起写，否则只写当前形态。 */
+    /** 隐藏分组文字落盘：全局美化打开时两个形态一起写，否则只写当前形态。 */
     private void setHideTabRowPref(boolean on) {
         SharedPreferences.Editor e = prefs().edit().putBoolean(lk(KEY_HIDE_TAB_ROW), on);
         if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
@@ -12798,7 +12883,7 @@ public class FreezeListActivity extends BaseActivity {
         SwipeFreeze.syncAsync(this);
         ShizukuLite.syncAsync(this);
         if (layoutKeepIconEntry != null) {
-            // 左边标签已经是「当前方式」，这里只刷右边的值
+            // 左边分组已经是「当前方式」，这里只刷右边的值
             okSetValue(layoutKeepIconEntry, okValue(keepIconEntryText()));
         }
         // 方式切换后标题跟随刷新（默认名时变：暂停列表/冻结列表；用户自定义则不变）
@@ -12954,12 +13039,12 @@ public class FreezeListActivity extends BaseActivity {
     /** 开启「长按列表空白处手势」时的说明正文：确认卡片用（不再提醒 / 确认 / 返回）。 */
     private String gestureEnableHintText() {
         return "「手势说明」\n"
-                + "·长按列表空白处：左右滑切换标签，上滑全屏，下滑半屏；\n"
+                + "·长按列表空白处：左右滑切换分组，上滑全屏，下滑半屏；\n"
                 + "·触发距离：dp越大，触发距离越长；\n"
                 + "·靠内触发：dp越大，可滑动区域越宽。";
     }
 
-    /** 删除自定义标签：只摘掉这个标签的归属，应用还留在其他标签里，不丢数据。 */
+    /** 删除自定义分组：只摘掉这个分组的归属，应用还留在其他分组里，不丢数据。 */
     private void confirmDeleteTab(Tab tab, Runnable done) {
         int count = 0;
         for (Item it : items) {
@@ -12974,7 +13059,7 @@ public class FreezeListActivity extends BaseActivity {
         card.setPadding(padH, Ui.dp(this, 16), padH, Ui.dp(this, 6));
 
         TextView title = new TextView(this);
-        title.setText("删除标签「" + tab.name + "」");
+        title.setText("删除分组「" + tab.name + "」");
         title.setTextSize(17);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         title.setTextColor(getColor(R.color.text_primary));
@@ -12982,7 +13067,7 @@ public class FreezeListActivity extends BaseActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView body = new TextView(this);
-        body.setText("其中的 " + count + " 个应用只从这个标签移出；同时在其他标签里的应用照常保留，不会丢失。");
+        body.setText("其中的 " + count + " 个应用只从这个分组移出；同时在其他分组里的应用照常保留，不会丢失。");
         body.setTextSize(13);
         body.setTextColor(getColor(R.color.text_secondary));
         body.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
@@ -13023,7 +13108,7 @@ public class FreezeListActivity extends BaseActivity {
         applySettingsAlignment(del);
         buttons[0].setOnClickListener(v -> del.dismiss());
         buttons[1].setOnClickListener(v -> {
-            // 只摘掉被删标签的归属，应用还留在其他标签里
+            // 只摘掉被删分组的归属，应用还留在其他分组里
             List<String> back = new ArrayList<>();
             for (Map.Entry<String, java.util.LinkedHashSet<String>> e : appTabs.entrySet()) {
                 e.getValue().remove(tab.id);
@@ -13036,7 +13121,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             saveAppTabs();
             tabs.remove(tab);
-            // 删掉的标签若是默认，键一并清掉，不能留下指向不存在标签的默认值
+            // 删掉的分组若是默认，键一并清掉，不能留下指向不存在分组的默认值
             clearDefaultTabIf(tab.id);
             if (tab.id.equals(currentTabId)) {
                 currentTabId = firstVisibleTabId();
@@ -13086,7 +13171,7 @@ public class FreezeListActivity extends BaseActivity {
         int sheetAlpha = panelMode
                 ? prefs().getInt(lk(KEY_SURFACE), SURFACE_SOLID)
                 : prefs().getInt(KEY_FULL_SURFACE, SURFACE_SOLID);
-        AppActionSheet.showTextMenu(this, "批量操作当前标签",
+        AppActionSheet.showTextMenu(this, "批量操作当前分组",
                 srcMode(), sheetAlpha, items, true, 4, null, sheetBottomDp());
     }
 
@@ -13170,11 +13255,20 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     protected void reload() {
+        reload(true);
+    }
+
+    /** @param allowMaintain false 时本次刷新不触发应用更新压制巡检（冻结收尾使用）。 */
+    private void reload(boolean allowMaintain) {
         if (!reloadRunning.compareAndSet(false, true)) {
             // 当前刷新尚未落地时只记一次待刷新；期间新增的重复调用不再排队执行。
             reloadQueued.set(true);
+            if (!allowMaintain) {
+                reloadQueuedSkipMaintain = true;
+            }
             return;
         }
+        final boolean runMaintain = allowMaintain;
         // 名单是白名单/关联的唯一依据：先把已经不在名单里的条目清掉
         pruneOrphans();
         Set<String> wanted = pkgs();
@@ -13282,7 +13376,7 @@ public class FreezeListActivity extends BaseActivity {
                 try {
                     ai = pm.getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES);
                 } catch (PackageManager.NameNotFoundException e) {
-                    // 已卸载：从名单（及标签归属）里移除
+                    // 已卸载：从名单（及分组归属）里移除
                     removed.add(key);
                     continue;
                 } catch (Exception ignored) {
@@ -13413,15 +13507,23 @@ public class FreezeListActivity extends BaseActivity {
             }
             main.post(() -> {
                 boolean rerun = reloadQueued.getAndSet(false);
+                boolean skipMaintain = reloadQueuedSkipMaintain;
+                reloadQueuedSkipMaintain = false;
                 reloadRunning.set(false);
                 if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                // 已经退到后台时不要把刷新结果和待定位分组偷偷画到不可见窗口上：
+                // 系统快照留下的还是离开时那一帧，下次打开会先闪旧分组再跳转。
+                // 保持 pendingRevealPkg 原样，等 onResume 的统一刷新落地后再定位。
+                if (wasStopped) {
                     return;
                 }
                 if (rerun) {
                     // 后台期间又收到刷新：直接按最新名单再跑一次，跳过本次过期渲染。
                     // 已退到后台时不主动补跑，onResume 会统一刷新。
                     if (!wasStopped) {
-                        reload();
+                        reload(!skipMaintain);
                     }
                     return;
                 }
@@ -13437,27 +13539,22 @@ public class FreezeListActivity extends BaseActivity {
                         frozenSnapshot.add(it.pkg);
                     }
                 }
-                if (com.jin.freeze.core.PackageUpdateReceiver.isEnabled(this)) {
-                    IO.execute(() -> {
-                        com.jin.freeze.core.PackageUpdateReceiver
-                                .syncSnapshot(this, frozenSnapshot);
-                        // 打开凚时兜底检查一次：后台 Job/接收器没赶上时，升级过的应用在这里立刻补压
-                        boolean refroze = com.jin.freeze.core.PackageUpdateReceiver
-                                .refreezeAllUpdated(this);
-                        if (refroze) {
-                            main.postDelayed(() -> {
-                                if (!isFinishing() && !isDestroyed()) {
-                                    reload();
+                // 快照同步/更新后补压走独立队列（JinApp.SNAPSHOT），不占用 IO，避免每次回前台 reload 都把底部按钮堵住；
+                // 冻结收尾引发的刷新不跑更新压制巡检，避免和应用更新补压逻辑抢资源。
+                if (runMaintain) {
+                    com.jin.freeze.core.PackageUpdateReceiver.maintainAsync(this, frozenSnapshot,
+                            refroze -> {
+                                if (refroze) {
+                                    main.postDelayed(() -> {
+                                        if (!isFinishing() && !isDestroyed()) {
+                                            reload();
+                                        }
+                                    }, 200);
                                 }
-                            }, 200);
-                        }
-                    });
-                } else {
-                    com.jin.freeze.core.PackageUpdateReceiver
-                            .syncSnapshotAsync(this, frozenSnapshot);
+                            });
                 }
                 // 顺序表必须与完整名单对齐：首次、或 order 缺项（名单新增应用、
-                // 或在某个标签下解冻时 persistOrder 只存了屏幕子集）时，用当前
+                // 或在某个分组下解冻时 persistOrder 只存了屏幕子集）时，用当前
                 // items 顺序重写一遍。否则缺项会落进 byDefault 动态排序组，
                 // 那套排序依赖 frozen——「全部冻结后打开一个」会让它被重排跑位，
                 // 违反「只有手动拖动才换位置」的红线。
@@ -13588,33 +13685,14 @@ public class FreezeListActivity extends BaseActivity {
             return;
         }
         final Set<String> cached = SuspendSupport.cached(this);
-        if (!suspendVerifying.compareAndSet(false, true)) {
-            return;
-        }
-        // 2026-12-15 修复（主暂停模式下单独改成冻结、启动一次再关闭 → 图标灰却没有小标/取消项）：
-        // 之前只核对 cached（本机暂停过的），被系统其它途径挂起（xposed 回冻走错通道、外部 suspend 等）
-        // 且不在缓存的包永远发现不了，列表就显示成「未冻结」。
-        // 候选扩到名单内全部主用户包名：truthScript 候选 ≥40 走一次全量 dumpsys+awk（200 包 ~1.5s），
-        // 小名单逐包也很快；读到 suspended=true 的一并并入缓存并由 reload 显示暂停小标/取消暂停。
-        final Set<String> pool = new HashSet<>(cached);
-        for (String k : pkgs()) {
-            if (userIdPart(k) == 0) {
-                pool.add(packagePart(k));
-            }
-        }
-        if (pool.isEmpty()) {
-            suspendVerifying.set(false);
+        if (cached.isEmpty() || !suspendVerifying.compareAndSet(false, true)) {
             return;
         }
         IO.execute(() -> {
-            Set<String> truth = SuspendSupport.suspendedTruth(pool);
+            Set<String> truth = SuspendSupport.suspendedTruth(cached);
             suspendVerifying.set(false);
             // null = 这次没读到，保留缓存，等下一次刷新再核
-            if (truth == null) {
-                return;
-            }
-            // 真值里缓存的包全部不在（已解冻）且没有新发现 → 无需回刷
-            if (truth.equals(cached)) {
+            if (truth == null || truth.equals(cached)) {
                 return;
             }
             SuspendSupport.replace(this, truth);
@@ -13673,12 +13751,12 @@ public class FreezeListActivity extends BaseActivity {
         return !it.py.isEmpty() && it.py.contains(q);
     }
 
-    /** 当前标签 + 搜索取交集；标签内渲染与「仅当前标签」的批量操作都走这里。 */
+    /** 当前分组 + 搜索取交集；分组内渲染与「仅当前分组」的批量操作都走这里。 */
     private List<Item> filtered() {
         return filteredForTab(currentTabId);
     }
 
-    /** 指定标签页 + 搜索取交集：长按标签菜单的批量页操作也按被长按的标签取。 */
+    /** 指定分组页 + 搜索取交集：长按分组菜单的批量页操作也按被长按的分组取。 */
     private List<Item> filteredForTab(String tabId) {
         String q = search == null ? "" : search.getText().toString().trim().toLowerCase(Locale.ROOT);
         List<Item> shown = new ArrayList<>();
@@ -13698,7 +13776,7 @@ public class FreezeListActivity extends BaseActivity {
 
     /**
      * 批量处理范围（底部一键冻结 / 长按解冻 / 多选等共用）：
-     * 勾了「底部按钮仅冻/解当前列表」时只取当前标签，否则取整份名单；
+     * 勾了「底部按钮仅冻/解当前列表」时只取当前分组，否则取整份名单；
      * 两种情况都保留搜索过滤。
      */
     private List<Item> batchTargets() {
@@ -13733,6 +13811,9 @@ public class FreezeListActivity extends BaseActivity {
             }
         });
         grid.setLayoutManager(glm);
+        // 底部悬浮条出现时会给网格加底部留白供滚动避让；留白区域仍允许列表图标绘制，
+        // 否则可见视口会在留白上沿截断，最后一行图标/应用名显示不全、出现空白带。
+        grid.setClipToPadding(false);
         gridAdapter = new GridAdapter();
         grid.setAdapter(gridAdapter);
         // 多留几屏复用视图，快速滑动时少走一次 onCreateViewHolder；格子尺寸固定
@@ -13776,7 +13857,7 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
-    /** 切标签/回默认标签后回到顶部：RecyclerView 不会自然回顶，必须显式滚动。 */
+    /** 切分组/回默认分组后回到顶部：RecyclerView 不会自然回顶，必须显式滚动。 */
     private void scrollToTop() {
         if (grid != null) {
             grid.scrollToPosition(0);
@@ -13784,8 +13865,8 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 添加应用回来后定位新项：按应用实际类型落到对应标签，
-     * 当前标签或搜索词挡住它时切到能看见的状态并滚过去，避免误以为没加上。
+     * 添加应用回来后定位新项：按应用实际类型落到对应分组，
+     * 当前分组或搜索词挡住它时切到能看见的状态并滚过去，避免误以为没加上。
      */
     private void revealAdded(String pkg) {
         Item added = null;
@@ -13801,17 +13882,14 @@ public class FreezeListActivity extends BaseActivity {
         String tabId = landingTabOf(added);
         Tab tab = findTab(tabId);
         if (tab == null || !tab.visible) {
-            toast("已加入名单，但所在标签已隐藏");
+            toast("已加入名单，但所在分组已隐藏");
             return;
         }
         if (!tabId.equals(currentTabId)) {
-            // 实际类型与发起标签不一致：切到新项真正所属的标签，并说明去了哪
-            currentTabId = tabId;
-            rememberCurrentTab(tabId);
-            renderTabBar();
-            setSysHintVisible();
-            render();
-            toast("已加入「" + tab.name + "」");
+            // 分组切换只在选择页返回时同步完成（见 picker 回调）；异步 reload 这里绝不再切页。
+            // 否则页面/快照停留在旧分组，回调再切新分组，vivo 启动动画就会先闪一帧旧分组。
+            toast("已加入「" + tab.name + "」，可在对应分组查看");
+            return;
         }
         String q = search == null ? "" : search.getText().toString().trim().toLowerCase(Locale.ROOT);
         if (!q.isEmpty() && !matchesQuery(added, q)) {
@@ -13830,8 +13908,8 @@ public class FreezeListActivity extends BaseActivity {
         if (grid == null) {
             return;
         }
-        // 从最近图标点开再回来：万一标签被切走（重建 / 回默认标签），
-        // 先切回点开时所在的标签；这里不调 scrollToTop，位置交给下面的锚点恢复。
+        // 从最近图标点开再回来：万一分组被切走（重建 / 回默认分组），
+        // 先切回点开时所在的分组；这里不调 scrollToTop，位置交给下面的锚点恢复。
         if (anchorPending && pendingAnchorTab != null
                 && !pendingAnchorTab.equals(currentTabId)) {
             Tab anchorTab = findTab(pendingAnchorTab);
@@ -13847,13 +13925,13 @@ public class FreezeListActivity extends BaseActivity {
         // 每个格子都去读偏好、采样壁纸会明显掉帧
         whitelistSnap = whitelistSet();
         tombExemptSnap = SwipeFreeze.tombExemptKeys(this);
-        // 即停标签命中集合：与模块 JinHookConfig.tombTarget/passesTags 同口径，
-        // 列表 v2 标识只给真正会被即停的应用看，避免「没勾标签仍显示 v2」的误判。
-        // null（从未改过标签）= 全选，packagesForTags 内部已按全选展开。
+        // 即停分组命中集合：与模块 JinHookConfig.tombTarget/passesTags 同口径，
+        // 列表 v2 标识只给真正会被即停的应用看，避免「没勾分组仍显示 v2」的误判。
+        // null（从未改过分组）= 全选，packagesForTags 内部已按全选展开。
         tombTagSnap = SwipeFreeze.packagesForTags(this, SwipeFreeze.tombSelectedTags(this));
         whitelistOnSnap = com.jin.freeze.core.Whitelist.enabled(this);
         cellNameColor = wpPageFg(getColor(R.color.text_primary));
-        // 选中项被切标签 / 搜索 / 刷新筛掉后立刻取消选中，避免下次点击被当成「第二次点击」
+        // 选中项被切分组 / 搜索 / 刷新筛掉后立刻取消选中，避免下次点击被当成「第二次点击」
         if (selectedPkg != null) {
             boolean stillVisible = false;
             for (Item it : shown) {
@@ -13868,7 +13946,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         updateCount(shown);
         if (emptyState != null) {
-            // 当前标签（叠加搜索）为空就显示居中空态卡片；全屏与半屏口径一致。
+            // 当前分组（叠加搜索）为空就显示居中空态卡片；全屏与半屏口径一致。
             // 不再等 loadedOnce：首次安装时名单本来就是空的，等首轮扫描完再显示会让
             // 空态「晚一拍冒出来」（弹窗关掉的瞬间才跳到位）。items 是同步读盘得到的，
             // 真有应用时 shown 自然不空，也不会误闪。
@@ -13889,7 +13967,21 @@ public class FreezeListActivity extends BaseActivity {
         // render 之后 cell 都绑定好了；如果还在多选态，补上抖动和选中圈
         refreshAllCellSelection();
         refreshSelectStrip();
-        refreshUnfrozenDock();
+        scheduleUnfrozenDockRefresh();
+    }
+
+    /** 悬浮条放到主列表提交后的下一帧刷新，不阻塞首帧雪花显示。 */
+    private void scheduleUnfrozenDockRefresh() {
+        if (dockRefreshPosted) {
+            return;
+        }
+        dockRefreshPosted = true;
+        main.post(() -> {
+            dockRefreshPosted = false;
+            if (!isFinishing() && !isDestroyed()) {
+                refreshUnfrozenDock();
+            }
+        });
     }
 
     /**
@@ -14147,7 +14239,7 @@ public class FreezeListActivity extends BaseActivity {
         snow.setImageResource(R.drawable.ic_sc_fab_freeze);
         snow.setVisibility(View.GONE);
         nameRow.addView(snow, new LinearLayout.LayoutParams(Ui.dp(this, 10), Ui.dp(this, 10)));
-        // 即停Lite 方式标识：雪花右侧、名称左侧的小字标签；未开启时不占位
+        // 即停Lite 方式标识：雪花右侧、名称左侧的小字分组；未开启时不占位
         TextView tombBadge = new TextView(this);
         tombBadge.setTextSize(8);
         tombBadge.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -14260,7 +14352,7 @@ public class FreezeListActivity extends BaseActivity {
                     cell.lastY = cell.downY;
                     // 不抢父容器的事件：RecyclerView 需要正常收到滑动才能滚动列表；
                     // 手指移动超过系统触摸抖动阈值时下面会取消长按计时，避免误弹菜单。
-                    // 只有按在图标方块上才计长按；格子留白/名称行长按留给「长按空白滑动切标签」；
+                    // 只有按在图标方块上才计长按；格子留白/名称行长按留给「长按空白滑动切分组」；
                     // 勾了边缘触发后，边缘条带内的长按让给切形态手势，不弹图标操作单；
                     // 全屏底栏预留区不触发图标长按（快面板开关开时归快面板，关时也不弹操作单）
                     if (onAppIcon(cell.downX, cell.downY) && !edgeReserved(cell.downX)
@@ -14306,7 +14398,7 @@ public class FreezeListActivity extends BaseActivity {
                 (androidx.recyclerview.widget.LinearLayoutManager) grid.getLayoutManager();
         int first = lm.findFirstVisibleItemPosition();
         int index = first - gridAdapter.headerOffset();
-        // 点开时在哪个标签，回来就必须还在哪个标签
+        // 点开时在哪个分组，回来就必须还在哪个分组
         pendingAnchorTab = currentTabId;
         if (index < 0 || index >= gridAdapter.shownCount()) {
             // 表头占住第一个位置或列表为空：记住「就在顶部」
@@ -14436,7 +14528,7 @@ public class FreezeListActivity extends BaseActivity {
         super.onUserInteraction();
         // 注意：返回键也会走到这里，不能在这里清锚点——窗口重建后按返回时，
         // 锚点会被提前清掉，随后的排版就再也回不到原位置。
-        // 用户真正接管列表的情况由 setupGrid 的滚动监听（拖动）和切标签来处理。
+        // 用户真正接管列表的情况由 setupGrid 的滚动监听（拖动）和切分组来处理。
     }
 
     /** 页面背景上的分割线色：有壁纸时按壁纸明暗取，避免白线糊在白底、黑线糊在黑底。 */
@@ -14838,12 +14930,17 @@ public class FreezeListActivity extends BaseActivity {
                 android.text.TextUtils.join("\n", keys)).apply();
     }
 
-    /** 当前应显示在底部浮条里的应用：最近打开过且此刻仍是未冻结/未隐藏。 */
+    /**
+     * 当前应显示在底部浮条里的应用：显示全部已解冻/未隐藏的应用（完整应用列表）。
+     * 最近打开过的排在前面，其余未冻结应用按当前列表顺序补齐，不再只显示最近几个。
+     */
     private List<Item> dockItemsSnapshot() {
         List<Item> out = new ArrayList<>();
         if (!showUnfrozenRecents) {
             return out;
         }
+        Set<String> added = new HashSet<>();
+        // 最近打开的未冻结应用优先，保持原来的快捷访问顺序
         for (String key : unfrozenRecentKeys()) {
             Item it = null;
             for (Item live : items) {
@@ -14855,9 +14952,17 @@ public class FreezeListActivity extends BaseActivity {
             if (it == null || it.frozen || (it.hidden && it.hiddenOn)) {
                 continue;
             }
-            out.add(it);
-            if (out.size() >= UNFROZEN_RECENTS_MAX) {
-                break;
+            if (added.add(it.pkg)) {
+                out.add(it);
+            }
+        }
+        // 补齐完整应用列表：名单里其余未冻结/未隐藏的应用按当前列表顺序追加
+        for (Item it : items) {
+            if (it == null || it.pkg == null || it.frozen || (it.hidden && it.hiddenOn)) {
+                continue;
+            }
+            if (added.add(it.pkg)) {
+                out.add(it);
             }
         }
         return out;
@@ -15553,7 +15658,7 @@ public class FreezeListActivity extends BaseActivity {
             if (editMode || selectMode || moveMode || (panelMode && quickRemove)) {
                 return;
             }
-            // 从最近图标打开：记下当前标签与滚动锚点，返回后原样恢复
+            // 从最近图标打开：记下当前分组与滚动锚点，返回后原样恢复
             captureScrollAnchor();
             if (it.frozen) {
                 unfreezeAndOpen(it, false);
@@ -15564,7 +15669,7 @@ public class FreezeListActivity extends BaseActivity {
         return cell.root;
     }
 
-    /** 取某个标签的最近打开列表；第一次用时从偏好里读出来并缓存。 */
+    /** 取某个分组的最近打开列表；第一次用时从偏好里读出来并缓存。 */
     private List<String> recentKeys(String tabId) {
         List<String> keys = recentByTab.get(tabId);
         if (keys == null) {
@@ -15582,7 +15687,7 @@ public class FreezeListActivity extends BaseActivity {
         return keys;
     }
 
-    /** 记录「从列表打开」：只记到打开时所在的标签，别的标签不受影响。 */
+    /** 记录「从列表打开」：只记到打开时所在的分组，别的分组不受影响。 */
     private void recordRecentOpen(Item it) {
         if (it == null || it.pkg == null) {
             return;
@@ -15657,7 +15762,7 @@ public class FreezeListActivity extends BaseActivity {
             // 会让人以为这行不受搜索影响，也点不进真实结果里
             String q = search == null ? ""
                     : search.getText().toString().trim().toLowerCase(Locale.ROOT);
-            // 只取当前标签自己的最近记录，别的标签打开过什么不影响这里
+            // 只取当前分组自己的最近记录，别的分组打开过什么不影响这里
             for (String key : recentKeys(currentTabId)) {
                 Item found = null;
                 for (Item it : items) {
@@ -16060,8 +16165,8 @@ public class FreezeListActivity extends BaseActivity {
             cell.name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, nameFitSp(label, avail));
         }
         if (cell.tombBadge != null) {
-            // 即停Lite 标识只给「名单里、命中即停标签、还没被强冻结且不在豁免名单」的应用看。
-            // 标签口径与模块 tombTarget 一致：没勾标签的应用实际不会即停，也不该挂 v2 标识。
+            // 即停Lite 标识只给「名单里、命中即停分组、还没被强冻结且不在豁免名单」的应用看。
+            // 分组口径与模块 tombTarget 一致：没勾分组的应用实际不会即停，也不该挂 v2 标识。
             boolean showTomb = tombModeLabel != null && !tombModeLabel.isEmpty()
                     && !it.frozen && !it.hidden && !white
                     && !isTombExemptCached(it)
@@ -16250,10 +16355,10 @@ public class FreezeListActivity extends BaseActivity {
         return null;
     }
 
-    /** 长按不动松手：把应用移动到某个标签；要同时放在多个标签请走「添加应用」。 */
+    /** 长按不动松手：把应用移动到某个分组；要同时放在多个分组请走「添加应用」。 */
     private void showMoveDialog(Item it) {
         if (tabs.size() <= 1) {
-            toast("只有一个标签，先在布局设置里新建标签");
+            toast("只有一个分组，先在布局设置里新建分组");
             return;
         }
         Set<String> mine = tabsOf(it);
@@ -16266,16 +16371,16 @@ public class FreezeListActivity extends BaseActivity {
             if (t == null) {
                 return true;
             }
-            // 用户应用不允许进入内置的「系统应用」标签
+            // 用户应用不允许进入内置的「系统应用」分组
             if (!it.system && TAB_SYSTEM.equals(t.id)) {
-                toast("用户应用禁止移入系统应用标签");
+                toast("用户应用禁止移入系统应用分组");
                 return false;
             }
             if (mine.size() == 1 && mine.contains(t.id)) {
                 toast("已在「" + t.name + "」");
                 return true;
             }
-            // 移动语义：覆盖原有归属，应用不会再留在原标签
+            // 移动语义：覆盖原有归属，应用不会再留在原分组
             java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
             set.add(t.id);
             appTabs.put(it.pkg, set);
@@ -16326,7 +16431,7 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
-    /** 当前标签栏（外层 HorizontalScrollView）的横向滚动位置。 */
+    /** 当前分组栏（外层 HorizontalScrollView）的横向滚动位置。 */
     private int tabBarScrollX() {
         if (tabBar != null && tabBar.getParent() instanceof android.widget.HorizontalScrollView) {
             return ((android.widget.HorizontalScrollView) tabBar.getParent()).getScrollX();
@@ -17264,7 +17369,7 @@ public class FreezeListActivity extends BaseActivity {
             entries.add(new BatchEntry(R.drawable.ic_qp_eye, "取消隐藏（" + hiddenCnt + "）",
                     this::batchUnhide, true, false));
         }
-        entries.add(new BatchEntry(R.drawable.ic_action_tag, "更改标签页",
+        entries.add(new BatchEntry(R.drawable.ic_action_tag, "更改分组",
                 this::batchMoveTab, true, true));
         entries.add(new BatchEntry(R.drawable.ic_action_home, "添加到桌面",
                 this::batchPinHome, true, false));
@@ -17825,7 +17930,7 @@ public class FreezeListActivity extends BaseActivity {
         });
     }
 
-    /** 批量加标签：选中项全部加入目标标签，已在里面的应用保留原有归属、不会重复。 */
+    /** 批量加分组：选中项全部加入目标分组，已在里面的应用保留原有归属、不会重复。 */
     private void batchMoveTab() {
         List<Tab> targets = new ArrayList<>();
         for (Tab t : tabs) {
@@ -17841,7 +17946,7 @@ public class FreezeListActivity extends BaseActivity {
             }
         }
         if (targets.isEmpty()) {
-            toast("选中项已全部在这些标签里");
+            toast("选中项已全部在这些分组里");
             exitSelectMode();
             return;
         }
@@ -17855,11 +17960,11 @@ public class FreezeListActivity extends BaseActivity {
                 .setTitle("把 " + n + " 个应用加入…")
                 .setItems(names, (d, w) -> {
                     Tab target = targets.get(w);
-                    // 用户应用不允许进入内置的「系统应用」标签
+                    // 用户应用不允许进入内置的「系统应用」分组
                     if (TAB_SYSTEM.equals(target.id)) {
                         for (Item it : batchTargets) {
                             if (!it.system) {
-                                toast("用户应用禁止移入系统应用标签");
+                                toast("用户应用禁止移入系统应用分组");
                                 return;
                             }
                         }
@@ -17926,11 +18031,11 @@ public class FreezeListActivity extends BaseActivity {
         int fullCount = 0;
         int tabOnly = 0;
         for (Item it : targets) {
-            // 单纯「从列表移除」且还在其它标签页：只移出当前标签；
-            // 「移除并解冻」是要真的解冻，必须把所有标签页里的归属一起清掉
+            // 单纯「从列表移除」且还在其它分组页：只移出当前分组；
+            // 「移除并解冻」是要真的解冻，必须把所有分组页里的归属一起清掉
             if (!alsoUnfreeze && inOtherTabs(it)) {
                 removeAppFromTab(it.pkg, currentTabId);
-                // 不动内存 items：整份名单仍要留给「用户应用」等标签用
+                // 不动内存 items：整份名单仍要留给「用户应用」等分组用
                 tabOnly++;
                 continue;
             }
@@ -17998,7 +18103,7 @@ public class FreezeListActivity extends BaseActivity {
         String tabName = tabNameOf(currentTabId);
         String tip;
         if (fullCount == 0) {
-            tip = "已从「" + tabName + "」移除 " + tabOnly + " 个应用，其它标签页仍保留";
+            tip = "已从「" + tabName + "」移除 " + tabOnly + " 个应用，其它分组仍保留";
         } else if (tabOnly == 0) {
             tip = (alsoUnfreeze ? "已移除并解冻 " : "已从列表移除 ") + fullCount + " 个应用";
         } else {
@@ -18297,7 +18402,7 @@ public class FreezeListActivity extends BaseActivity {
 
     /**
      * 白名单与关联应用只认冻结列表里还在的应用。
-     * 应用还留在任意一个标签页（即仍在名单里）就保留；从所有标签页移除后，
+     * 应用还留在任意一个分组页（即仍在名单里）就保留；从所有分组页移除后，
      * 对应的白名单条目与主副关联一起摘掉。恢复备份、卸载清理后同样靠这里兜底。
      */
     private void pruneOrphans() {
@@ -18993,7 +19098,7 @@ public class FreezeListActivity extends BaseActivity {
                             : FreezeProtect.REASON_FOREGROUND.equals(protectFinal)
                             ? "已跳过前台的「" + it.label + "」"
                             : "已跳过有通知的「" + it.label + "」");
-                    reload();
+                    reload(false);
                 });
                 return;
             }
@@ -19012,7 +19117,7 @@ public class FreezeListActivity extends BaseActivity {
                     it.sysOff = oldSysOff;
                     rebindCells();
                     toast("「" + it.label + "」是隐藏状态，请用「取消隐藏」");
-                    reload();
+                    reload(false);
                 });
                 return;
             }
@@ -19138,7 +19243,7 @@ public class FreezeListActivity extends BaseActivity {
                     if (panelDismissAfterFreeze) {
                         dismissAfterReload = true;
                     }
-                    reload();
+                    reload(false);
                 } else if (panelDismissAfterFreeze) {
                     // 无关联：状态已经就地对上，直接收起，不再等一整轮真值回读
                     dismissAfterReload = false;
@@ -20424,15 +20529,15 @@ public class FreezeListActivity extends BaseActivity {
 
     /**
      * 仅从名单移除：不解冻、不卸载，应用本身的冻结状态保持原样。
-     * 连带清掉标签归属与自定义顺序里的这一项，并同步给划卡冻结的名单文件。
+     * 连带清掉分组归属与自定义顺序里的这一项，并同步给划卡冻结的名单文件。
      */
     private void removeFromList(Item it) {
         if (working) {
             return;
         }
-        // 应用还在别的标签页里：只从当前标签移出，别把它从整个名单删掉。
-        // 注意不能动内存里的 items：它存的是整份名单，删掉后切到「用户应用」等标签
-        // 也会看不到这个应用（要等重新加载才回来），只靠 render 按当前标签过滤即可。
+        // 应用还在别的分组页里：只从当前分组移出，别把它从整个名单删掉。
+        // 注意不能动内存里的 items：它存的是整份名单，删掉后切到「用户应用」等分组
+        // 也会看不到这个应用（要等重新加载才回来），只靠 render 按当前分组过滤即可。
         if (inOtherTabs(it)) {
             removeAppFromTab(it.pkg, currentTabId);
             saveAppTabs();
@@ -20469,7 +20574,7 @@ public class FreezeListActivity extends BaseActivity {
         if (it.pkg.equals(draggingPkg)) {
             draggingPkg = null;
         }
-        // 已从所有标签页移除：白名单与关联里对应的条目一并清掉
+        // 已从所有分组页移除：白名单与关联里对应的条目一并清掉
         pruneOrphans();
         SwipeFreeze.syncAsync(this);
         render();
@@ -20477,7 +20582,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 移除列表并解冻：把应用从所有标签页与名单里一起摘掉，再真正解冻。
+     * 移除列表并解冻：把应用从所有分组页与名单里一起摘掉，再真正解冻。
      * 解冻失败要单独报 pm 的真实原因，不能把「已移出」当成整体成功。
      */
     private void removeAndUnfreeze(Item it) {
@@ -20502,7 +20607,7 @@ public class FreezeListActivity extends BaseActivity {
             prefs().edit().putString(KEY_ORDER, sb.toString()).apply();
         }
         items.remove(it);
-        // 已从所有标签页移除：白名单与关联里对应的条目一并清掉
+        // 已从所有分组页移除：白名单与关联里对应的条目一并清掉
         pruneOrphans();
         if (!it.frozen) {
             toast("已移出名单");
@@ -20910,7 +21015,7 @@ public class FreezeListActivity extends BaseActivity {
             // 点解冻 → 立刻收回、露出主按钮，不留淡出（用户 2026-12-12 口径）
             collapseUnfreezeFab(true);
             if (!working) {
-                // 与底部一键冻结同一范围：勾了「底部按钮仅冻/解当前列表」就只处理当前标签
+                // 与底部一键冻结同一范围：勾了「底部按钮仅冻/解当前列表」就只处理当前分组
                 List<Item> targets = batchTargets();
                 if (targets.isEmpty()) {
                     FrozenTip.show(this, "冻结名单为空");
@@ -21101,7 +21206,7 @@ public class FreezeListActivity extends BaseActivity {
         } else {
             uiRestoreSettingsSub = null;
         }
-        // 切深浅重建还会丢这些页面级状态：当前标签页、列表滚动位置、搜索焦点、标签栏横向
+        // 切深浅重建还会丢这些页面级状态：当前分组页、列表滚动位置、搜索焦点、分组栏横向
         // 滚动、权限缺失弹窗、各管理页内部滚动——逐个记下来，新实例在 onResume 里补回。
         if (isChangingConfigurations()) {
             uiRestoreTabId = currentTabId;
@@ -21199,7 +21304,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 布局设置里的「划卡冻结（LSPosed）」开关，下面挂生效标签。
+     * 布局设置里的「划卡冻结（LSPosed）」开关，下面挂生效分组。
      *
      * 开关只在 root 通道可用：名单文件要由 root 写成 system:system / 644，
      * Shizuku 是 uid 2000 写不进去，所以没有 root 时开关置灰。
@@ -21266,7 +21371,7 @@ public class FreezeListActivity extends BaseActivity {
         content.setMinimumHeight(Ui.dp(this, 40));
 
         TextView label = new TextView(this);
-        label.setText("划卡按标签执行");
+        label.setText("划卡按分组执行");
         label.setTextSize(11);
         label.setTextColor(getColor(R.color.text_primary));
         content.addView(label);
@@ -21332,7 +21437,7 @@ public class FreezeListActivity extends BaseActivity {
         row.setEnabled(false);
         row.setAlpha(0.45f);
 
-        // 「按标签执行」子行：与划卡/锁屏/后台同一套标签勾选，启用即停后才出现
+        // 「按分组执行」子行：与划卡/锁屏/后台同一套分组勾选，启用即停后才出现
         final TextView tagSummary = new TextView(this);
         tagSummary.setTextSize(11);
         tagSummary.setTextColor(getColor(R.color.text_secondary));
@@ -21344,7 +21449,7 @@ public class FreezeListActivity extends BaseActivity {
         tagChild.setPadding(Ui.dp(this, 42), 0, 0, 0);
         tombTagChild = tagChild;
 
-        // 「不执行即停的应用」：即使命中名单与标签，也不做即停冻结；样式与上面的标签子行一致
+        // 「不执行即停的应用」：即使命中名单与分组，也不做即停冻结；样式与上面的分组子行一致
         final TextView exemptSummary = new TextView(this);
         exemptSummary.setTextSize(11);
         exemptSummary.setTextColor(getColor(R.color.text_secondary));
@@ -21401,7 +21506,7 @@ public class FreezeListActivity extends BaseActivity {
         });
     }
 
-    /** 即停关闭时，与「按标签执行」一起隐藏「不执行即停」子行，两者显隐保持一致。 */
+    /** 即停关闭时，与「按分组执行」一起隐藏「不执行即停」子行，两者显隐保持一致。 */
     private void updateTombChildrenVisibility() {
         boolean show = tombModeLabel != null && !tombModeLabel.isEmpty();
         if (tombTagChild != null) {
@@ -21691,7 +21796,7 @@ public class FreezeListActivity extends BaseActivity {
                 rep.killOk ? "运存临近阈值会全解冻" : tombModeUnavailableText(rep, "kill"),
                 rep.apiOk ? "开发者选项里暂停执行已缓存" : tombModeUnavailableText(rep, "api")};
         // 2026-12-08 用户要求去掉「本机推荐：V2(cgroup v2 进程冻结)」提示，
-        // 各方式标签也不再带「· 推荐」后缀。
+        // 各方式分组也不再带「· 推荐」后缀。
         int current = 0;
         for (int i = 0; i < modes.length; i++) {
             if (modes[i].equals(tombModeLabel)) {
@@ -22061,7 +22166,7 @@ public class FreezeListActivity extends BaseActivity {
         child.setTag("ok_raw");
         child.setPadding(Ui.dp(this, 42), 0, 0, Ui.dp(this, 4));
 
-        // 标签过滤：样式与划卡冻结的「按标签执行」行一致，放在延时滑块上面
+        // 分组过滤：样式与划卡冻结的「按分组执行」行一致，放在延时滑块上面
         LinearLayout tagRow = new LinearLayout(this);
         tagRow.setOrientation(LinearLayout.HORIZONTAL);
         tagRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -22083,7 +22188,7 @@ public class FreezeListActivity extends BaseActivity {
         tagContent.setMinimumHeight(Ui.dp(this, 40));
 
         TextView tagLabel = new TextView(this);
-        tagLabel.setText("锁屏按标签执行");
+        tagLabel.setText("锁屏按分组执行");
         tagLabel.setTextSize(11);
         tagLabel.setTextColor(getColor(R.color.text_primary));
         tagContent.addView(tagLabel);
@@ -22290,7 +22395,7 @@ public class FreezeListActivity extends BaseActivity {
 
     /**
      * Root极速特权：划卡冻结 / 锁屏冻结 / 回后台冻结。
-     * 标签名单与延时复用 LSPosed 配置；开关独立保存，避免隐藏 LSPosed 时把 Root极速一起关掉。
+     * 分组名单与延时复用 LSPosed 配置；开关独立保存，避免隐藏 LSPosed 时把 Root极速一起关掉。
      * 执行者是后台 uid=0 的 jin_fast 守护进程，不需要凚在后台。
      */
     private void addRootFastZoneSection(LinearLayout box) {
@@ -22601,7 +22706,7 @@ public class FreezeListActivity extends BaseActivity {
         status.postDelayed(() -> refreshShizukuStatus(status, statusDot), 6000);
     }
 
-    /** 未勾选任何标签时按全选处理，摘要口径与「专属LSPosed」那组一致。 */
+    /** 未勾选任何分组时按全选处理，摘要口径与「专属LSPosed」那组一致。 */
     private LinearLayout tagRowView(final TextView summary, final boolean forLock) {
         return tagRowView(summary, forLock ? TAG_MODE_LOCK : TAG_MODE_SWIPE);
     }
@@ -22627,10 +22732,10 @@ public class FreezeListActivity extends BaseActivity {
         content.setOrientation(LinearLayout.HORIZONTAL);
         content.setGravity(Gravity.CENTER_VERTICAL);
         TextView label = new TextView(this);
-        label.setText(tagMode == TAG_MODE_LOCK ? "锁屏按标签执行"
-                : tagMode == TAG_MODE_BG ? "后台按标签执行"
-                : tagMode == TAG_MODE_TOMB ? "即停按标签执行"
-                : "划卡按标签执行");
+        label.setText(tagMode == TAG_MODE_LOCK ? "锁屏按分组执行"
+                : tagMode == TAG_MODE_BG ? "后台按分组执行"
+                : tagMode == TAG_MODE_TOMB ? "即停按分组执行"
+                : "划卡按分组执行");
         label.setTextSize(11);
         label.setTextColor(getColor(R.color.text_primary));
         content.addView(label);
@@ -22767,23 +22872,23 @@ public class FreezeListActivity extends BaseActivity {
         return rest == 0 ? minutes + "分钟" : minutes + "分" + rest + "秒";
     }
 
-    /** 「按标签冻结」这一行右侧的启用数/总数，例如 5/5；never-set 的勾选按全选处理。 */
+    /** 「按分组冻结」这一行右侧的启用数/总数，例如 5/5；never-set 的勾选按全选处理。 */
     private String tagSummaryText() {
         return tagSummaryText(SwipeFreeze.selectedTags(this));
     }
 
-    /** 锁屏冻结的标签勾选摘要，口径与划卡冻结一致。 */
+    /** 锁屏冻结的分组勾选摘要，口径与划卡冻结一致。 */
     private String lockTagSummaryText() {
         return tagSummaryText(SwipeFreeze.lockSelectedTags(this));
     }
 
     
-    /** 后台定时冻结的标签勾选摘要。 */
+    /** 后台定时冻结的分组勾选摘要。 */
     private String bgTagSummaryText() {
         return tagSummaryText(SwipeFreeze.bgSelectedTags(this));
     }
 
-    /** 即停Lite 的标签勾选摘要：不计「系统应用」（即停对它不生效，选择里已隐藏）。 */
+    /** 即停Lite 的分组勾选摘要：不计「系统应用」（即停对它不生效，选择里已隐藏）。 */
     private String tombTagSummaryText() {
         Set<String> selected = SwipeFreeze.tombSelectedTags(this);
         int total = 0;
@@ -22850,7 +22955,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /**
-     * 当前应用是否命中「即停按标签执行」的勾选标签。
+     * 当前应用是否命中「即停按分组执行」的勾选分组。
      * 与模块 JinHookConfig.tombTarget → passesTags 同口径：集合来自 SwipeFreeze.packagesForTags，
      * null（从未改过）内部按全选展开；一个都不勾时集合为空，全部不命中，与执行层「一个都不勾不即停」一致。
      * 绑定格子时复用 render 快照；快照尚未生成时即时算一次。
@@ -22879,17 +22984,17 @@ public class FreezeListActivity extends BaseActivity {
         return on + "/" + total;
     }
 
-    /** 「按标签冻结」勾选界面：列出凚 的全部标签，默认全选，勾选即时持久化。 */
+    /** 「按分组冻结」勾选界面：列出凚 的全部分组，默认全选，勾选即时持久化。 */
     private void showTagPickerDialog(TextView summary) {
         showTagPickerDialog(summary, TAG_MODE_SWIPE);
     }
 
-    /** forLock=true 时操作锁屏冻结自己那套标签勾选，界面与划卡冻结完全一致。 */
+    /** forLock=true 时操作锁屏冻结自己那套分组勾选，界面与划卡冻结完全一致。 */
     private void showTagPickerDialog(TextView summary, final boolean forLock) {
         showTagPickerDialog(summary, forLock ? TAG_MODE_LOCK : TAG_MODE_SWIPE);
     }
 
-    /** mode 决定操作哪一套标签勾选：划卡 / 锁屏 / 后台延时。 */
+    /** mode 决定操作哪一套分组勾选：划卡 / 锁屏 / 后台延时。 */
     private void showTagPickerDialog(TextView summary, final int mode) {
         settingsSubKey = "tag";
         settingsTagMode = mode;
@@ -22899,22 +23004,22 @@ public class FreezeListActivity extends BaseActivity {
         root.setPadding(padH, Ui.dp(this, 6), padH, Ui.dp(this, 2));
 
         // 标题与「白名单列表」同一套：内容内左对齐，16sp 加粗，不再用系统标题的内缩。
-        String headingText = mode == TAG_MODE_LOCK ? channelActionName("锁屏") + "标签"
-                : mode == TAG_MODE_BG ? channelActionName("后台定时") + "标签"
-                : mode == TAG_MODE_TOMB ? "即停Lite标签"
-                : channelActionName("划卡") + "标签";
+        String headingText = mode == TAG_MODE_LOCK ? channelActionName("锁屏") + "分组"
+                : mode == TAG_MODE_BG ? channelActionName("后台定时") + "分组"
+                : mode == TAG_MODE_TOMB ? "即停Lite分组"
+                : channelActionName("划卡") + "分组";
         TextView heading = Ui.text(this, headingText, 15, Ui.TEXT_PRIMARY, true);
         root.addView(heading, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView hint = new TextView(this);
         hint.setText(mode == TAG_MODE_LOCK
-                ? "锁屏定时压制时，应用的标签与勾选项有交集才压制；一个都不勾则不压制。"
+                ? "锁屏定时压制时，应用的分组与勾选项有交集才压制；一个都不勾则不压制。"
                 : mode == TAG_MODE_BG
-                ? "应用退到后台时，标签与勾选项有交集才压制；一个都不勾则不压制。"
+                ? "应用退到后台时，分组与勾选项有交集才压制；一个都不勾则不压制。"
                 : mode == TAG_MODE_TOMB
-                ? "应用退到后台时，标签与勾选项有交集才即停；一个都不勾则不即停。"
-                : "应用的标签与勾选项有交集才压制；一个都不勾则不压制。");
+                ? "应用退到后台时，分组与勾选项有交集才即停；一个都不勾则不即停。"
+                : "应用的分组与勾选项有交集才压制；一个都不勾则不压制。");
         hint.setTextSize(10);
         hint.setTextColor(getColor(R.color.text_secondary));
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
@@ -22922,10 +23027,10 @@ public class FreezeListActivity extends BaseActivity {
         hlp.topMargin = Ui.dp(this, 5);
         root.addView(hint, hlp);
 
-        // 标签按稳定 id 存取，改名不会让已勾选的过滤失效
+        // 分组按稳定 id 存取，改名不会让已勾选的过滤失效
         final List<SwipeFreeze.Tag> tags = new ArrayList<>(SwipeFreeze.allTags(this));
-        // 即停Lite 对系统应用不生效：只在即停的标签勾选里隐藏「系统应用」，
-        // 划卡/锁屏/后台与强冻结那套的系统应用标签保持不变。
+        // 即停Lite 对系统应用不生效：只在即停的分组勾选里隐藏「系统应用」，
+        // 划卡/锁屏/后台与强冻结那套的系统应用分组保持不变。
         if (mode == TAG_MODE_TOMB) {
             for (int i = tags.size() - 1; i >= 0; i--) {
                 if (TAB_SYSTEM.equals(tags.get(i).id)) {
@@ -22972,7 +23077,7 @@ public class FreezeListActivity extends BaseActivity {
                     SwipeFreeze.setSelectedTags(this, checkedIds);
                 }
                 SwipeFreeze.syncAsync(this);
-                // 标签勾选同时影响专属 Shizuku（划卡/锁屏/后台定时共用这份标签）
+                // 分组勾选同时影响专属 Shizuku（划卡/锁屏/后台定时共用这份分组）
                 ShizukuLite.syncAsync(this);
             });
             tagList.addView(tagBox);
@@ -23004,7 +23109,7 @@ public class FreezeListActivity extends BaseActivity {
                     ? lockTagSummaryText()
                     : mode == TAG_MODE_BG ? bgTagSummaryText()
                     : mode == TAG_MODE_TOMB ? tombTagSummaryText() : tagSummaryText());
-            // 即停标签改动后立刻重刷列表：v2 标识要按新勾选的标签命中即时更新，
+            // 即停分组改动后立刻重刷列表：v2 标识要按新勾选的分组命中即时更新，
             // 不能等下次进前台才纠正（半屏面板与主列表是两个实例，各自都要刷新）。
             if (mode == TAG_MODE_TOMB) {
                 reload();
@@ -23243,10 +23348,10 @@ public class FreezeListActivity extends BaseActivity {
                     okSetValue(v, hideToasts, null);
                 });
 
-        // 底部按钮仅冻/解当前列表：标签栏可见时长按标签就能切换，设置里不显示；
-        // 勾选「隐藏标签页文字」收起标签行、或没有可见标签时才露出，并随勾选实时变化
+        // 底部按钮仅冻/解当前列表：分组栏可见时长按分组就能切换，设置里不显示；
+        // 勾选「隐藏分组页文字」收起分组行、或没有可见分组时才露出，并随勾选实时变化
         LinearLayout tabOnlyRow = okRow(R.drawable.ic_qp_crosshair,
-                batchTabOnlyLabel(), "标签栏可见时长按标签也能切换",
+                batchTabOnlyLabel(), "分组栏可见时长按分组也能切换",
                 batchCurrentTabOnly ? "已开启" : "已关闭",
                 batchCurrentTabOnly ? getColor(R.color.blue) : null, v -> {
                     batchCurrentTabOnly = !batchCurrentTabOnly;
@@ -23281,9 +23386,9 @@ public class FreezeListActivity extends BaseActivity {
                     }
                 });
 
-        // 底部已解冻最近任务浮条：显示最近打开且仍未冻结的应用，上滑图标即可冻结
+        // 底部悬浮已解冻应用：展开显示全部已解冻应用（最近打开排前），上滑图标即可冻结
         LinearLayout unfrozenRecentsRow = okRow(R.drawable.ic_qp_recents,
-                "悬浮显示已解冻应用", "底部显示最近打开且已解冻的应用，上滑图标可冻结",
+                "悬浮显示已解冻应用", "底部显示全部已解冻的应用（最近打开排前），上滑图标可冻结",
                 showUnfrozenRecents ? "已开启" : "已关闭",
                 showUnfrozenRecents ? getColor(R.color.blue) : null, v -> {
                     showUnfrozenRecents = !showUnfrozenRecents;
@@ -23309,8 +23414,8 @@ public class FreezeListActivity extends BaseActivity {
 
         boolean longPressRevealOn = prefs().getBoolean(KEY_LONG_PRESS_REVEAL_HIDDEN_TABS, false);
         LinearLayout longPressRevealRow = okRow(R.drawable.ic_qp_letter_a_off,
-                "长按非目标签页临时显示隐藏页",
-                "长按其它标签页时临时显示被隐藏的标签页，退出重进继续隐藏",
+                "长按其它分组临时显示隐藏分组",
+                "长按其它分组时临时显示被隐藏的分组，退出重进继续隐藏",
                 longPressRevealOn ? "已开启" : "已关闭",
                 longPressRevealOn ? getColor(R.color.blue) : null, v -> {
                     boolean to = !prefs().getBoolean(KEY_LONG_PRESS_REVEAL_HIDDEN_TABS, false);
@@ -23483,21 +23588,21 @@ public class FreezeListActivity extends BaseActivity {
 
         refreshFabLabels.run();
 
-        // 标签：隐藏任一标签（数据保留）、新建/改名/删除自定义标签
+        // 分组：隐藏任一分组（数据保留）、新建/改名/删除自定义分组
         TextView tabTitle = new TextView(this);
-        tabTitle.setText("标签设定");
+        tabTitle.setText("分组设定");
         tabTitle.setTextSize(12);
         tabTitle.setTextColor(getColor(R.color.text_primary));
         tabTitle.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 2));
 
-        // 「隐藏标签页文字」已移到「界面调节」，改名「列表标签栏：显示/隐藏」（2026-12-21）；
+        // 「隐藏分组页文字」已移到「界面调节」，改名「列表分组栏：显示/隐藏」（2026-12-21）；
         // 行本身在下面「界面调节」组里创建（settingsHideTabRowBox 指向那里）
 
         LinearLayout tabList = new LinearLayout(this);
         tabList.setOrientation(LinearLayout.VERTICAL);
 
         TextView newTab = new TextView(this);
-        newTab.setText("＋ 新建标签");
+        newTab.setText("＋ 新建分组");
         newTab.setTextSize(11);
         newTab.setTextColor(getColor(R.color.blue));
         newTab.setPadding(0, Ui.dp(this, 8), 0, 0);
@@ -23516,7 +23621,7 @@ public class FreezeListActivity extends BaseActivity {
                 final TextView tabName = new TextView(this);
                 tabName.setText(tabDisplayName(t.name));
                 tabName.setTextSize(12);
-                // 「标签设定」下面这一排标签名统一用灰色小字（2026-12-13 19:18 用户口径），
+                // 「分组设定」下面这一排分组名统一用灰色小字（2026-12-13 19:18 用户口径），
                 // 与上面的栏目标题区分开；星标 / 眼睛 / 垃圾桶这些入口图标各自保留状态色
                 tabName.setTextColor(getColor(R.color.text_secondary));
                 tabName.setSingleLine(true);
@@ -23526,25 +23631,25 @@ public class FreezeListActivity extends BaseActivity {
                 // 显示/隐藏用眼睛图标：可见=两段开口弧 eye，隐藏=带斜杠 eye（与用户指定造型一致）
                 final ImageButton visBtn = settingsRowIconBtn(
                         t.visible ? R.drawable.ic_tag_eye : R.drawable.ic_qp_eye_off,
-                        t.visible ? "隐藏标签" : "显示标签");
+                        t.visible ? "隐藏分组" : "显示分组");
                 // 状态色口径：可见蓝（固定强调色）、隐藏灰（壁纸下随其它图标一起适配）
                 visBtn.setImageTintList(ColorStateList.valueOf(
                         getColor(t.visible ? R.color.blue : R.color.text_secondary)));
                 Runnable toggleVisible = () -> {
                     boolean on = !t.visible;
                     if (!on && visibleTabCount() == 1) {
-                        // 至少留一个可见标签，否则标签栏会整条空掉
-                        toast("至少保留一个标签");
+                        // 至少留一个可见分组，否则分组栏会整条空掉
+                        toast("至少保留一个分组");
                         return;
                     }
                     t.visible = on;
                     visBtn.setImageResource(on ? R.drawable.ic_tag_eye : R.drawable.ic_qp_eye_off);
                     visBtn.setImageTintList(ColorStateList.valueOf(
                             getColor(on ? R.color.blue : R.color.text_secondary)));
-                    visBtn.setContentDescription(on ? "隐藏标签" : "显示标签");
+                    visBtn.setContentDescription(on ? "隐藏分组" : "显示分组");
                     Tab curTab = findTab(currentTabId);
                     if (curTab == null || !curTab.visible) {
-                        // 当前标签不可见了：刚打开的就切过去，否则落到第一个可见标签
+                        // 当前分组不可见了：刚打开的就切过去，否则落到第一个可见分组
                         currentTabId = on ? t.id : firstVisibleTabId();
                         rememberCurrentTab(currentTabId);
                     }
@@ -23557,12 +23662,12 @@ public class FreezeListActivity extends BaseActivity {
                 // 眼睛图标紧贴星标左边
                 row.addView(visBtn);
                 tabName.setOnClickListener(v -> toggleVisible.run());
-                // 默认标签只在入口按钮上体现状态，标签条本身不加任何标记；
-                // 与长按标签菜单一致：只认显式设过的默认，不拿回落值判断
+                // 默认分组只在入口按钮上体现状态，分组条本身不加任何标记；
+                // 与长按分组菜单一致：只认显式设过的默认，不拿回落值判断
                 final boolean isDefault = t.id.equals(prefs().getString(KEY_DEFAULT_TAB, null));
-                // 删除（红色垃圾桶）放在星标左边，只有自定义标签有
+                // 删除（红色垃圾桶）放在星标左边，只有自定义分组有
                 if (t.custom) {
-                    ImageButton del = settingsRowIconBtn(R.drawable.ic_action_delete, "删除标签");
+                    ImageButton del = settingsRowIconBtn(R.drawable.ic_action_delete, "删除分组");
                     del.setImageTintList(ColorStateList.valueOf(0xFFE5484D));
                     del.setOnClickListener(v -> confirmDeleteTab(t, refreshTabSettings[0]));
                     row.addView(del);
@@ -23570,34 +23675,34 @@ public class FreezeListActivity extends BaseActivity {
                 // 默认星标：实心=当前默认，空心=未设默认；点一下切换默认
                 ImageButton def = settingsRowIconBtn(
                         isDefault ? R.drawable.ic_star_filled : R.drawable.ic_star_outline,
-                        isDefault ? "取消默认标签" : "设为默认标签");
+                        isDefault ? "取消默认分组" : "设为默认分组");
                 def.setImageTintList(ColorStateList.valueOf(
                         getColor(isDefault ? R.color.star_default : R.color.text_secondary)));
                 if (!t.visible) {
-                    // 隐藏的标签不能当默认，入口保持可读但不可点
+                    // 隐藏的分组不能当默认，入口保持可读但不可点
                     def.setAlpha(0.4f);
                 } else {
                     def.setOnClickListener(v -> {
-                        // 与长按标签菜单同一判断：只认显式设过的默认
+                        // 与长按分组菜单同一判断：只认显式设过的默认
                         if (t.id.equals(prefs().getString(KEY_DEFAULT_TAB, null))) {
                             prefs().edit().remove(KEY_DEFAULT_TAB)
                                     .putString(KEY_CURRENT_TAB, currentTabId).apply();
-                            toast("已取消默认标签，下次进入退出时标签");
+                            toast("已取消默认分组，下次进入退出时分组");
                         } else {
                             prefs().edit().putString(KEY_DEFAULT_TAB, t.id).apply();
-                            toast("「" + t.name + "」已设为默认标签");
+                            toast("「" + t.name + "」已设为默认分组");
                         }
                         refreshTabSettings[0].run();
                     });
                 }
                 row.addView(def);
                 // 顺序按「默认星标、重命名、排序」：重命名放在星标右侧、排序左侧；
-                // 内置标签也能改名（只改显示名，不影响它承载用户/系统应用的性质）；删除仍只限自定义标签
-                ImageButton rename = settingsRowIconBtn(R.drawable.ic_action_edit, "重命名标签");
+                // 内置分组也能改名（只改显示名，不影响它承载用户/系统应用的性质）；删除仍只限自定义分组
+                ImageButton rename = settingsRowIconBtn(R.drawable.ic_action_edit, "重命名分组");
                 rename.setOnClickListener(v -> showTabNameDialog(t, refreshTabSettings[0]));
                 row.addView(rename);
                 // 排序：长按后直接在当前页面上下拖动，松手即生效，不弹窗口
-                ImageButton sortBtn = settingsRowIconBtn(R.drawable.ic_drag_handle, "标签排序");
+                ImageButton sortBtn = settingsRowIconBtn(R.drawable.ic_drag_handle, "分组排序");
                 // 视觉仍是 16dp、间距不变，只把按住的触摸区四周放大 10dp，方便长按起拖
                 row.post(() -> {
                     Rect touch = new Rect(
@@ -23631,7 +23736,7 @@ public class FreezeListActivity extends BaseActivity {
                     row.setElevation(Ui.dp(this, 6));
                     row.setBackground(dragBg);
                     sortBtn.setImageTintList(sortTintActive);
-                    // 忽略系统「触感反馈」开关：排序触发必须有这一下震动（与标签滑动同口径）
+                    // 忽略系统「触感反馈」开关：排序触发必须有这一下震动（与分组滑动同口径）
                     row.performHapticFeedback(
                             android.view.HapticFeedbackConstants.LONG_PRESS,
                             android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
@@ -23749,9 +23854,9 @@ public class FreezeListActivity extends BaseActivity {
         final LinearLayout personalBody = new LinearLayout(this);
         personalBody.setOrientation(LinearLayout.VERTICAL);
         // 全屏/半屏共性行（2026-12-21 起默认形态→执行模式、美化同步→主题界面、
-        // 应用名称与隐藏标签文字→界面调节）：
+        // 应用名称与隐藏分组文字→界面调节）：
         // 去掉 toast → 一键压制后退出 → 隐藏最近任务卡片 →（半屏）隐藏半屏的状态栏
-        // → 悬浮显示已解冻应用 → 最近打开应用 → 底部按钮仅压/解当前标签页；
+        // → 悬浮显示已解冻应用 → 最近打开应用 → 底部按钮仅压/解当前分组页；
         // 半屏在最后另有一行：半屏高度小白条调节
         personalBody.addView(tipRow);
         personalBody.addView(dismissRow);
@@ -23777,7 +23882,7 @@ public class FreezeListActivity extends BaseActivity {
         box.addView(personalHead);
         box.addView(personalBody);
         // Root极速特权：只在授权方式选了 Root（极速）时显示，位置在 LSPosed特权 上面。
-        // 内容与 LSPosed特权里的划卡/锁屏/回后台冻结共用同一份 SwipeFreeze 开关与标签配置，
+        // 内容与 LSPosed特权里的划卡/锁屏/回后台冻结共用同一份 SwipeFreeze 开关与分组配置，
         // 由后台 root 守护进程执行，凚不在后台也能生效。
         LinearLayout rfBody = new LinearLayout(this);
         rfBody.setOrientation(LinearLayout.VERTICAL);
@@ -23975,7 +24080,7 @@ public class FreezeListActivity extends BaseActivity {
                 }
             });
         });
-                // 标签：标题右侧箭头负责折叠；展开分组时弹一次说明提醒（不再提醒 / 确认 / 返回），
+                // 分组：标题右侧箭头负责折叠；展开分组时弹一次说明提醒（不再提醒 / 确认 / 返回），
         // 原来的「查看说明」后缀与长按看说明已去掉
         final LinearLayout tabBody = new LinearLayout(this);
         tabBody.setOrientation(LinearLayout.VERTICAL);
@@ -23983,7 +24088,7 @@ public class FreezeListActivity extends BaseActivity {
         tabBody.addView(newTab);
         final LinearLayout tabHead = collapsibleHead(tabTitle, tabBody,
                 KEY_SETTINGS_TAB_COLLAPSED, this::showTabExpandHint, null,
-                R.drawable.ic_action_tag, "标签页与应用的归类");
+                R.drawable.ic_action_tag, "分组与应用的归类");
         box.addView(tabHead);
         box.addView(tabBody);
         // 按钮大小/偏移收进这一层，标题右侧箭头负责折叠
@@ -24055,7 +24160,7 @@ public class FreezeListActivity extends BaseActivity {
         fabAlphaSection = fabAlphaRow;
         fabBody.addView(fabAlphaRow);
         // 手势功能：说明已改为开启「长按列表空白处手势」时弹窗；下面是长按空白后上滑
-        // （半屏进全屏）/ 下滑（全屏回半屏）的触发距离滑块，实时生效；整块最后插到「标签」上面
+        // （半屏进全屏）/ 下滑（全屏回半屏）的触发距离滑块，实时生效；整块最后插到「分组」上面
 
         // 手势滑块与边缘设置收进这一层，标题右侧箭头负责折叠
         final LinearLayout gestureBody = new LinearLayout(this);
@@ -24620,7 +24725,7 @@ public class FreezeListActivity extends BaseActivity {
                                 }
                             }, null);
                 }));
-        // 按标签定时：与「功能模式 / 当前方式 / 当前权限」同一套 okRow 样式（图标+标题+副标题+
+        // 按分组定时：与「功能模式 / 当前方式 / 当前权限」同一套 okRow 样式（图标+标题+副标题+
 // 右侧状态字+箭头）。Dhizuku / 无权限时整行不显示；通道判定在后台线程做。
         layoutPlanRow = makePlanTaskRow(false);
         planStateView = (TextView) okFindByTag(layoutPlanRow, "ok_val");
@@ -24709,7 +24814,7 @@ public class FreezeListActivity extends BaseActivity {
             layoutPairEntry = null;
         }
 
-        // 手势触发距离整栏放在「标签（查看说明）」上面（tabTitle 已包进 tabHead，按整块定位）
+        // 手势触发距离整栏放在「分组（查看说明）」上面（tabTitle 已包进 tabHead，按整块定位）
         // 设备上没检测到 LSPosed 框架就整组不显示（只留手势等功能）；
         // 挂载统一放到「隐藏应用列表」之后（构建顺序即显示顺序）
         // 专属shizuku：凚已拿到 Shizuku 授权且 Shizuku 服务在运行时才显示
@@ -24808,7 +24913,7 @@ public class FreezeListActivity extends BaseActivity {
         themeModeRow.setOnClickListener(v -> showThemeModePicker());
         addSubRowArrow(themeModeRow);
         // 美化同步（2026-12-21 从个性设置「全局美化同步」移来，改名「美化同步：全局/独立」）：
-        // 全局 = 壁纸 / 列表图标 / 界面透明度 / 底部冻结按钮 / 标签栏 / 列表应用名在半屏、全屏之间同步；
+        // 全局 = 壁纸 / 列表图标 / 界面透明度 / 底部冻结按钮 / 分组栏 / 列表应用名在半屏、全屏之间同步；
         // 独立 = 各存各的。开启时仍先弹一次说明卡片（不再提醒 / 确认 / 返回），确认才生效。
         final TextView[] globalSyncStateRef = new TextView[1];
         LinearLayout globalSyncRow = subLinkRow("美化同步",
@@ -25490,9 +25595,9 @@ public class FreezeListActivity extends BaseActivity {
             }
         }
 
-        // 整块插到「标签设定（查看说明）」下面：就在列表图标调整之前
+        // 整块插到「分组设定（查看说明）」下面：就在列表图标调整之前
         box.addView(wps, Math.max(0, box.indexOfChild(ias)));
-        // 标签设定整块挪到「自定义壁纸」上面（手势、LSPosed 等仍在它上面）
+        // 分组设定整块挪到「自定义壁纸」上面（手势、LSPosed 等仍在它上面）
         box.removeView(tabHead);
         box.removeView(tabBody);
         int wpsIdx = box.indexOfChild(wps);
@@ -25867,16 +25972,16 @@ public class FreezeListActivity extends BaseActivity {
         opacityRows.put("dock_alpha", new View[]{dockAlphaLabel, dockAlphaBar});
         dockAlphaLabelView = dockAlphaLabel;
         dockAlphaBarView = dockAlphaBar;
-        // 列表标签栏 / 列表应用名（2026-12-21 从个性设置移来；用户随后纠正：挂到「列表图标」组，
+        // 列表分组栏 / 列表应用名（2026-12-21 从个性设置移来；用户随后纠正：挂到「列表图标」组，
 // 排在「每行图标个数」下面、「图标大小」上面）：显示 / 隐藏。只收起/显示对应视图，列表与手势不受影响；
         // 状态字直接写「显示」「隐藏」。
         final TextView[] tabBarStateRef = new TextView[1];
-        LinearLayout tabBarRow = subLinkRow("列表标签栏", hideTabRow ? "隐藏" : "显示", tabBarStateRef);
+        LinearLayout tabBarRow = subLinkRow("列表分组栏", hideTabRow ? "隐藏" : "显示", tabBarStateRef);
         final TextView tabBarState = tabBarStateRef[0];
         // 点进去单选（显示 / 隐藏），和主题模式同一套单选弹窗
-        tabBarRow.setOnClickListener(v -> showRadioChoiceDialog("列表标签栏",
+        tabBarRow.setOnClickListener(v -> showRadioChoiceDialog("列表分组栏",
                 new String[]{"显示", "隐藏"},
-                new String[]{"在列表顶部显示标签栏", "隐藏列表顶部的标签栏"},
+                new String[]{"在列表顶部显示分组栏", "隐藏列表顶部的分组栏"},
                 hideTabRow ? 1 : 0, (d, which) -> {
                     d.dismiss();
                     boolean to = which == 1;
@@ -25894,7 +25999,7 @@ public class FreezeListActivity extends BaseActivity {
         addSubRowArrow(tabBarRow);
         okRowSpacing98Arrow(tabBarRow);
         settingsHideTabRowBox = tabBarRow;
-        // 2026-12-21 用户要求：列表标签栏 / 列表应用名 排在「每行图标个数」下面、「图标大小」上面
+        // 2026-12-21 用户要求：列表分组栏 / 列表应用名 排在「每行图标个数」下面、「图标大小」上面
         int iconInsert = iconBody.indexOfChild(colsEntry) + 1;
         iconBody.addView(tabBarRow, iconInsert);
         final TextView[] appNameStateRef = new TextView[1];
@@ -25967,7 +26072,7 @@ public class FreezeListActivity extends BaseActivity {
         // 备份 / 恢复不要行尾 ›（2026-12-13 21:59 用户口径）：不标记 ok_row_arrow，
         // 走普通 ok_row，okDotRowsIn 会把箭头删掉
         LinearLayout backupEntry = okRow(R.drawable.ic_action_folder, "备份",
-                "名单、标签与设置导出", null, null, null);
+                "名单、分组与设置导出", null, null, null);
         okRowSpacing98(backupEntry);
 
         LinearLayout restoreEntry = okRow(R.drawable.ic_pick_done, "恢复",
@@ -25980,7 +26085,7 @@ public class FreezeListActivity extends BaseActivity {
         backupBody.addView(restoreEntry);
         box.addView(collapsibleHead(backupTitle, backupBody,
                 KEY_SETTINGS_BACKUP_COLLAPSED, null, null, R.drawable.ic_action_folder,
-                "名单、标签与设置导出导入"));
+                "名单、分组与设置导出导入"));
         box.addView(backupBody);
 
         // 其他：关于凚、更新日志、开源项目、致谢名单、赞赏开发者
@@ -26665,7 +26770,7 @@ public class FreezeListActivity extends BaseActivity {
         shrinkCheckBox(cb);
     }
 
-    /** 单个勾选框的缩小处理；标签列表这种动态重建的勾选框也要单独调用，避免删标签后恢复成大方块。 */
+    /** 单个勾选框的缩小处理；分组列表这种动态重建的勾选框也要单独调用，避免删分组后恢复成大方块。 */
     private void shrinkCheckBox(CheckBox cb) {
         Drawable d = cb.getButtonDrawable();
         // 字体滑块会反复重算：先拆回原始图案，否则会一层套一层、尺寸越算越旧
@@ -27218,7 +27323,7 @@ public class FreezeListActivity extends BaseActivity {
         int lock = parseIntOr(kv.get("lock"), 0);
         int bg = parseIntOr(kv.get("bg"), 0);
         addCheckRow(col, swipe > 0 ? CHECK_OK : CHECK_WARN, "划卡压制名单", "已同步 " + swipe + " 个",
-                swipe > 0 ? "" : "当前没有匹配划卡标签的冻结应用");
+                swipe > 0 ? "" : "当前没有匹配划卡分组的冻结应用");
         addCheckRow(col, CHECK_OK, "锁屏压制名单", "已同步 " + lock + " 个", "");
         addCheckRow(col, CHECK_OK, "后台定时名单", "已同步 " + bg + " 个", "");
 
@@ -28911,7 +29016,7 @@ public class FreezeListActivity extends BaseActivity {
             case "select":
                 return "多选";
             case "tab_settings":
-                return "标签设定";
+                return "分组设定";
             case "theme_icon":
                 // 快面板里点它就是选「原生图标 / 系统默认」，文案不再带「点击刷新」的说明
                 return "列表应用图标";
@@ -30227,22 +30332,22 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
-    /** 设置页「标签设定」每行右侧的小图标按钮：默认星标 / 重命名 / 排序共用同一套尺寸与配色。 */
+    /** 设置页「分组设定」每行右侧的小图标按钮：默认星标 / 重命名 / 排序共用同一套尺寸与配色。 */
     private ImageButton settingsRowIconBtn(int drawable, String desc) {
         ImageButton btn = new ImageButton(this);
         btn.setImageResource(drawable);
         btn.setImageTintList(ColorStateList.valueOf(getColor(R.color.text_secondary)));
         btn.setBackground(null);
         btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        // 标签设定这一排图标与左侧「用户应用」的 12sp 文字同高（16dp）、间距贴紧
+        // 分组设定这一排图标与左侧「用户应用」的 12sp 文字同高（16dp）、间距贴紧
         btn.setPadding(0, 0, 0, 0);
         btn.setContentDescription(desc);
         LinearLayout.LayoutParams lp =
                 new LinearLayout.LayoutParams(Ui.dp(this, 16), Ui.dp(this, 16));
-        // 四个图标之间留一点间距，离左边的标签文字也留 10dp
+        // 四个图标之间留一点间距，离左边的分组文字也留 10dp
         // 间距别太大，但要保证长按排序手柄时不容易误触到重命名
         lp.setMarginStart(Ui.dp(this, 10));
-        // 与左边的标签文字同一水平中线对齐
+        // 与左边的分组文字同一水平中线对齐
         lp.gravity = Gravity.CENTER_VERTICAL;
         btn.setLayoutParams(lp);
         return btn;
@@ -30981,7 +31086,7 @@ public class FreezeListActivity extends BaseActivity {
                     ColorStateList.valueOf(getColor(R.color.text_secondary));
             final ColorStateList handleTintActive =
                     ColorStateList.valueOf(getColor(R.color.blue));
-            // 拖起反馈：整行浮起 + 手柄变蓝 + 震动（与设置页标签排序同一套手感）
+            // 拖起反馈：整行浮起 + 手柄变蓝 + 震动（与设置页分组排序同一套手感）
             final Runnable[] armDrag = new Runnable[1];
             armDrag[0] = () -> {
                 if (dragging[0]) {
@@ -34467,9 +34572,9 @@ public class FreezeListActivity extends BaseActivity {
                 + "· 使用声明：凚不收集任何数据，仅在点击检查更新时访问 GitHub，其余时间离线运行，项目已开源；\n"
                 + "【基本操作】\n"
                 + "· 执行模式：极客/普通、冻结/暂停、授权模式的切换；\n"
-                + "· 标签即分组：可新建、重命名、隐藏、排序；长按列表顶部标签可重命名、排序；\n"
-                + "· 默认页：每次打开显示的标签；未设时显示上次标签；\n"
-                + "· 手势功能：长按底栏空白处打开快面板，长按空白处滑动可左右切换标签、上滑进全屏、下滑回半屏；\n"
+                + "· 分组：可新建、重命名、隐藏、排序；长按列表顶部分组可重命名、排序；\n"
+                + "· 默认页：每次打开显示的分组；未设时显示上次分组；\n"
+                + "· 手势功能：长按底栏空白处打开快面板，长按空白处滑动可左右切换分组、上滑进全屏、下滑回半屏；\n"
                 + "· 半屏调节：开启后拖动顶部小白条调整高度；\n"
                 + "· 底部按钮：点击按当前列表冻结、暂停或隐藏，长按弹出解冻选项；默认仅处理当前列表，关闭后处理全部；\n"
                 + "· 两种形态：半屏与全屏列表，随时切换；\n"
@@ -35705,7 +35810,7 @@ public class FreezeListActivity extends BaseActivity {
         StringBuilder sb = new StringBuilder();
         sb.append("凚版本: ").append(aboutVersionText()).append('\n');
         sb.append("偏好文件: ").append(PREFS).append(".xml\n");
-        sb.append("说明: 名单/标签/白名单/关联等只记数量；其余字符串里的包名替换为短哈希。\n");
+        sb.append("说明: 名单/分组/白名单/关联等只记数量；其余字符串里的包名替换为短哈希。\n");
         sb.append("不收集: 账号、IMEI、手机号、完整应用名单原文、通讯录权限。\n\n");
         Map<String, ?> all = prefs().getAll();
         List<String> keys = new ArrayList<>(all.keySet());
@@ -36295,10 +36400,10 @@ public class FreezeListActivity extends BaseActivity {
                 sb.append("lock_enabled(锁屏冻结)=").append(o.optBoolean("lock_enabled")).append('\n');
                 sb.append("lock_delay(锁屏延时秒)=").append(o.optInt("lock_delay")).append('\n');
                 sb.append("packages=").append(pk == null ? 0 : pk.length()).append(" 个\n");
-                sb.append("tags=").append(tags == null ? 0 : tags.length()).append(" 个应用有标签\n");
-                sb.append("selected(划卡标签)=")
+                sb.append("tags=").append(tags == null ? 0 : tags.length()).append(" 个应用有分组\n");
+                sb.append("selected(划卡分组)=")
                         .append(sel == null ? "未设置（全选）" : sel.length() + " 个").append('\n');
-                sb.append("lock_tags(锁屏标签)=")
+                sb.append("lock_tags(锁屏分组)=")
                         .append(lockTags == null ? "未设置（全选）" : lockTags.length() + " 个").append('\n');
                 sb.append("silent_open(静默打开置灰图标)=").append(o.optBoolean("silent_open"))
                         .append("，suspend(保留桌面图标)=").append(o.optBoolean("suspend")).append('\n');
@@ -38375,7 +38480,7 @@ public class FreezeListActivity extends BaseActivity {
     private static final int RESTORE_PAIRS = 16;
     /** 只恢复隐藏应用：隐藏模式开关 + hide_keys 账本，并尽力补回系统隐藏位。 */
     private static final int RESTORE_HIDDEN = 32;
-    /** 只恢复自动化特权：划卡/锁屏/回后台冻结开关、标签、延时 + RootFlash 三个开关。 */
+    /** 只恢复自动化特权：划卡/锁屏/回后台冻结开关、分组、延时 + RootFlash 三个开关。 */
     private static final int RESTORE_AUTOMATION = 64;
     /** 只恢复快捷方式配置：快捷方式列表、自身快捷、磁贴、快捷目标与自定义 Shell 指令。 */
     private static final int RESTORE_QUICKLAUNCH = 128;
@@ -39267,7 +39372,7 @@ public class FreezeListActivity extends BaseActivity {
         });
         content.addView(onlySettings);
         LinearLayout onlyList = optionRowCompact("只恢复冻结列表",
-                listCount + " 个应用（含顺序与标签归属），覆盖当前名单，设置不动");
+                listCount + " 个应用（含顺序与分组归属），覆盖当前名单，设置不动");
         onlyList.setOnClickListener(v -> {
             dismiss(ref);
             applyRestore(data, RESTORE_FREEZE);
@@ -39299,7 +39404,7 @@ public class FreezeListActivity extends BaseActivity {
         content.addView(onlyHidden, topMargin(6));
         LinearLayout onlyAuto = optionRowCompact("只恢复自动化特权",
                 autoCount == 0 ? "这份备份里没有自动化特权记录"
-                        : autoCount + " 项（划卡/锁屏/回后台冻结开关、标签、延时与 RootFlash 三个开关）");
+                        : autoCount + " 项（划卡/锁屏/回后台冻结开关、分组、延时与 RootFlash 三个开关）");
         onlyAuto.setOnClickListener(v -> {
             dismiss(ref);
             applyRestore(data, RESTORE_AUTOMATION);
@@ -39688,7 +39793,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             root.put("settings", settings);
 
-            // 自动化特权：开关 + 标签 + 延时单独成段，恢复时可单独勾选
+            // 自动化特权：开关 + 分组 + 延时单独成段，恢复时可单独勾选
             JSONObject autoItems = new JSONObject();
             Map<String, ?> all = prefs().getAll();
             int autoN = 0;
@@ -41544,7 +41649,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             batchProgressText = count.getText().toString();
         }
-        IO.execute(() -> {
+        com.jin.freeze.JinApp.BATCH.execute(() -> {
             // 冻结保护：一键冻结同样整批过滤（充电中 / 有通知，不补冻）
             final ProtectSkip skipped = freeze ? filterProtected(targets) : new ProtectSkip();
             // 先处理「打开过、临时取消隐藏」的项：一键冻结时恢复隐藏，而不是冻结
@@ -41603,7 +41708,6 @@ public class FreezeListActivity extends BaseActivity {
             }
             final boolean dhizuku = dhizukuOnly;
             // 只开一次 su、一条脚本跑完全部包；处理完统一回读一次状态
-            long startedAt = System.currentTimeMillis();
             Map<String, String> outputs = new HashMap<>();
             Set<String> blocked = new HashSet<>();
             // 主用户走一次性批量脚本；分身逐个带 --user 执行，没有 suspend 降级通道
@@ -41640,26 +41744,6 @@ public class FreezeListActivity extends BaseActivity {
                                 blocked.add(key);
                             }
                         }
-                        // 停用命令可能「返回成功但实际没生效」（系统应用 / 核心组件常见：
-                        // pm 不报错，真值里仍是未停用）。这类也必须降级走一次 suspend，
-                        // 否则底部一键冻结会报「停用未生效，可能被系统限制」，
-                        // 而长按单冻能成（它直接走暂停通道）。2026-12-13 22:43 用户实测：
-                        // 「系统质量监测」长按→暂停成功，一键冻结失败。
-                        Set<String> disabledTruth = disabledPackages();
-                        if (!dhizuku) {
-                            for (String key : disableKeys) {
-                                if (blocked.contains(key)) {
-                                    continue;
-                                }
-                                String name = packagePart(key);
-                                boolean reallyDisabled =
-                                        disabledTruth != null && disabledTruth.contains(name);
-                                // 真值读不到时不赌，按输出判断；读到了且确实没停用 → 降级
-                                if (disabledTruth != null && !reallyDisabled) {
-                                    blocked.add(key);
-                                }
-                            }
-                        }
                         if (!blocked.isEmpty() && !dhizuku) {
                             Map<String, String> suspendOut = execSuspendBatch(new ArrayList<>(blocked));
                             for (String key : blocked) {
@@ -41682,7 +41766,6 @@ public class FreezeListActivity extends BaseActivity {
                                             : com.jin.freeze.core.FreezeStyle.FREEZE);
                         }
                     }
-                    com.jin.freeze.core.SwipeFreeze.syncAsync(this);
                 } else if (dhizuku) {
                     // Dhizuku-only 解冻：整批一次 DPM 恢复（与 Hail 一致），不再逐包 binder
                     List<String> names = new ArrayList<>();
@@ -41778,7 +41861,6 @@ public class FreezeListActivity extends BaseActivity {
                 }
             }
             if (freeze) {
-                boolean cloneStyleChanged = false;
                 for (Item it : targets) {
                     if (it.userId == 0) continue;
                     if (clonePauseKeys.contains(it.pkg) || clonePausedDone.contains(it.pkg)) {
@@ -41786,16 +41868,11 @@ public class FreezeListActivity extends BaseActivity {
                         com.jin.freeze.core.FreezeStyle.set(this,
                                 it.pkg,
                                 com.jin.freeze.core.FreezeStyle.PAUSE);
-                        cloneStyleChanged = true;
                     } else if (cloneDisableKeys.contains(it.pkg)) {
                         com.jin.freeze.core.FreezeStyle.set(this,
                                 it.pkg,
                                 com.jin.freeze.core.FreezeStyle.FREEZE);
-                        cloneStyleChanged = true;
                     }
-                }
-                if (cloneStyleChanged) {
-                    com.jin.freeze.core.SwipeFreeze.syncAsync(this);
                 }
             }
             // 解冻时主用户的暂停多是 CLI（suspender=com.android.shell）建的，pm unsuspend 不生效；
@@ -41874,6 +41951,7 @@ public class FreezeListActivity extends BaseActivity {
                 SuspendSupport.replace(this, next);
             }
             int okCount = 0;
+            List<String> statKeys = new ArrayList<>();
             List<String> fails = new ArrayList<>();
             List<Item> failedItems = new ArrayList<>();
             Set<String> stillDisabled = new HashSet<>();
@@ -41905,14 +41983,8 @@ public class FreezeListActivity extends BaseActivity {
                 }
                 if (ok) {
                     okCount++;
-                    try {
-                        String statKey = it.userId == 0 ? packagePart(it.pkg)
-                                : packagePart(it.pkg) + "@" + it.userId;
-                        com.jin.freeze.core.StatsStore.record(this, statKey,
-                                freeze ? "freeze" : "unfreeze",
-                                freeze ? "manual-freeze" : "manual-unfreeze", "app");
-                    } catch (Throwable ignored) {
-                    }
+                    statKeys.add(it.userId == 0 ? packagePart(it.pkg)
+                            : packagePart(it.pkg) + "@" + it.userId);
                 } else {
                     // 批量失败清单只列应用名 + 短原因，不贴 pm 栈；
                     // 已降级仍失败的给「两条通道都被拒」那句，不再回放 disable 的原始报错
@@ -42060,7 +42132,29 @@ public class FreezeListActivity extends BaseActivity {
                     recordUnfrozenRecents(targets);
                 }
                 // 执行完按系统真值重新读；自定义顺序保持不变，只更新灰度
-                reload();
+                // 冻结收尾不触发更新压制巡检；解冻需要同步快照，仍允许巡检。
+                reload(!freeze);
+                if (freeze) {
+                    // 按 295 的收尾顺序：刷新先落地，同步/中继/Root 守护配置交给刷新之后的 IO 任务，不在真值回读时抢 su
+                    final android.content.Context appCtx = getApplicationContext();
+                    com.jin.freeze.JinApp.IO.execute(() ->
+                            com.jin.freeze.core.SwipeFreeze.syncAsync(appCtx));
+                }
+                if (!statKeys.isEmpty()) {
+                    // 统计写盘移出批量收尾热路径，排在本次 reload 之后异步写
+                    final java.util.List<String> keys = new java.util.ArrayList<>(statKeys);
+                    final android.content.Context appCtx = getApplicationContext();
+                    com.jin.freeze.JinApp.IO.execute(() -> {
+                        for (String key : keys) {
+                            try {
+                                com.jin.freeze.core.StatsStore.record(appCtx, key,
+                                        freeze ? "freeze" : "unfreeze",
+                                        freeze ? "manual-freeze" : "manual-unfreeze", "app");
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+                }
             });
         });
     }
@@ -43015,7 +43109,7 @@ public class FreezeListActivity extends BaseActivity {
                     sb.append(tag.name);
                 }
             }
-            tgt = "按标签(" + (sb.length() == 0 ? "无" : sb.toString()) + ")";
+            tgt = "按分组(" + (sb.length() == 0 ? "无" : sb.toString()) + ")";
         } else {
             tgt = "按应用(" + (p.apps == null ? 0 : p.apps.size()) + "个)";
         }
@@ -43029,7 +43123,7 @@ public class FreezeListActivity extends BaseActivity {
                 + (p.enabled ? "" : "（已停用）");
     }
 
-    /** 按标签定时配置：选择标签 / 定时模式 / 定时时间，三行都在同一个弹窗界面里。 */
+    /** 按分组定时配置：选择分组 / 定时模式 / 定时时间，三行都在同一个弹窗界面里。 */
     private void showTagScheduleDialog() {
         planCfgNewRecord = false;
         planCfgEditPrefix = null;
@@ -43043,7 +43137,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     private void showTagScheduleDialog(boolean keepDraft, final android.app.Dialog replace) {
-        // 读取已有配置（两条：冻结 + 解冻，按标签）
+        // 读取已有配置（两条：冻结 + 解冻，按分组）
         if (!keepDraft) {
             planCfgEnabled = false;
             planCfgNote = "";
@@ -43182,7 +43276,7 @@ public class FreezeListActivity extends BaseActivity {
         final LinearLayout[] rows = new LinearLayout[4];
         final Runnable[] refreshHolder = new Runnable[1];
         final android.app.Dialog[] dlgHolder = new android.app.Dialog[1];
-        rows[0] = okRow(R.drawable.ic_action_tag, "选择标签", null,
+        rows[0] = okRow(R.drawable.ic_action_tag, "选择分组", null,
                 "未选择", null, v -> {
                     // 共用一个弹窗，直接切内容，不关窗不闪烁
                     pickPlanCfgTags(refreshHolder[0], () -> showTagScheduleDialog(true));
@@ -43280,7 +43374,7 @@ public class FreezeListActivity extends BaseActivity {
                 return;
             }
             if (planCfgTags.isEmpty()) {
-                toast("请先选择标签");
+                toast("请先选择分组");
                 return;
             }
             if (planCfgRepeat == null || planCfgRepeat.isEmpty()) {
@@ -43331,7 +43425,7 @@ public class FreezeListActivity extends BaseActivity {
                     next.add(p);
                 }
             } else {
-                // 新增记录：保留全部已有记录（含标签计划），只把新记录追加进列表
+                // 新增记录：保留全部已有记录（含分组计划），只把新记录追加进列表
                 next.addAll(oldAll);
             }
             String pid = newPlanId();
@@ -43800,7 +43894,7 @@ public class FreezeListActivity extends BaseActivity {
 
     private String planRecordTagsText(com.jin.freeze.core.PlanStore.Plan p) {
         if (p == null || p.tags == null || p.tags.isEmpty()) {
-            return "未设定标签";
+            return "未设定分组";
         }
         StringBuilder sb = new StringBuilder();
         for (com.jin.freeze.core.SwipeFreeze.Tag t :
@@ -43812,7 +43906,7 @@ public class FreezeListActivity extends BaseActivity {
                 sb.append(t.name);
             }
         }
-        return sb.length() == 0 ? "未设定标签" : sb.toString();
+        return sb.length() == 0 ? "未设定分组" : sb.toString();
     }
 
     private String planRecordSummary(com.jin.freeze.core.PlanStore.Plan[] pair) {
@@ -43876,12 +43970,12 @@ public class FreezeListActivity extends BaseActivity {
         return "冻结 " + f + " · 解冻 " + u;
     }
 
-    /** 选择标签：沿用 LSPosed「按标签」那套小弹窗（标题 + 小字说明 + 复选框列表 + 确认）。 */
+    /** 选择分组：沿用 LSPosed「按分组」那套小弹窗（标题 + 小字说明 + 复选框列表 + 确认）。 */
     private void pickPlanCfgTags(final Runnable refresh, final Runnable onClosed) {
         final java.util.List<com.jin.freeze.core.SwipeFreeze.Tag> tags =
                 com.jin.freeze.core.SwipeFreeze.allTags(this);
         if (tags.isEmpty()) {
-            toast("还没有标签，先在设置里给应用打标签");
+            toast("还没有分组，先在设置里给应用打分组");
             return;
         }
         LinearLayout root = new LinearLayout(this);
@@ -43889,12 +43983,12 @@ public class FreezeListActivity extends BaseActivity {
         int padH = Ui.dp(this, 16);
         root.setPadding(padH, Ui.dp(this, 6), padH, Ui.dp(this, 2));
 
-        TextView heading = Ui.text(this, "选择标签", 15, Ui.TEXT_PRIMARY, true);
+        TextView heading = Ui.text(this, "选择分组", 15, Ui.TEXT_PRIMARY, true);
         root.addView(heading, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView hint = new TextView(this);
-        hint.setText("所选标签的应用到点冻结 / 解冻");
+        hint.setText("所选分组的应用到点冻结 / 解冻");
         hint.setTextSize(10);
         hint.setTextColor(getColor(R.color.text_secondary));
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
@@ -43953,7 +44047,7 @@ public class FreezeListActivity extends BaseActivity {
         };
     }
 
-    /** 选择标签/定时模式弹窗底部按钮：与滚轮时间弹窗的「返回 / 确定」同尺寸同字号。 */
+    /** 选择分组/定时模式弹窗底部按钮：与滚轮时间弹窗的「返回 / 确定」同尺寸同字号。 */
     private void addPlanDialogFooter(LinearLayout root, final Runnable onBack, final Runnable onOk) {
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
@@ -43993,7 +44087,7 @@ public class FreezeListActivity extends BaseActivity {
         root.addView(footer, flp);
     }
 
-    /** 定时模式：与「选择标签」同款小弹窗和字号，宽度与主弹窗一致。 */
+    /** 定时模式：与「选择分组」同款小弹窗和字号，宽度与主弹窗一致。 */
     private void pickPlanCfgMode(final Runnable refresh, final Runnable onClosed) {
         final String[] items = {"每天", "工作日（周一至周五）", "周末（周六、周日）", "仅一次"};
         int cur = 0;
@@ -44176,7 +44270,7 @@ public class FreezeListActivity extends BaseActivity {
             items[i] = planTitle(plans.get(i));
         }
         AlertDialog d = new AlertDialog.Builder(this)
-                .setTitle("按标签定时")
+                .setTitle("按分组定时")
                 .setItems(items, (dlg, which) -> {
                     if (which >= 0 && which < plans.size()) {
                         showPlanItemMenu(plans.get(which));
@@ -44256,7 +44350,7 @@ public class FreezeListActivity extends BaseActivity {
                     planDraft.action = which == 0
                             ? com.jin.freeze.core.PlanStore.ACTION_FREEZE
                             : com.jin.freeze.core.PlanStore.ACTION_UNFREEZE;
-                    // 按标签定时：跳过目标类型选择，直接选标签
+                    // 按分组定时：跳过目标类型选择，直接选分组
                     planDraft.target = com.jin.freeze.core.PlanStore.TARGET_TAGS;
                     planDraft.apps = new ArrayList<>();
                     askPlanTags();
@@ -44268,7 +44362,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     private void askPlanTarget() {
-        String[] items = {"按应用选择", "按标签选择"};
+        String[] items = {"按应用选择", "按分组选择"};
         int cur = planDraft.byTags() ? 1 : 0;
         AlertDialog d = new AlertDialog.Builder(this)
                 .setTitle("计划目标")
@@ -44297,7 +44391,7 @@ public class FreezeListActivity extends BaseActivity {
         final java.util.List<com.jin.freeze.core.SwipeFreeze.Tag> tags =
                 com.jin.freeze.core.SwipeFreeze.allTags(this);
         if (tags.isEmpty()) {
-            toast("还没有标签，先在设置里给应用打标签");
+            toast("还没有分组，先在设置里给应用打分组");
             return;
         }
         final String[] names = new String[tags.size()];
@@ -44307,7 +44401,7 @@ public class FreezeListActivity extends BaseActivity {
             checked[i] = planDraft.tags != null && planDraft.tags.contains(tags.get(i).id);
         }
         AlertDialog d = new AlertDialog.Builder(this)
-                .setTitle("选择标签（至少一个）")
+                .setTitle("选择分组（至少一个）")
                 .setMultiChoiceItems(names, checked, (dlg, which, isChecked) -> checked[which] = isChecked)
                 .setPositiveButton("确定", (dlg, w) -> {
                     ArrayList<String> picked = new ArrayList<>();
@@ -44317,7 +44411,7 @@ public class FreezeListActivity extends BaseActivity {
                         }
                     }
                     if (picked.isEmpty()) {
-                        toast("至少选一个标签");
+                        toast("至少选一个分组");
                         askPlanTags();
                         return;
                     }
@@ -44435,7 +44529,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         if (planDraft.byTags()) {
             if (planDraft.tags == null || planDraft.tags.isEmpty()) {
-                toast("至少选一个标签");
+                toast("至少选一个分组");
                 return;
             }
         } else if (planDraft.apps == null || planDraft.apps.isEmpty()) {

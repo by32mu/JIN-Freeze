@@ -43,7 +43,7 @@ public final class AppActionSheet {
 
         void removeAndUnfreeze();
 
-        /** 是否显示「更改标签页」：选择应用页不需要这个入口。 */
+        /** 是否显示「更改分组页」：选择应用页不需要这个入口。 */
         default boolean tagMoveEnabled() {
             return true;
         }
@@ -497,7 +497,7 @@ public final class AppActionSheet {
         });
 
         // 顺序（按用户要求）：运行 → 冻结 → 暂停 → 添加白名单 → 隐藏
-        //                → 多选 → 更改标签页 → 移动图标 → 从列表移除 → 应用管理（第二排最后一格）
+        //                → 多选 → 更改分组页 → 移动图标 → 从列表移除 → 应用管理（第二排最后一格）
         addItem(c, rowBox, sheet, R.drawable.ic_action_run, "启动", actions::run, fg, iconFg);
         boolean hidden = actions.hidden();
         boolean suspended = actions.suspended();
@@ -546,7 +546,7 @@ public final class AppActionSheet {
         // 隐藏与冻结/解冻相互独立：开了隐藏模式，或当前就是隐藏态时，额外给一行；
         // 普通模式整行不给（已隐藏的保持隐藏，但不能从这里取消）
         if (actions.allowHideAction() && (actions.hideMode() || hidden)) {
-            // 与标签设定的显示/隐藏眼睛同款：隐藏带斜杠、取消隐藏为两段开口弧
+            // 与分组设定的显示/隐藏眼睛同款：隐藏带斜杠、取消隐藏为两段开口弧
             addItem(c, rowBox, sheet,
                     hidden ? R.drawable.ic_tag_eye : R.drawable.ic_qp_eye_off,
                     hidden ? "取消隐藏" : "隐藏", actions::toggleHide, fg, iconFg);
@@ -567,11 +567,11 @@ public final class AppActionSheet {
             addItem(c, rowBox, sheet, R.drawable.ic_multi_select, "多选",
                     actions::startMultiSelect, fg, iconFg);
         }
-        // 更改标签页：紧跟「多选」下方
+        // 更改分组页：紧跟「多选」下方
         if (actions.tagMoveEnabled()) {
-            addItem(c, rowBox, sheet, R.drawable.ic_action_tag, "更改标签页", actions::moveTab, fg, iconFg);
+            addItem(c, rowBox, sheet, R.drawable.ic_action_tag, "更改分组", actions::moveTab, fg, iconFg);
         }
-        // 移动图标：紧跟在「更改标签页」下方
+        // 移动图标：紧跟在「更改分组页」下方
         if (actions.moveIconEnabled()) {
             addItem(c, rowBox, sheet, R.drawable.ic_move_arrows, "移动图标",
                     actions::startMoveMode, fg, iconFg);
@@ -709,7 +709,7 @@ public final class AppActionSheet {
 
     /**
      * @param showLayoutToggle 标题栏是否给宫格/列表切换按钮；「应用管理」二级面板不需要
-     * @param cols 宫格列数；长按图标、长按标签页、选择应用页统一一行 5 个（行距/间距共用同一套公式）
+     * @param cols 宫格列数；长按图标、长按分组页、选择应用页统一一行 5 个（行距/间距共用同一套公式）
      * @param onBack 非空时标题栏加返回箭头，返回键也回上一级
      * @param bottomDp 卡片下沿离屏幕底边的距离，口径同 {@link #show} 那一版
      */
@@ -732,7 +732,7 @@ public final class AppActionSheet {
 
     /**
      * 带标题栏右上角动作图标的文字菜单：动作按钮排在宫格/列表切换按钮左边，按传入顺序从左到右。
-     * 长按标签页菜单用：新建标签、重命名 → 列表和宫格。
+     * 长按分组页菜单用：新建分组、重命名 → 列表和宫格。
      */
     public static void showTextMenu(Context c, String title, int wallpaperMode,
                                     int bgAlphaPct, java.util.List<TextItem> items,
@@ -855,7 +855,7 @@ public final class AppActionSheet {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(Ui.dp(c, 15), Ui.dp(c, 12), Ui.dp(c, 15), Ui.dp(c, 8));
         TextView headName = Ui.text(c, title, 14, fg, true);
-        // 标题统一加重（长按图标 / 长按标签 / 应用管理三处同一字重）
+        // 标题统一加重（长按图标 / 长按分组 / 应用管理三处同一字重）
         heavyTitle(headName);
         headName.setSingleLine(true);
         headName.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1291,7 +1291,7 @@ public final class AppActionSheet {
         lp.leftMargin = leftMargin;
         tile.setLayoutParams(lp);
 
-        // 长按标签菜单的「默认标签」：宫格只留一行大标题，去掉下面那行「设为默认」小字。
+        // 长按分组菜单的「默认分组」：宫格只留一行大标题，去掉下面那行「设为默认」小字。
         // 列表模式仍是「已开启 / 未开启」；宫格按同一状态显示蓝色「当前默认」（文字+图标都蓝）
         // 或正常色「设为默认」（文字+图标都是正常色）
         String tileText = text;
@@ -1305,7 +1305,7 @@ public final class AppActionSheet {
             // Ui.BLUE / TEXT_PRIMARY 是主题占位标记（alpha 只有 0x01），Ui.text 内部会 resolve，
             // 但 ImageView 的 tint 不会——直接喂进去图标会变成全透明「不见了」
             // 「设为默认」星标走调用方传入的 iconTint（默认态 star_default 黄 / 非默认次要色），
-            // 与设置页「标签设定」那枚同款同色，不再统一染成蓝色
+            // 与设置页「分组设定」那枚同款同色，不再统一染成蓝色
             tileIconFg = iconTint != 0 ? iconTint
                     : (on ? Ui.resolve(c, Ui.BLUE) : Ui.resolve(c, fg));
             tileTrail = null;

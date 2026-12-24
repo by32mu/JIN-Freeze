@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 「凚自身快捷方式」的本地台账：一个动作（冻结 / 解冻 / 隐藏开关 / 白名单开关）+ 勾选的标签。
+ * 「凚自身快捷方式」的本地台账：一个动作（冻结 / 解冻 / 隐藏开关 / 白名单开关）+ 勾选的分组。
  *
  * <p>与应用页面级快捷方式（{@link ShortcutStore}）分开存：那套记的是 pkg/cls，
  * 点开要拉起别的应用；这套点开是对名单整批动手，没有目标应用，硬塞进同一个
@@ -25,9 +25,9 @@ import java.util.Set;
  */
 public final class SelfShortcutStore {
 
-    /** 一键冻结（按标签）。 */
+    /** 一键冻结（按分组）。 */
     public static final String ACT_FREEZE = "freeze";
-    /** 一键解冻（按标签）。 */
+    /** 一键解冻（按分组）。 */
     public static final String ACT_UNFREEZE = "unfreeze";
     /** 开启隐藏应用。 */
     public static final String ACT_HIDE_ON = "hide_on";
@@ -56,7 +56,7 @@ public final class SelfShortcutStore {
         public final String id;
         /** 动作，取 {@link #ACT_FREEZE} 等常量。 */
         public final String action;
-        /** 勾选的标签 id；空集 = 名单里全部应用（与桌面「一键冻结」一致）。 */
+        /** 勾选的分组 id；空集 = 名单里全部应用（与桌面「一键冻结」一致）。 */
         public final Set<String> tags;
         public final String name;
         /** 自定义图标在私有目录里的路径，空 = 用内置雪花 / 解冻图标。 */
@@ -73,17 +73,17 @@ public final class SelfShortcutStore {
             this.createdAt = createdAt;
         }
 
-        /** 这个动作是否按标签执行（冻结 / 解冻才看标签，开关与锁屏都是全局的）。 */
+        /** 这个动作是否按分组执行（冻结 / 解冻才看分组，开关与锁屏都是全局的）。 */
         public boolean usesTags() {
             return SelfShortcutStore.usesTags(action);
         }
     }
 
-    /** 只有冻结 / 解冻看标签；隐藏、白名单、锁屏都是整机动作。 */
-    /** 八个动作都能勾标签（2026-12-13 用户口径）：冻结/解冻按标签筛应用，
-     *  隐藏/白名单按标签只处理这些应用，两个锁屏走整批时同样按标签筛。 */
+    /** 只有冻结 / 解冻看分组；隐藏、白名单、锁屏都是整机动作。 */
+    /** 八个动作都能勾分组（2026-12-13 用户口径）：冻结/解冻按分组筛应用，
+     *  隐藏/白名单按分组只处理这些应用，两个锁屏走整批时同样按分组筛。 */
     public static boolean usesTags(String action) {
-        // 两个悬浮列表入口都是全局入口，没有「按标签打开」的含义；其余动作仍按用户口径都可勾标签。
+        // 两个悬浮列表入口都是全局入口，没有「按分组打开」的含义；其余动作仍按用户口径都可勾分组。
         return !ACT_OPEN_PANEL.equals(action) && !ACT_OPEN_PANEL_OVERLAY.equals(action);
     }
 
@@ -234,14 +234,14 @@ public final class SelfShortcutStore {
     }
 
     /**
-     * 生成一个合法的 shortcutId：只能含字母数字下划线，同一「动作 + 标签组合」要稳定，
+     * 生成一个合法的 shortcutId：只能含字母数字下划线，同一「动作 + 分组组合」要稳定，
      * 这样重复创建时能原地更新桌面图标，而不是多出一个重复的。
      */
     public static String newId(String action, Set<String> tags) {
         List<String> sorted = new ArrayList<>(tags == null ? new HashSet<String>() : tags);
         Collections.sort(sorted);
         StringBuilder sb = new StringBuilder(String.join("_", sorted));
-        // 简单稳定哈希：避免标签 id 里的中文/符号带进 shortcutId
+        // 简单稳定哈希：避免分组 id 里的中文/符号带进 shortcutId
         int h = 0;
         for (int i = 0; i < sb.length(); i++) {
             h = h * 31 + sb.charAt(i);
@@ -251,7 +251,7 @@ public final class SelfShortcutStore {
         return "jin_self_" + act + "_" + suffix;
     }
 
-    /** 标签集合的可读描述（用于列表副标题）：空集 = 全部应用。 */
+    /** 分组集合的可读描述（用于列表副标题）：空集 = 全部应用。 */
     public static String tagsText(Context c, Set<String> tags) {
         if (tags == null || tags.isEmpty()) {
             return "全部应用";
@@ -264,8 +264,8 @@ public final class SelfShortcutStore {
             }
         }
         if (names.isEmpty()) {
-            // 标签被删掉后只剩残留 id：至少说清楚有几个，不让副标题变空白
-            return tags.size() + " 个已删除的标签";
+            // 分组被删掉后只剩残留 id：至少说清楚有几个，不让副标题变空白
+            return tags.size() + " 个已删除的分组";
         }
         return String.join("、", names) + (names.size() < tags.size() ? " 等" : "");
     }
@@ -279,7 +279,7 @@ public final class SelfShortcutStore {
         return out;
     }
 
-    /** 排序后的标签数组（写 Intent extra 用，保证同一个组合得到同一个 id）。 */
+    /** 排序后的分组数组（写 Intent extra 用，保证同一个组合得到同一个 id）。 */
     public static ArrayList<String> sortedList(Set<String> tags) {
         ArrayList<String> out = new ArrayList<>(tags == null ? new HashSet<String>() : tags);
         Collections.sort(out);
@@ -313,7 +313,7 @@ public final class SelfShortcutStore {
     }
 
     /**
-     * 一个动作对应的快捷方式 Intent —— <b>只带 action（+ 标签）的隐式 Intent</b>。
+     * 一个动作对应的快捷方式 Intent —— <b>只带 action（+ 分组）的隐式 Intent</b>。
      *
      * <p>与 Hail 的 {@code HShortcuts} 一模一样：{@code Intent(ACTION_XXX)}，没有 component、
      * 没有 package、没有 addFlags。一旦带上 component（哪怕只是 {@code new Intent(ctx, 壳类)}），

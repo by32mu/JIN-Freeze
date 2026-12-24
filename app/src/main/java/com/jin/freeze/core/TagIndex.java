@@ -17,17 +17,17 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 标签索引：把「标签」还原成「名单里的哪些实例键」。
+ * 分组索引：把「分组」还原成「名单里的哪些实例键」。
  *
- * <p>标签、应用归属、名单三份数据都躺在 {@code freeze_list} 偏好里（与列表页同源）：
+ * <p>分组、应用归属、名单三份数据都躺在 {@code freeze_list} 偏好里（与列表页同源）：
  * <ul>
- *   <li>{@code tabs}：标签定义（id / name / visible / custom）</li>
- *   <li>{@code app_tabs}：应用 → 标签 id 数组（没有归属时按 FLAG_SYSTEM 落回内置标签）</li>
+ *   <li>{@code tabs}：分组定义（id / name / visible / custom）</li>
+ *   <li>{@code app_tabs}：应用 → 分组 id 数组（没有归属时按 FLAG_SYSTEM 落回内置分组）</li>
  *   <li>{@code pkgs}：名单实例键（主用户 {@code com.xxx}、分身 {@code com.xxx@999}）</li>
  * </ul>
  *
  * <p>这套映射与 {@link SwipeFreeze#buildConfig(Context)} 给 hook 的那份完全同构，
- * 免得「划卡冻结按标签」与「快捷方式按标签」挑出两批不同的应用。
+ * 免得「划卡冻结按分组」与「快捷方式按分组」挑出两批不同的应用。
  */
 public final class TagIndex {
 
@@ -38,7 +38,7 @@ public final class TagIndex {
     private static final String TAB_USER = "user";
     private static final String TAB_SYSTEM = "system";
 
-    /** 一个标签（id + 显示名）。 */
+    /** 一个分组（id + 显示名）。 */
     public static final class Tag {
         public final String id;
         public final String name;
@@ -56,7 +56,7 @@ public final class TagIndex {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    /** 全部标签，内置「用户应用 / 系统应用」一定在且排最前。 */
+    /** 全部分组，内置「用户应用 / 系统应用」一定在且排最前。 */
     public static List<Tag> tabs(Context c) {
         List<Tag> out = new ArrayList<>();
         String raw = prefs(c).getString(KEY_TABS, "");
@@ -96,7 +96,7 @@ public final class TagIndex {
         return false;
     }
 
-    /** 应用 → 标签数组（兼容旧版本存的单个字符串）。 */
+    /** 应用 → 分组数组（兼容旧版本存的单个字符串）。 */
     private static Map<String, Set<String>> appTabMap(Context c) {
         Map<String, Set<String>> map = new LinkedHashMap<>();
         String raw = prefs(c).getString(KEY_APP_TABS, "");
@@ -140,9 +140,9 @@ public final class TagIndex {
     }
 
     /**
-     * 勾选的标签 → 名单里的实例键集合。
+     * 勾选的分组 → 名单里的实例键集合。
      *
-     * <p>{@code tagIds} 为空表示「不挑标签」，调用方自己决定是全部还是拒绝；
+     * <p>{@code tagIds} 为空表示「不挑分组」，调用方自己决定是全部还是拒绝；
      * 这里按「空 = 全部名单」处理，与桌面自带的「一键冻结」同一口径。
      *
      * <p>白名单照旧剔除：白名单是「任何冻结通道都不冻」的红线，快捷方式也不例外。
@@ -210,7 +210,7 @@ public final class TagIndex {
         return at > 0 ? key.substring(0, at) : key;
     }
 
-    /** 包是否系统应用（列表里「落回内置标签」用的同一个判据）。 */
+    /** 包是否系统应用（列表里「落回内置分组」用的同一个判据）。 */
     static boolean isSystemApp(Context c, String pkg) {
         try {
             ApplicationInfo ai = c.getPackageManager()

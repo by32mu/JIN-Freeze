@@ -81,13 +81,12 @@
          卡片上会直接透出下面那层冻结列表 —— 用户 2026-12-11 报的「认证时回到最近任务
          卡片能看见列表」就是它。这里只把 windowIsTranslucent 关掉，其余与入口壳一致。 -->
 
-    <!-- 半屏面板：透明窗口，让桌面透出来 -->
+    <!-- 半屏面板：透明窗口，让桌面透出来（与 IceBox 主界面主题一致，不关系统启动预览） -->
     <style name="Theme.Jin.Panel" parent="Theme.Jin">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">false</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:windowDisablePreview">true</item>
         <!-- 半屏面板由桌面图标拉起会新建 task，A12+ 会为它建 Splash 起始窗口；
              不声明 windowSplashScreenBackground 时底色回落到 Material 的白色 colorBackground -->
         <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
@@ -117,13 +116,14 @@
     <!-- 全屏列表：透明窗口，让「全屏背景」滑块能把整页压到半透明并叠加窗口模糊（默认 100% 实心时观感不变） -->
     <style name="Theme.Jin.Full" parent="Theme.Jin">
         <item name="android:windowIsTranslucent">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
+        <!-- 启动窗口用和主界面相近的深色渐变兜底：小米等机型可立即显示点击反馈，
+             vivo 没有旧快照时也不会露出一块纯黑圆角卡片。进页面后 onCreate 会换回透明底。 -->
+        <item name="android:windowBackground">@drawable/bg_jin_startup</item>
         <item name="android:colorBackground">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">false</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:windowDisablePreview">true</item>
         <!-- 同上：全屏形态也由入口壳拉起，Splash 底色压透明 -->
-        <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">@color/startup_top</item>
         <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
         <item name="android:windowContentOverlay">@null</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 定时时间：滚动选择时/分的滚轮时间选择卡片（与按标签定时主弹窗同款圆角/宽度） -->
+<!-- 定时时间：滚动选择时/分的滚轮时间选择卡片（与按分组定时主弹窗同款圆角/宽度） -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"

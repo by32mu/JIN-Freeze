@@ -9,7 +9,11 @@ public class RefreezeJobService extends JobService {
     public boolean onStartJob(JobParameters params) {
         new Thread(() -> {
             try {
-                PackageUpdateReceiver.refreezeAllUpdated(getApplicationContext());
+                android.content.Context app = getApplicationContext();
+                if (PackageUpdateReceiver.isEnabled(app)) {
+                    PackageUpdateReceiver.refreezeAllUpdated(app);
+                    PackageUpdateReceiver.markChecked(app);
+                }
             } catch (Throwable ignored) {
             } finally {
                 jobFinished(params, false);

@@ -123,7 +123,7 @@ public final class RootFastLite {
             Set<String> whitelist = white == null ? new HashSet<>() : new HashSet<>(white);
             whitelist.add(app.getPackageName());
             Set<String> hidden = HideSupport.hiddenIntentKeys(app);
-            // 划卡 / 锁屏 / 回后台冻结：与 LSPosed 同一份开关和标签配置，
+            // 划卡 / 锁屏 / 回后台冻结：与 LSPosed 同一份开关和分组配置，
             // 由 root 守护进程独立监听任务栈/屏幕状态执行，凚不在后台也能生效
             Set<String> swipe = SwipeFreeze.packagesForTags(app, SwipeFreeze.selectedTags(app));
             Set<String> lock = SwipeFreeze.packagesForTags(app, SwipeFreeze.lockSelectedTags(app));

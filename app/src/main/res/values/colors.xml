@@ -8,6 +8,9 @@
     <color name="blue_dark">#2F5AD8</color>
     <color name="blue_light">#5B8DEF</color>
     <color name="page_bg">#F4F6FA</color>
+    <!-- 主界面启动预览兜底渐变（浅色） -->
+    <color name="startup_top">#F4F6FA</color>
+    <color name="startup_bottom">#E9EEF7</color>
     <color name="card_bg">#FFFFFF</color>
     <!-- 选择应用 / 批量多选时的卡片选中底色：浅色浅蓝，深色走 values-night 的深蓝灰 -->
     <color name="card_selected_bg">#E3EDFF</color>
@@ -35,10 +38,10 @@
     <color name="accent_surface_stroke">#647A99</color>
     <color name="accent_surface_stroke_soft">#CDD7E5</color>
     <color name="sel_fill">#2E647A99</color>
-    <!-- 全屏标签页选中态：低饱和浅蓝底 + 深蓝字，替代原来扎眼的高饱和蓝胶囊 -->
+    <!-- 全屏分组页选中态：低饱和浅蓝底 + 深蓝字，替代原来扎眼的高饱和蓝胶囊 -->
     <color name="tab_selected_bg">#DEE8FB</color>
     <color name="tab_selected_text">#2F5AD8</color>
-    <!-- 标签设定里的默认星标：浅色用琥珀金 -->
+    <!-- 分组设定里的默认星标：浅色用琥珀金 -->
     <color name="star_default">#FFB300</color>
     <!-- 底部冻结悬浮按钮的雪花线条：浅色 #7C9CF5，深色走 values-night 的 #6D93F8 -->
     <color name="fab_snowflake">#7C9CF5</color>

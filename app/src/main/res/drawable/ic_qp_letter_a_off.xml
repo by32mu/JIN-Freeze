@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 隐藏标签文字：字母 A（与「显示应用名称」同一枚，代表那排文字）加一道 45° 斜杠 = 划掉。
+<!-- 隐藏分组文字：字母 A（与「显示应用名称」同一枚，代表那排文字）加一道 45° 斜杠 = 划掉。
      用 A 而不是三条横线：18dp 下三条细横线会糊成一条灰带，字母 A 的三笔反而更挺。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"

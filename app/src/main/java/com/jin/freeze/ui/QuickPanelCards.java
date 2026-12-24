@@ -814,7 +814,7 @@ public final class QuickPanelCards {
         return out;
     }
 
-    /** 电量行：左标签、右数值，和其他卡一样 10sp/9sp，但不带应用图标。 */
+    /** 电量行：左分组、右数值，和其他卡一样 10sp/9sp，但不带应用图标。 */
     private static View batteryRowView(Context c, Row row) {
         LinearLayout r = new LinearLayout(c);
         r.setOrientation(LinearLayout.HORIZONTAL);

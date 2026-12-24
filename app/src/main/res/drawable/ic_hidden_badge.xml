@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 隐藏应用标识：深灰圆底 + 白色「开口弧眼睛斜杠」，贴图标右下角。
-     符号与标签设定里的隐藏标识 ic_qp_eye_off 同款：上下两段开口弧 + 斜杠，无瞳孔。
+     符号与分组设定里的隐藏标识 ic_qp_eye_off 同款：上下两段开口弧 + 斜杠，无瞳孔。
      颜色沿用原隐藏角标：深灰圆底 #5E6672、白色线条；斜杠先压深灰粗线留切口，再叠白线。
      整体保持原 scale 0.877，与白名单盾牌同一圆径占比。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"

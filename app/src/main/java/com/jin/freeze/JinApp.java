@@ -42,6 +42,41 @@ public class JinApp extends Application {
         return t;
     });
 
+    /** 底部一键冻结/解冻专用：不排在列表刷新、图标加载、快照扫描后面。 */
+    public static final ExecutorService BATCH = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "jin-batch");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** 应用更新后的已压制快照同步：独立于列表/冻结队列，避免每次 reload 都堵住按钮。 */
+    public static final ExecutorService SNAPSHOT = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "jin-snapshot");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** 进程启动后的维护性后台任务（快捷方式迁移、旧暂停修复、应用更新注册等）。 */
+    public static final ExecutorService INIT = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "jin-init");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** 系统启动预览缓存清理：单独队列，不占用底部冻结或列表刷新线程。 */
+    public static final ExecutorService PREVIEW = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "jin-preview");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** 名单/开关下发配置到 hook/守护的同步：写文件/root 命令可能较慢，不阻塞列表刷新与底部按钮。 */
+    public static final ExecutorService SYNC = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "jin-sync");
+        t.setDaemon(true);
+        return t;
+    });
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -68,7 +103,7 @@ public class JinApp extends Application {
         }
         // 以下是 UI / 定时任务 / 快捷方式维护类初始化，QuickLaunchActivity 热路径用不到；
         // 全部并进一次后台初始化，把冷启动点快捷方式的 Application.onCreate 压到最短。
-        IO.execute(() -> {
+        INIT.execute(() -> {
             if (!shizukuHot) {
                 try {
                     rikka.shizuku.ShizukuProvider.requestBinderForNonProviderProcess(this);
@@ -115,7 +150,7 @@ public class JinApp extends Application {
         boolean miuiShortcutNeedsGrant = "xiaomi".equalsIgnoreCase(android.os.Build.MANUFACTURER)
                 && !miuiShortcutAllowed();
         if (miuiShortcutNeedsGrant) {
-            IO.execute(() -> PrivShell.exec("appops set " + getPackageName()
+            INIT.execute(() -> PrivShell.exec("appops set " + getPackageName()
                     + " 10017 allow", 8));
         }
         // 隐私模式：照冰箱做法，锁的生命周期挂在 BaseActivity 的 onResume/onPause（见 AppLock）

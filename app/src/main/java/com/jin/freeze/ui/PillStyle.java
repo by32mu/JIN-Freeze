@@ -7,7 +7,7 @@ import android.graphics.drawable.GradientDrawable;
 import com.jin.freeze.R;
 
 /**
- * 胶囊的统一底色与文字色：与「选择应用」页顶部那排标签胶囊（用户应用 / 系统应用、
+ * 胶囊的统一底色与文字色：与「选择应用」页顶部那排分组胶囊（用户应用 / 系统应用、
  * 全部 / 已冻结 …）同一套口径，别的页面要胶囊就直接取这里，不再各写一份静态 drawable。
  *
  * <p>两档皮肤：
@@ -22,7 +22,7 @@ import com.jin.freeze.R;
  */
 public final class PillStyle {
 
-    /** 胶囊圆角：与「选择应用」的标签胶囊一致（22dp，矮的胶囊会自然收成半圆头）。 */
+    /** 胶囊圆角：与「选择应用」的分组胶囊一致（22dp，矮的胶囊会自然收成半圆头）。 */
     public static final float RADIUS_DP = 22f;
 
     private PillStyle() {
@@ -69,7 +69,7 @@ public final class PillStyle {
             return androidx.core.content.ContextCompat.getDrawable(c,
                     selected ? R.drawable.bg_btn_blue_soft : R.drawable.bg_btn_white);
         }
-        // 深灰与默认深色同款（用户指定）：玻璃家族「页面同色 + 细描边」，不做 Luma 标签特例
+        // 深灰与默认深色同款（用户指定）：玻璃家族「页面同色 + 细描边」，不做 Luma 分组特例
         return glassBg(c, selected, radiusPx, strong);
     }
 

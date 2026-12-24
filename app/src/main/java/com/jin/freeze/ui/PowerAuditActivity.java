@@ -69,7 +69,7 @@ public class PowerAuditActivity extends JinPanelActivity {
     /** Alarm Stats 的包行：{@code u0a336:com.tencent.mm +19s24ms running, 199 wakeups:} */
     private static final Pattern PKG_LINE =
             Pattern.compile("^(u?\\d+(?:a\\d+)?):(\\S+) \\+(.+?) running, (\\d+) wakeups:$");
-    /** 包下面每个闹钟标签的统计行：{@code +15s987ms 153 wakes 153 alarms, last -1m1s728ms:} */
+    /** 包下面每个闹钟分组的统计行：{@code +15s987ms 153 wakes 153 alarms, last -1m1s728ms:} */
     private static final Pattern ALARM_LINE =
             Pattern.compile("^\\+(.+?) (\\d+) wakes (\\d+) alarms, last (.+):$");
     private static final Pattern DUR_TOKEN = Pattern.compile("(\\d+)(ms|us|d|h|m|s)");
@@ -81,7 +81,7 @@ public class PowerAuditActivity extends JinPanelActivity {
     private static final int SORT_LOCK = 2;
     private static final int SORT_CPU = 3;
 
-    /** 范围筛选选项：胶囊点开才出现；「用户」即第三方应用，与标签页的叫法一致。 */
+    /** 范围筛选选项：胶囊点开才出现；「用户」即第三方应用，与分组页的叫法一致。 */
     private static final String[] SCOPE_LABELS = {"全部", "系统", "用户"};
     /** 排序口径选项：被叫醒次数 / 持锁时长 / 累计 CPU 时间（都统计自本次开机）。 */
     private static final String[] SORT_LABELS = {"唤醒", "持锁", "累计CPU"};

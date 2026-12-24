@@ -262,9 +262,9 @@ final class ProcessFreezer {
     private static final long CONFIG_CHECK_MS = 30_000L;
     /** 补冻盘点延时：等开机自启/被系统拉起的进程起来后再冻。 */
     private static final long SWEEP_DELAY_MS = 25_000L;
-    /** 已盘点完成的目标签名（即停方式 + 目标实例集合）。 */
+    /** 已盘点完成的目分组名（即停方式 + 目标实例集合）。 */
     private static String sweptSignature;
-    /** 已排期待执行的目标签名。 */
+    /** 已排期待执行的目分组名。 */
     private static String sweepPendingSignature;
     /** 本次开机的首次盘点是否已完成。 */
     private static boolean bootSweepDone;
@@ -306,7 +306,7 @@ final class ProcessFreezer {
     /**
      * 开机/首次开启即停后的补冻盘点。
      * 即停只在「前台→后台」切换时触发，开机自启或被系统拉起的应用会一直留在后台；
-     * 目标集合（方式/名单/标签）变化后延迟 25 秒，等自启进程起来再主动冻一次。
+     * 目标集合（方式/名单/分组）变化后延迟 25 秒，等自启进程起来再主动冻一次。
      */
     private static void checkTombSweep() {
         String mode = JinHookConfig.tombMode();
@@ -336,7 +336,7 @@ final class ProcessFreezer {
             return;
         }
         if (!unlockSweep && !signature.equals(sweepPendingSignature)) {
-            // 首次开启或名单/标签变化：重新计时，避免盘点时自启进程还没起来
+            // 首次开启或名单/分组变化：重新计时，避免盘点时自启进程还没起来
             sweepPendingSignature = signature;
             GUARD.removeCallbacks(SWEEP);
             GUARD.postDelayed(SWEEP, SWEEP_DELAY_MS);
@@ -372,7 +372,7 @@ final class ProcessFreezer {
         GUARD.postDelayed(SWEEP, SWEEP_DELAY_MS);
     }
 
-    /** 目标签名：方式 + 排序后的实例键，用于判断是否需要重新盘点。 */
+    /** 目分组名：方式 + 排序后的实例键，用于判断是否需要重新盘点。 */
     private static String tombSignature(String mode, List<JinHookConfig.Instance> targets) {
         List<String> keys = new ArrayList<>();
         for (JinHookConfig.Instance instance : targets) {

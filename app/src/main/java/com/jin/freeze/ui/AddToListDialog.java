@@ -16,7 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 「加入冻结列表」的选择卡：只问落在哪个标签，不问使用模式（用户 2026-12-11 口径）。
+ * 「加入冻结列表」的选择卡：只问落在哪个分组，不问使用模式（用户 2026-12-11 口径）。
  *
  * <p>样式走 {@link JinCompactDialog}（与首次安装那三张引导卡同款：窄卡、居中、
  * 右下角蓝色文字按钮），「正在运行」与「耗电审计」共用，避免两处各写一份。
@@ -82,7 +82,7 @@ public final class AddToListDialog {
                 names.add(at, "系统应用");
             }
         }
-        // 已经在某个标签里的应用：默认勾住它上次所在的标签
+        // 已经在某个分组里的应用：默认勾住它上次所在的分组
         String current = null;
         try {
             Object v = new JSONObject(sp.getString("app_tabs", "{}")).opt(pkg);
@@ -131,7 +131,7 @@ public final class AddToListDialog {
         refresh(ids, rows, checks, tab[0]);
 
         JinCompactDialog.show(c, detail, pkg, label, "加入冻结列表",
-                "选一个标签，加入后可在冻结列表里看到它。",
+                "选一个分组，加入后可在冻结列表里看到它。",
                 box,
                 new String[]{"返回", "确定"},
                 new Runnable[]{null, () -> {

@@ -366,8 +366,8 @@ final class JinFreeze {
         if (isFrozenNow(pkg, userId)) {
             return 2;
         }
-        // 即停Lite：未冻结且命中即停名单/标签的应用按所选方式做进程级冻结；
-        // 白名单（不执行即停）与未勾选标签的应用继续走原来的强冻结通道
+        // 即停Lite：未冻结且命中即停名单/分组的应用按所选方式做进程级冻结；
+        // 白名单（不执行即停）与未勾选分组的应用继续走原来的强冻结通道
         String tomb = JinHookConfig.tombMode();
         if (!tomb.isEmpty() && JinHookConfig.tombTarget(pkg, userId)) {
             return ProcessFreezer.freeze(pkg, userId, tomb) ? 1 : 0;

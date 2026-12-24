@@ -742,7 +742,7 @@ public class ApkInstallActivity extends JinPanelActivity {
         r.setPadding(Ui.dp(this, 6), Ui.dp(this, 5), 0, Ui.dp(this, 5));
         TextView l = Ui.text(this, label, 12, Ui.TEXT_SECONDARY, false);
         l.setSingleLine(true);
-        // 标签列收到 96dp（最长的是「支持 XP 版本以上」与「SDK 最小兼容版本」），
+        // 分组列收到 96dp（最长的是「支持 XP 版本以上」与「SDK 最小兼容版本」），
         // 剩下的宽度全给值区，Lib / 路径这类长文本才不会被早早折行
         r.addView(l, new LinearLayout.LayoutParams(Ui.dp(this, 96),
                 ViewGroup.LayoutParams.WRAP_CONTENT));

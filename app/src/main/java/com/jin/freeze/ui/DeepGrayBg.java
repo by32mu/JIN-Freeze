@@ -9,7 +9,7 @@ package com.jin.freeze.ui;
  * <ul>
  *   <li>背景 {@code #121A26} = RGB(18,26,38) —— 整页统一色（用户指定不要上亮下深渐变）。
  *       按浮光影音实拍逐档试色后用户定档此值（#101C2A → #121A26 → #14202E → #111924 → 回 #121A26）。</li>
- *   <li>选择应用页标签框与默认深色同款玻璃样式（用户指定搬默认深色，不做 Luma 标签特例）</li>
+ *   <li>选择应用页分组框与默认深色同款玻璃样式（用户指定搬默认深色，不做 Luma 分组特例）</li>
  *   <li>dock 底 {@code #0A1420}、dock 柔边 {@code #42505F}、accent {@code #B9C2CC}</li>
  * </ul>
  *
@@ -29,7 +29,7 @@ public final class DeepGrayBg {
     private static final int STROKE = 0x6642505F;
     /** 面板 / 按钮高光（Luma accent 半透明）。 */
     private static final int SPECULAR = 0x33B9C2CC;
-    /** 圆形按钮玻璃底（从背景 / 标签框派生的半透明灰）。 */
+    /** 圆形按钮玻璃底（从背景 / 分组框派生的半透明灰）。 */
     private static final int FAB_BG_TOP = 0x2A2A3A4E;
     private static final int FAB_BG_BOTTOM = 0x16142230;
 

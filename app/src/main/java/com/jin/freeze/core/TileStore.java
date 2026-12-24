@@ -25,7 +25,7 @@ public final class TileStore {
 
     /**
      * 「凚自身快捷方式」占槽位时的假包名：那时 cls 存动作名（freeze / hide_on …），
-     * key 存标签表（逗号分隔，空串 = 全部应用），点磁贴由 PageTileService 还原成同一套动作。
+     * key 存分组表（逗号分隔，空串 = 全部应用），点磁贴由 PageTileService 还原成同一套动作。
      */
     public static final String SELF_PKG = "@self";
 

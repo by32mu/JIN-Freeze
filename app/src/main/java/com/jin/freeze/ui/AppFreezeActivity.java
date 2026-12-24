@@ -72,7 +72,7 @@ public class AppFreezeActivity extends BaseActivity {
     /** 选择模式：作为「冻结列表」的选应用页，勾选后回传包名，不执行冻结操作。 */
     public static final String EXTRA_PICK = "pick_mode";
     public static final String EXTRA_PICKED = "picked";
-    /** 选择页默认停在哪个标签：false=用户应用、true=系统应用，跟发起页当前标签一致。 */
+    /** 选择页默认停在哪个分组：false=用户应用、true=系统应用，跟发起页当前分组一致。 */
     public static final String EXTRA_PICK_SYSTEM = "pick_system";
     /** 每行图标数。 */
     private static final int COLUMNS = 4;
@@ -111,7 +111,7 @@ public class AppFreezeActivity extends BaseActivity {
     private final List<App> all = new ArrayList<>();
     private final Map<String, Cell> cells = new HashMap<>();
     private final Set<String> selected = new java.util.LinkedHashSet<>();
-    /** 当前实际显示的列表（已按标签/状态/搜索过滤并排序）：图标只给这些应用解码。 */
+    /** 当前实际显示的列表（已按分组/状态/搜索过滤并排序）：图标只给这些应用解码。 */
     private final List<App> displayed = new ArrayList<>();
     /** 视图复用：同一应用、同一形态（列表/宫格）复用整块视图，搜索和切换筛选不再全量重建。 */
     private final Map<String, View> cellViews = new HashMap<>();
@@ -748,7 +748,7 @@ public class AppFreezeActivity extends BaseActivity {
         return packages;
     }
 
-    /** 指定用户下的系统应用包名：分身里只装着的系统组件也能归到「系统应用」标签。 */
+    /** 指定用户下的系统应用包名：分身里只装着的系统组件也能归到「系统应用」分组。 */
     private Set<String> listSystemPackagesForUser(int userId) {
         Set<String> packages = new HashSet<>();
         PrivShell.Result r = PrivShell.exec("pm list packages -s --user " + userId, 30);
@@ -989,7 +989,7 @@ public class AppFreezeActivity extends BaseActivity {
                         }
                         // 只装在分身/工作空间里的应用：主用户的 PackageManager 查不到详情，
                         // 仍按包名录出来（名称暂用包名），保证能冻结/解冻。
-                        // 系统应用按该用户自己的系统包集合判定，仍归到「系统应用」标签。
+                        // 系统应用按该用户自己的系统包集合判定，仍归到「系统应用」分组。
                         App a = new App();
                         a.label = pkg + cloneTag(userId);
                         a.pkg = pkg;
@@ -1051,7 +1051,7 @@ public class AppFreezeActivity extends BaseActivity {
                         : dhizuku
                         ? "已通过 Dhizuku 执行（仅暂停）：点击图标打开应用，长按冻结/解冻"
                         : "未获得 root、Shizuku 或 Dhizuku 权限：冻结/解冻不可用，请在半屏布局设置里授权");
-                // 选择页：说明文字左缘与标签「全部」的「全」字对齐（胶囊左内边距约 11dp），
+                // 选择页：说明文字左缘与分组「全部」的「全」字对齐（胶囊左内边距约 11dp），
                 // 只在这一页加缩进；主列表仍按 12dp 与其他内容齐左。
                 if (rootStateRow != null) {
                     int hintStart = pickMode ? 23 : 12;
@@ -1222,8 +1222,8 @@ public class AppFreezeActivity extends BaseActivity {
         sysHintRow.setVisibility(filterMode == 2
                 && !prefs().getBoolean(KEY_SYS_HINT_HIDDEN, false)
                 ? View.VISIBLE : View.GONE);
-        // 只切换标签 + 重绘：冻结状态不会因为换标签而变，没必要再跑一次 pm 真值查询
-        //（之前这里每次都 refreshFrozen → 一次 shell 查询 + 二次重绘，切标签明显卡顿）
+        // 只切换分组 + 重绘：冻结状态不会因为换分组而变，没必要再跑一次 pm 真值查询
+        //（之前这里每次都 refreshFrozen → 一次 shell 查询 + 二次重绘，切分组明显卡顿）
         render(search.getText().toString().trim());
     }
 
@@ -1264,7 +1264,7 @@ public class AppFreezeActivity extends BaseActivity {
         }
     }
 
-    /** 标签文字色：全部皮肤统一蓝/白口径（深灰与默认深色同款，用户指定）。 */
+    /** 分组文字色：全部皮肤统一蓝/白口径（深灰与默认深色同款，用户指定）。 */
     private int pillTextColor(boolean selected) {
         return PillStyle.textColor(this, selected);
     }
@@ -1290,7 +1290,7 @@ public class AppFreezeActivity extends BaseActivity {
         return !a.py.isEmpty() && a.py.contains(q);
     }
 
-    /** 搜索、标签（用户/系统）与冻结状态三者取交集；状态一律从 App.frozen 读，不另记一份。 */
+    /** 搜索、分组（用户/系统）与冻结状态三者取交集；状态一律从 App.frozen 读，不另记一份。 */
     private void render(String query) {
         if (grid == null) {
             return;
@@ -1340,7 +1340,7 @@ public class AppFreezeActivity extends BaseActivity {
             if (filterMode == 2 && !a.system) {
                 continue;
             }
-            // 冻结状态筛选与当前标签叠加：全部=当前标签下的全部，不跨标签合并
+            // 冻结状态筛选与当前分组叠加：全部=当前分组下的全部，不跨分组合并
             if (stateFilter == 1 && !a.frozen) {
                 continue;
             }
@@ -1364,13 +1364,13 @@ public class AppFreezeActivity extends BaseActivity {
             } else if (!q.isEmpty()) {
                 grid.addView(emptyText("没有匹配的应用"));
             } else if (stateFilter == 1) {
-                grid.addView(emptyText("当前标签下没有已冻结的应用"));
+                grid.addView(emptyText("当前分组下没有已冻结的应用"));
             } else if (stateFilter == 2) {
-                grid.addView(emptyText("当前标签下没有未冻结的应用"));
+                grid.addView(emptyText("当前分组下没有未冻结的应用"));
             } else if (stateFilter == 3) {
-                grid.addView(emptyText("当前标签下没有已添加的应用"));
+                grid.addView(emptyText("当前分组下没有已添加的应用"));
             } else if (stateFilter == 4) {
-                grid.addView(emptyText("当前标签下没有未添加的应用"));
+                grid.addView(emptyText("当前分组下没有未添加的应用"));
             } else {
                 grid.addView(emptyText(pickMode && filterMode == 1
                         ? "名单里的应用也会显示，长按可移除列表并解冻"
@@ -1383,7 +1383,7 @@ public class AppFreezeActivity extends BaseActivity {
             int cmp = String.CASE_INSENSITIVE_ORDER.compare(x.label, y.label);
             return cmp != 0 ? cmp : String.CASE_INSENSITIVE_ORDER.compare(x.pkg, y.pkg);
         });
-        // 切换标签、切换状态筛选都保留已选应用：不再按当前可见范围收缩 selected，
+        // 切换分组、切换状态筛选都保留已选应用：不再按当前可见范围收缩 selected，
         // 顶部已选图标条始终展示全部勾选项。
         displayed.addAll(shown);
         updateBatchBar();
@@ -2003,8 +2003,8 @@ public class AppFreezeActivity extends BaseActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
-    /** 与「冻结列表」里的移除入口同一语义：先摘名单与标签归属，再解冻；解冻失败单独报错。 */
-    /** 仅从名单移除：不解冻、不卸载；标签归属与自定义顺序里的这一项一并清掉。 */
+    /** 与「冻结列表」里的移除入口同一语义：先摘名单与分组归属，再解冻；解冻失败单独报错。 */
+    /** 仅从名单移除：不解冻、不卸载；分组归属与自定义顺序里的这一项一并清掉。 */
     private void removeOnlyFromList(App a) {
         SharedPreferences fp = listPrefs();
         Set<String> cur = new HashSet<>(fp.getStringSet("pkgs", new HashSet<>()));
@@ -2079,7 +2079,7 @@ public class AppFreezeActivity extends BaseActivity {
         doPickUnfreeze(a, cells.get(instanceKey(a.pkg, a.userId)));
     }
 
-    /** 更改标签页：读取冻结列表的标签配置，写回 app_tabs，与列表页共用同一份数据。 */
+    /** 更改分组页：读取冻结列表的分组配置，写回 app_tabs，与列表页共用同一份数据。 */
     private void moveToTab(App a) {
         SharedPreferences fp = listPrefs();
         List<String> ids = new ArrayList<>();
@@ -2110,8 +2110,8 @@ public class AppFreezeActivity extends BaseActivity {
             names.add("系统应用");
             visibles.add(true);
         } else {
-            // 内置标签必须始终可选：旧数据里只存了自定义标签时，补上「用户应用 / 系统应用」，
-            // 否则非系统应用会被一直挡在系统应用标签之外。
+            // 内置分组必须始终可选：旧数据里只存了自定义分组时，补上「用户应用 / 系统应用」，
+            // 否则非系统应用会被一直挡在系统应用分组之外。
             if (!ids.contains("user")) {
                 ids.add(0, "user");
                 names.add(0, "用户应用");
@@ -2125,7 +2125,7 @@ public class AppFreezeActivity extends BaseActivity {
             }
         }
         final String key = storageKey(a.pkg, a.userId);
-        // 旧数据是单个标签字符串，新数据是数组；一个应用可以同时加入多个标签
+        // 旧数据是单个分组字符串，新数据是数组；一个应用可以同时加入多个分组
         java.util.Set<String> mine = new java.util.LinkedHashSet<>();
         try {
             Object v = new JSONObject(fp.getString("app_tabs", "{}")).opt(key);
@@ -2142,7 +2142,7 @@ public class AppFreezeActivity extends BaseActivity {
             }
         } catch (Exception ignored) {
         }
-        // 没有显式归属时按系统标记落回内置标签，当前项才不会标错
+        // 没有显式归属时按系统标记落回内置分组，当前项才不会标错
         if (mine.isEmpty()) {
             mine.add(a.system ? "system" : "user");
         }
@@ -2152,13 +2152,13 @@ public class AppFreezeActivity extends BaseActivity {
                     mine.contains(ids.get(i))));
         }
         MoveTabDialog.show(this, a.label, a.icon, entries, target -> {
-            // 用户应用不允许进入内置的「系统应用」标签
+            // 用户应用不允许进入内置的「系统应用」分组
             if (!a.system && "system".equals(target.id)) {
-                JinToast.show(this, "用户应用禁止移入系统应用标签");
+                JinToast.show(this, "用户应用禁止移入系统应用分组");
                 return false;
             }
             try {
-                // 移动语义：覆盖原有归属，只留目标标签
+                // 移动语义：覆盖原有归属，只留目标分组
                 JSONObject o = new JSONObject(fp.getString("app_tabs", "{}"));
                 JSONArray arr = new JSONArray();
                 arr.put(target.id);
