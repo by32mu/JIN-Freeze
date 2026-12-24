@@ -909,7 +909,7 @@ public final class SuspendSupport {
         return out;
     }
 
-    private static final int BATCH_MIN = 40;
+    private static final int BATCH_MIN = 24;
 
     private static String truthScript(Collection<String> pkgs) {
         return truthScript(pkgs, 0);

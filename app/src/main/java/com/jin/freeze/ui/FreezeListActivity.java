@@ -9762,7 +9762,7 @@ public class FreezeListActivity extends BaseActivity {
             int btnPadH = labels.length > 2 ? 9 : 16;
             b.setPadding(Ui.dp(this, btnPadH), 0, Ui.dp(this, btnPadH), 0);
             b.setTextColor(getColor(R.color.blue));
-            if (i == labels.length - 1) {
+            if (i == labels.length - 1 && !"返回".equals(leftLabel)) {
                 b.setTypeface(null, android.graphics.Typeface.BOLD);
             }
             android.util.TypedValue tv = new android.util.TypedValue();

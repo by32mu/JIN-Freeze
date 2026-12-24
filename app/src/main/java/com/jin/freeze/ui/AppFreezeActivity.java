@@ -26,6 +26,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -78,6 +79,8 @@ public class AppFreezeActivity extends BaseActivity {
     private static final int COLUMNS = 4;
     /** 显示方式：0 网格（默认）、1 一行一条；切换后记住，下次进入沿用。 */
     private static final String KEY_LIST_VIEW = "app_list_view";
+    /** 上次完整列表快照：下次进入选择应用页先铺出来，再后台拉新列表/校准。 */
+    private static final String KEY_APPS_CACHE = "picker_apps_cache_v1";
 
     private static final class App {
         String label;
@@ -94,6 +97,20 @@ public class AppFreezeActivity extends BaseActivity {
         boolean hidden;
     }
 
+    /** 可落盘的应用列表条目：只存文字和状态，图标仍走 AppIconCache。 */
+    private static final class CachedApp {
+        String pkg;
+        String label;
+        int userId;
+        boolean system;
+        boolean frozen;
+        boolean suspended;
+        boolean hidden;
+    }
+
+    private static final Object APPS_CACHE_LOCK = new Object();
+    private static List<CachedApp> MEMORY_APPS_CACHE;
+
     /** 一个格子的视图引用：状态变化时原地更新，过滤/搜索时重建。 */
     private static final class Cell {
         LinearLayout root;
@@ -106,7 +123,14 @@ public class AppFreezeActivity extends BaseActivity {
 
     // 进程内共用一个后台线程：不再每开一次页面就新建一个永不回收的线程
     private final ExecutorService IO = com.jin.freeze.JinApp.IO;
+    /** 选择应用页后台校准专用：首屏不等它，避免堵住列表刷新/点击。 */
+    private static final ExecutorService CALIBRATE = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "jin-picker-calibrate");
+        t.setDaemon(true);
+        return t;
+    });
     private final Handler main = new Handler(Looper.getMainLooper());
+    private int loadGeneration;
 
     private final List<App> all = new ArrayList<>();
     private final Map<String, Cell> cells = new HashMap<>();
@@ -127,6 +151,10 @@ public class AppFreezeActivity extends BaseActivity {
     }
 
     private LinearLayout grid;
+    /** 应用列表外层 ScrollView：滚动到底部附近时分批补后面的格子，避免一次量完全部。 */
+    private ScrollView gridScroll;
+    /** 当前已经建好并挂到 grid 上的 displayed 条目数（分批渲染进度）。 */
+    private int renderedCount;
     private EditText search;
     private TextView filterAll;
     private TextView filterUser;
@@ -242,6 +270,11 @@ public class AppFreezeActivity extends BaseActivity {
             }
         });
         grid = findViewById(R.id.grid);
+        if (grid != null && grid.getParent() instanceof ScrollView) {
+            gridScroll = (ScrollView) grid.getParent();
+            gridScroll.setOnScrollChangeListener((v, scrollX, scrollY, oldX, oldY) ->
+                    maybeAppendGridChunk());
+        }
         search = findViewById(R.id.search);
         // 光标只在键盘弹出时显示
         bindCursorToIme(search);
@@ -897,188 +930,540 @@ public class AppFreezeActivity extends BaseActivity {
         }
     }
 
+    private static final java.util.Comparator<App> APP_SORT = (x, y) -> {
+        int cmp = String.CASE_INSENSITIVE_ORDER.compare(x.label, y.label);
+        return cmp != 0 ? cmp : String.CASE_INSENSITIVE_ORDER.compare(x.pkg, y.pkg);
+    };
+
+    private void applyRootStateText(boolean hasPriv, boolean dhizuku) {
+        if (rootState == null) {
+            return;
+        }
+        // 说明文字统一左对齐
+        rootState.setGravity(android.view.Gravity.START);
+        rootState.setText(pickMode
+                ? "点击应用可单/多选，右上角☑️完成添加至列表"
+                : hasPriv
+                ? "已通过 " + PrivShell.label() + " 执行：点击图标打开应用，长按冻结/解冻"
+                : dhizuku
+                ? "已通过 Dhizuku 执行（仅暂停）：点击图标打开应用，长按冻结/解冻"
+                : "未获得 root、Shizuku 或 Dhizuku 权限：冻结/解冻不可用，请在半屏布局设置里授权");
+        // 选择页：说明文字左缘与分组「全部」的「全」字对齐（胶囊左内边距约 11dp），
+        // 只在这一页加缩进；主列表仍按 12dp 与其他内容齐左。
+        if (rootStateRow != null) {
+            int hintStart = pickMode ? 23 : 12;
+            rootStateRow.setPaddingRelative(Ui.dp(this, hintStart),
+                    rootStateRow.getPaddingTop(),
+                    rootStateRow.getPaddingEnd(),
+                    rootStateRow.getPaddingBottom());
+        }
+    }
+
+    /** 首屏快速构建：只读一次 PackageManager，冻结状态先用 ApplicationInfo 标志位判断。 */
+    private static List<CachedApp> snapshotAppsCache(List<App> apps) {
+        List<CachedApp> out = new ArrayList<>(apps.size());
+        for (App a : apps) {
+            if (a == null || a.pkg == null) {
+                continue;
+            }
+            CachedApp c = new CachedApp();
+            c.pkg = a.pkg;
+            c.label = a.label == null ? a.pkg : a.label;
+            c.userId = a.userId;
+            c.system = a.system;
+            c.frozen = a.frozen;
+            c.suspended = a.suspended;
+            c.hidden = a.hidden;
+            out.add(c);
+        }
+        return out;
+    }
+
+    private static String encodeAppsCache(List<CachedApp> apps) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (CachedApp c : apps) {
+                JSONObject o = new JSONObject();
+                o.put("p", c.pkg);
+                o.put("l", c.label);
+                o.put("u", c.userId);
+                o.put("s", c.system);
+                o.put("f", c.frozen);
+                o.put("q", c.suspended);
+                o.put("h", c.hidden);
+                arr.put(o);
+            }
+            JSONObject root = new JSONObject();
+            root.put("v", 1);
+            root.put("a", arr);
+            return root.toString();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static List<CachedApp> decodeAppsCache(String json) {
+        if (json == null || json.isEmpty()) {
+            return null;
+        }
+        try {
+            JSONObject root = new JSONObject(json);
+            if (root.optInt("v", 0) != 1) {
+                return null;
+            }
+            JSONArray arr = root.optJSONArray("a");
+            if (arr == null) {
+                return null;
+            }
+            List<CachedApp> out = new ArrayList<>(arr.length());
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) {
+                    continue;
+                }
+                String pkg = o.optString("p", "");
+                if (pkg.isEmpty()) {
+                    continue;
+                }
+                CachedApp c = new CachedApp();
+                c.pkg = pkg;
+                c.label = o.optString("l", pkg);
+                c.userId = o.optInt("u", 0);
+                c.system = o.optBoolean("s", false);
+                c.frozen = o.optBoolean("f", false);
+                c.suspended = o.optBoolean("q", false);
+                c.hidden = o.optBoolean("h", false);
+                out.add(c);
+            }
+            return out;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** 仅内存缓存命中时直接铺旧列表（不读磁盘、不解码图标）。 */
+    private List<App> loadCachedApps() {
+        List<CachedApp> snap;
+        synchronized (APPS_CACHE_LOCK) {
+            snap = MEMORY_APPS_CACHE;
+        }
+        if (snap == null) {
+            String json = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_APPS_CACHE, null);
+            if (json == null) {
+                return new ArrayList<>();
+            }
+            snap = decodeAppsCache(json);
+            if (snap == null || snap.isEmpty()) {
+                return new ArrayList<>();
+            }
+            synchronized (APPS_CACHE_LOCK) {
+                if (MEMORY_APPS_CACHE == null) {
+                    MEMORY_APPS_CACHE = snap;
+                }
+            }
+        }
+        List<App> out = new ArrayList<>(snap.size());
+        for (CachedApp c : snap) {
+            App a = new App();
+            a.label = c.label == null ? c.pkg : c.label;
+            a.pkg = c.pkg;
+            a.userId = c.userId;
+            a.system = c.system;
+            a.frozen = c.frozen;
+            a.suspended = c.suspended;
+            a.hidden = c.hidden;
+            try {
+                a.icon = AppIconCache.peek(this, a.pkg);
+            } catch (Throwable ignored) {
+            }
+            out.add(a);
+        }
+        return out;
+    }
+
+    /** 写缓存放到后台：编码和 SharedPreferences 落盘都不占首屏/主线程。 */
+    private void storeCacheSnapshot(List<CachedApp> snap) {
+        synchronized (APPS_CACHE_LOCK) {
+            MEMORY_APPS_CACHE = snap;
+        }
+        String json = encodeAppsCache(snap);
+        if (json != null) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_APPS_CACHE, json).apply();
+        }
+    }
+
+    private void cacheAppsAsync(List<App> apps) {
+        final List<CachedApp> snap = snapshotAppsCache(apps);
+        IO.execute(() -> storeCacheSnapshot(snap));
+    }
+
+    /** 只给首屏可见范围同步查内存/磁盘图标缓存，文件不存在时 peekAny 会立刻返回 null。 */
+    private void preloadVisibleIcons(List<App> apps, int max) {
+        int n = 0;
+        for (App a : apps) {
+            if (n >= max) {
+                break;
+            }
+            n++;
+            if (a == null || a.icon != null) {
+                continue;
+            }
+            try {
+                a.icon = AppIconCache.peekAny(this, a.pkg);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** 首屏快速构建：只读一次 PackageManager，冻结状态先用 ApplicationInfo 标志位判断。 */
+    private List<App> buildPmApps(List<ApplicationInfo> installed, PackageManager pm) {
+        List<App> apps = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (ApplicationInfo ai : installed) {
+            if (ai == null || ai.packageName == null || !seen.add(ai.packageName)) {
+                continue;
+            }
+            App a = new App();
+            a.label = pm.getApplicationLabel(ai).toString();
+            a.pkg = ai.packageName;
+            a.userId = 0;
+            a.system = (ai.flags & (ApplicationInfo.FLAG_SYSTEM
+                    | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+            a.suspended = (ai.flags & ApplicationInfo.FLAG_SUSPENDED) != 0;
+            a.frozen = !ai.enabled || a.suspended;
+            try {
+                a.icon = AppIconCache.peek(this, a.pkg);
+            } catch (Exception ignored) {
+            }
+            apps.add(a);
+        }
+        return apps;
+    }
+
     private void loadApps() {
         if (loading) {
             return;
         }
+        // 先铺上次的列表：同一进程直接用内存快照，冷进程才解析一次磁盘快照；
+        // 不再先给「正在读取应用列表…」，也不用等 PackageManager 扫描。
+        if (!loaded && all.isEmpty()) {
+            List<App> cached = loadCachedApps();
+            if (!cached.isEmpty()) {
+                all.addAll(cached);
+                loaded = true;
+                visibleCount = all.size();
+                // 首屏可见的几十个图标同步从磁盘缓存取出来，避免先闪一排灰色默认图标
+                preloadVisibleIcons(all, 32);
+            }
+        }
         loading = true;
-        // 首次进来先给「正在读取」；补拉时保留现有列表，只有空列表才回到加载态
+        final int gen = ++loadGeneration;
+        // 有旧列表就立即显示，只有首次没有缓存才回到加载态
         render(search.getText().toString().trim());
         IO.execute(() -> {
-            ShellSnapshot snap = loadShellSnapshot();
-            final boolean hasPriv = snap.root;
-            // 无 root/Shizuku 但有 Dhizuku 时也能冻结（暂停语义），照常展示列表
+            final PackageManager pm = getPackageManager();
+            // 首屏只走一次轻量 PackageManager（Hail 同款）：不跑 su、不跑 dumpsys，
+            // 冻结状态先用 ApplicationInfo 的标志位判断，后台再校准系统真值。
+            final PrivShell.Mode pmCached = PrivShell.peek();
+            final boolean hasPriv = pmCached == PrivShell.Mode.ROOT
+                    || pmCached == PrivShell.Mode.SHIZUKU;
             final boolean dhizuku = DhizukuGate.only(this);
-
-            // pm list packages -d 是系统侧的冻结状态，比 PackageInfo 的 enabled 更准
-            Set<String> disabled = hasPriv ? snap.disabled.get(0) : null;
-            if (disabled == null) {
-                disabled = new HashSet<>();
+            final List<ApplicationInfo> installed = new ArrayList<>();
+            try {
+                List<ApplicationInfo> got = queryInstalledApplications(pm);
+                if (got != null) {
+                    installed.addAll(got);
+                }
+            } catch (Throwable ignored) {
             }
-            Set<String> suspended = hasPriv || dhizuku
-                    ? SuspendSupport.suspendedAmong(SuspendSupport.cached(this))
-                    : new HashSet<>();
-
-            List<App> apps = new ArrayList<>();
-            PackageManager pm = getPackageManager();
-            // 记录系统当前真正对外的可见包数：授权前后对比它就能知道是否刚放行。
-            // 与列表用同一口径（MATCH_UNINSTALLED_PACKAGES），否则会比列表少算一批包
-            final int visibleNow = queryInstalledPackages(pm).size();
-            final List<Integer> userIds = snap.users;
-            // 主用户的系统包集合只取一次：既用于列表，也用来判断「获取应用列表」是否已放行
-            final Set<String> shellPkgs0 = hasPriv && snap.packages.get(0) != null
-                    ? snap.packages.get(0) : new HashSet<>();
-            for (int userId : userIds) {
-                Set<String> packages = userId == 0
-                        ? shellPkgs0
-                        : snap.packages.getOrDefault(userId, new HashSet<>());
-                List<PackageInfo> installed = userId == 0
-                        ? queryInstalledPackages(pm) : new ArrayList<>();
-                if (userId == 0) {
-                    // 有些「隐藏应用列表」类 LSPosed 模块只 hook getInstalledPackages，
-                    // 不 hook getInstalledApplications；与雹同口径再取一次做并集。
-                    Set<String> seen = new HashSet<>();
-                    for (PackageInfo pi : installed) {
-                        if (pi != null && pi.packageName != null) {
-                            seen.add(pi.packageName);
-                        }
-                    }
-                    Set<String> extras = new HashSet<>();
-                    try {
-                        for (ApplicationInfo ai : queryInstalledApplications(pm)) {
-                            if (ai != null && ai.packageName != null
-                                    && !seen.contains(ai.packageName)) {
-                                extras.add(ai.packageName);
-                            }
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                    // root / Shizuku 侧的系统全集：进程内被 hook 拦掉的包也在这里
-                    if (hasPriv) {
-                        for (String pkg : shellPkgs0) {
-                            if (!seen.contains(pkg)) {
-                                extras.add(pkg);
-                            }
-                        }
-                    }
-                    Set<String> sys0 = snap.system.get(0);
-                    for (String pkg : extras) {
-                        PackageInfo pi = queryPackageInfo(pm, pkg);
-                        if (pi != null) {
-                            installed.add(pi);
-                            continue;
-                        }
-                        // 系统侧列得到、进程内查不到详情：仍按包名录出，保证能加入名单
-                        App a = new App();
-                        a.label = pkg;
-                        a.pkg = pkg;
-                        a.userId = 0;
-                        a.system = sys0 != null && sys0.contains(pkg);
-                        a.frozen = disabled.contains(pkg) || suspended.contains(pkg);
-                        apps.add(a);
-                    }
-                }
-                if (userId != 0) {
-                    Set<String> dis = snap.disabled.getOrDefault(userId, new HashSet<>());
-                    Set<String> sys = snap.system.getOrDefault(userId, new HashSet<>());
-                    for (String pkg : packages) {
-                        PackageInfo pi = queryPackageInfo(pm, pkg);
-                        if (pi != null) {
-                            installed.add(pi);
-                            continue;
-                        }
-                        // 只装在分身/工作空间里的应用：主用户的 PackageManager 查不到详情，
-                        // 仍按包名录出来（名称暂用包名），保证能冻结/解冻。
-                        // 系统应用按该用户自己的系统包集合判定，仍归到「系统应用」分组。
-                        App a = new App();
-                        a.label = pkg + cloneTag(userId);
-                        a.pkg = pkg;
-                        a.userId = userId;
-                        a.system = sys != null && sys.contains(pkg);
-                        a.frozen = dis != null && dis.contains(pkg);
-                        apps.add(a);
-                    }
-                }
-                for (PackageInfo pi : installed) {
-                    ApplicationInfo ai = pi.applicationInfo;
-                    if (ai == null) {
-                        continue;
-                    }
-                    App a = new App();
-                    a.label = pm.getApplicationLabel(ai).toString();
-                    a.pkg = pi.packageName;
-                    a.userId = userId;
-                    if (userId != 0) {
-                        // 多用户实例标识加在应用名称后；包名行另带 (用户号)
-                        a.label += cloneTag(userId);
-                    }
-                    a.system = (ai.flags & (ApplicationInfo.FLAG_SYSTEM
-                            | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
-                    String key = instanceKey(a.pkg, userId);
-                    Set<String> truthForUser = userId == 0 ? disabled : snap.disabled.get(userId);
-                    a.frozen = truthForUser != null
-                            ? (truthForUser.contains(a.pkg)
-                            || (userId == 0 && suspended.contains(a.pkg)))
-                            : !ai.enabled;
-                    try {
-                        // 只命中内存缓存，保证列表第一时间出来；
-                        // 磁盘/解码交给 fillIconsAsync 在后台并发补，避免每次进页面都同步读几百张图标
-                        a.icon = AppIconCache.peek(this, a.pkg);
-                    } catch (Exception ignored) {
-                    }
-                    apps.add(a);
-                }
-            }
-            // 选择模式：展示全部应用，已在名单里的也保留，长按可与半屏一样「移除列表并解冻」
-            Collections.sort(apps, (x, y) -> {
-                int cmp = String.CASE_INSENSITIVE_ORDER.compare(x.label, y.label);
-                return cmp != 0 ? cmp : String.CASE_INSENSITIVE_ORDER.compare(x.pkg, y.pkg);
-            });
-            final List<App> shownApps = apps;
+            final int visibleNow = installed.size();
+            final List<App> apps = buildPmApps(installed, pm);
+            Collections.sort(apps, APP_SORT);
 
             main.post(() -> {
+                if (gen != loadGeneration) {
+                    return;
+                }
                 loading = false;
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
                 root = hasPriv || dhizuku;
-                // 说明文字统一左对齐
-                rootState.setGravity(android.view.Gravity.START);
-                rootState.setText(pickMode
-                        ? "点击应用可单/多选，右上角☑️完成添加至列表"
-                        : hasPriv
-                        ? "已通过 " + PrivShell.label() + " 执行：点击图标打开应用，长按冻结/解冻"
-                        : dhizuku
-                        ? "已通过 Dhizuku 执行（仅暂停）：点击图标打开应用，长按冻结/解冻"
-                        : "未获得 root、Shizuku 或 Dhizuku 权限：冻结/解冻不可用，请在半屏布局设置里授权");
-                // 选择页：说明文字左缘与分组「全部」的「全」字对齐（胶囊左内边距约 11dp），
-                // 只在这一页加缩进；主列表仍按 12dp 与其他内容齐左。
-                if (rootStateRow != null) {
-                    int hintStart = pickMode ? 23 : 12;
-                    rootStateRow.setPaddingRelative(Ui.dp(this, hintStart),
-                            rootStateRow.getPaddingTop(),
-                            rootStateRow.getPaddingEnd(),
-                            rootStateRow.getPaddingBottom());
-                }
+                applyRootStateText(hasPriv, dhizuku);
                 applyPickHintVisibility();
-                all.clear();
-                all.addAll(shownApps);
-                rememberClonePackages();
-                loaded = true;
+                // 旧列表先出时，冻结状态以旧快照为准：快速扫描里的 ApplicationInfo 标志位
+// 只是首次无缓存时的猜测，不能拿来覆盖已经校准过的彩色/灰度状态；
+// 真正的冻结真值交给后面的后台特权校准来改。
+                Map<String, App> oldByKey = new HashMap<>();
+                for (App cur : all) {
+                    oldByKey.put(instanceKey(cur.pkg, cur.userId), cur);
+                }
+                Map<String, App> fresh = new HashMap<>();
+                List<App> merged = new ArrayList<>(apps.size());
+                for (App a : apps) {
+                    String k = instanceKey(a.pkg, a.userId);
+                    App old = oldByKey.get(k);
+                    if (old != null) {
+                        a.frozen = old.frozen;
+                        a.suspended = old.suspended;
+                        a.hidden = old.hidden;
+                    }
+                    fresh.put(k, a);
+                    merged.add(a);
+                }
+                // 旧缓存里可能有双开/分身的条目：这次快速扫描只覆盖主用户，
+                // 先把旧分身保留住，等后台特权校准再纠正，避免旧列表里的分身先消失再回来。
+                for (App cur : all) {
+                    if (cur.userId != 0) {
+                        String k = instanceKey(cur.pkg, cur.userId);
+                        if (!fresh.containsKey(k)) {
+                            fresh.put(k, cur);
+                            merged.add(cur);
+                        }
+                    }
+                }
+                Collections.sort(merged, APP_SORT);
+                Set<String> curKeys = new HashSet<>();
+                for (App cur : all) {
+                    curKeys.add(instanceKey(cur.pkg, cur.userId));
+                }
+                boolean sameKeys = loaded && !all.isEmpty() && curKeys.equals(fresh.keySet());
+                if (sameKeys) {
+                    // 旧列表与本次扫描是同一批应用：只更新名称/系统归属，不整页重建，
+                    // 保留当前滚动位置、勾选和冻结颜色，真值等后台校准回来再改。
+                    boolean reFilter = false;
+                    boolean labelChanged = false;
+                    for (App cur : all) {
+                        App nw = fresh.get(instanceKey(cur.pkg, cur.userId));
+                        if (nw == null || nw == cur) {
+                            continue;
+                        }
+                        boolean systemChanged = cur.system != nw.system;
+                        boolean nameChanged = !cur.label.equals(nw.label);
+                        if (!systemChanged && !nameChanged) {
+                            continue;
+                        }
+                        cur.system = nw.system;
+                        cur.label = nw.label;
+                        if (systemChanged && filterMode != 0) {
+                            reFilter = true;
+                        }
+                        if (nameChanged) {
+                            labelChanged = true;
+                            if (stateFilter != 0 || !search.getText().toString().trim().isEmpty()) {
+                                reFilter = true;
+                            }
+                        }
+                        Cell cell = cells.get(instanceKey(cur.pkg, cur.userId));
+                        if (cell != null) {
+                            bindCell(cur, cell);
+                        }
+                    }
+                    if (labelChanged || reFilter) {
+                        render(search.getText().toString().trim());
+                    }
+                } else {
+                    all.clear();
+                    all.addAll(merged);
+                    rememberClonePackages();
+                    loaded = true;
+                    render(search.getText().toString().trim());
+                }
+                // 把这次成功读到的列表写回快照：下次进入先显示这一份
+                cacheAppsAsync(all);
                 // 记下本次可见包数，后续轮询一旦发现变多就提示刷新
                 visibleCount = visibleNow;
-                render(search.getText().toString().trim());
-                // 图标由 render 末尾按当前显示顺序并发补入
-                // 可见包数明显少于系统真实安装数 → 「获取应用列表」没放行，才需要盯着授权；
-                // 已放行的正常入口不再做轮询，避免每次进来都反复数包拖慢速度
-                boolean permissionMissing = hasPriv
-                        ? (!shellPkgs0.isEmpty() && visibleNow < shellPkgs0.size() - 3)
-                        : visibleNow <= 1;
+                boolean permissionMissing = !hasPriv && !dhizuku && visibleNow <= 1;
                 permissionWatchNeeded = permissionMissing;
                 if (permissionMissing) {
                     startPermissionWatch();
                 } else {
                     stopPermissionWatch();
+                }
+                // 首屏已落地，再让特权通道做原来的准确校准（隐藏包/双开/暂停真值）
+                if (gen == loadGeneration) {
+                    calibrateInBackground(gen, installed);
+                }
+            });
+        });
+    }
+
+    /**
+     * 后台校准：保留原来的特权快照 + 暂停真值查询，只把结果回填到已经显示出来的列表里。
+     * 同包集合时只改字段/局部重绑，不重建页面、不丢勾选、不跳滚动位置。
+     */
+    private void calibrateInBackground(final int gen, final List<ApplicationInfo> installed) {
+        CALIBRATE.execute(() -> {
+            if (gen != loadGeneration || isFinishing() || isDestroyed()) {
+                return;
+            }
+            final ShellSnapshot snap = loadShellSnapshot();
+            final boolean dhizuku = DhizukuGate.only(this);
+            if (!snap.root && !dhizuku) {
+                return;
+            }
+            final boolean hasPriv = snap.root;
+            Set<String> disabled = hasPriv ? snap.disabled.get(0) : null;
+            if (disabled == null) {
+                disabled = new HashSet<>();
+            }
+            final Set<String> suspended = SuspendSupport.suspendedAmong(SuspendSupport.cached(this));
+            if (!suspended.isEmpty()) {
+                // 只在实际读到暂停项时回写缓存：一次读失败不把已暂停的清空
+                SuspendSupport.replace(this, suspended);
+            }
+            final PackageManager pm = getPackageManager();
+            final List<App> calibrated = new ArrayList<>();
+            final Set<String> seen0 = new HashSet<>();
+            final Set<String> sys0 = snap.system.get(0);
+            for (ApplicationInfo ai : installed) {
+                if (ai == null || ai.packageName == null || !seen0.add(ai.packageName)) {
+                    continue;
+                }
+                App a = new App();
+                a.label = pm.getApplicationLabel(ai).toString();
+                a.pkg = ai.packageName;
+                a.userId = 0;
+                a.system = sys0 != null
+                        ? sys0.contains(a.pkg)
+                        : (ai.flags & (ApplicationInfo.FLAG_SYSTEM
+                        | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+                a.suspended = suspended.contains(a.pkg);
+                a.frozen = disabled.contains(a.pkg) || a.suspended;
+                try {
+                    a.icon = AppIconCache.peek(this, a.pkg);
+                } catch (Exception ignored) {
+                }
+                calibrated.add(a);
+            }
+            if (hasPriv) {
+                Set<String> shellPkgs0 = snap.packages.get(0);
+                if (shellPkgs0 != null) {
+                    for (String pkg : shellPkgs0) {
+                        if (pkg == null || pkg.isEmpty() || !seen0.add(pkg)) {
+                            continue;
+                        }
+                        PackageInfo pi = queryPackageInfo(pm, pkg);
+                        ApplicationInfo ai = pi != null ? pi.applicationInfo : null;
+                        App a = new App();
+                        a.pkg = pkg;
+                        a.userId = 0;
+                        a.label = ai != null ? pm.getApplicationLabel(ai).toString() : pkg;
+                        a.system = sys0 != null && sys0.contains(pkg);
+                        a.suspended = suspended.contains(pkg);
+                        a.frozen = disabled.contains(pkg) || a.suspended;
+                        try {
+                            a.icon = AppIconCache.peek(this, pkg);
+                        } catch (Exception ignored) {
+                        }
+                        calibrated.add(a);
+                    }
+                }
+            }
+            for (int userId : snap.users) {
+                if (userId == 0) {
+                    continue;
+                }
+                Set<String> packages = snap.packages.get(userId);
+                if (packages == null) {
+                    continue;
+                }
+                Set<String> disU = snap.disabled.get(userId);
+                Set<String> sysU = snap.system.get(userId);
+                for (String pkg : packages) {
+                    if (pkg == null || pkg.isEmpty()) {
+                        continue;
+                    }
+                    PackageInfo pi = queryPackageInfo(pm, pkg);
+                    ApplicationInfo ai = pi != null ? pi.applicationInfo : null;
+                    App a = new App();
+                    a.pkg = pkg;
+                    a.userId = userId;
+                    if (ai != null) {
+                        a.label = pm.getApplicationLabel(ai).toString() + cloneTag(userId);
+                        a.system = (ai.flags & (ApplicationInfo.FLAG_SYSTEM
+                                | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+                    } else {
+                        // 只装在分身/工作空间里的应用：主用户的 PackageManager 查不到详情，
+                        // 仍按包名录出来（名称暂用包名），保证能冻结/解冻。
+                        a.label = pkg + cloneTag(userId);
+                        a.system = sysU != null && sysU.contains(pkg);
+                    }
+                    a.frozen = disU != null && disU.contains(pkg);
+                    calibrated.add(a);
+                }
+            }
+            Collections.sort(calibrated, APP_SORT);
+            // 校准后的隐藏包/双开/暂停真值才是最终列表，覆盖快速扫描那一版快照
+            storeCacheSnapshot(snapshotAppsCache(calibrated));
+            final Set<String> shellPkgs0Final = hasPriv && snap.packages.get(0) != null
+                    ? snap.packages.get(0) : null;
+            final boolean finalHasPriv = hasPriv;
+            final boolean finalDhizuku = dhizuku;
+            final Set<String> finalDisabled = disabled;
+            final Set<String> finalSuspended = suspended;
+            main.post(() -> {
+                if (gen != loadGeneration || isFinishing() || isDestroyed()) {
+                    return;
+                }
+                // 校准时才知道真实通道/权限（首屏没有阻塞探测 root）
+                root = finalHasPriv || finalDhizuku;
+                applyRootStateText(finalHasPriv, finalDhizuku);
+                if (finalHasPriv && shellPkgs0Final != null && !shellPkgs0Final.isEmpty()
+                        && visibleCount < shellPkgs0Final.size() - 3) {
+                    permissionWatchNeeded = true;
+                    startPermissionWatch();
+                }
+                Map<String, App> fresh = new HashMap<>();
+                for (App a : calibrated) {
+                    fresh.put(instanceKey(a.pkg, a.userId), a);
+                }
+                Set<String> curKeys = new HashSet<>();
+                for (App a : all) {
+                    curKeys.add(instanceKey(a.pkg, a.userId));
+                }
+                Set<String> newKeys = new HashSet<>(fresh.keySet());
+                String q = search.getText().toString().trim();
+                if (curKeys.equals(newKeys)) {
+                    boolean reFilter = false;
+                    for (App cur : all) {
+                        App cal = fresh.get(instanceKey(cur.pkg, cur.userId));
+                        if (cal == null) {
+                            continue;
+                        }
+                        boolean stateChanged = cur.frozen != cal.frozen || cur.suspended != cal.suspended;
+                        boolean systemChanged = cur.system != cal.system;
+                        boolean labelChanged = !cur.label.equals(cal.label);
+                        if (!stateChanged && !systemChanged && !labelChanged) {
+                            continue;
+                        }
+                        cur.frozen = cal.frozen;
+                        cur.suspended = cal.suspended;
+                        cur.system = cal.system;
+                        cur.label = cal.label;
+                        if (stateChanged && (stateFilter == 1 || stateFilter == 2)) {
+                            reFilter = true;
+                        }
+                        if (systemChanged && filterMode != 0) {
+                            reFilter = true;
+                        }
+                        if (labelChanged && !q.isEmpty()) {
+                            reFilter = true;
+                        }
+                        Cell cell = cells.get(instanceKey(cur.pkg, cur.userId));
+                        if (cell != null) {
+                            bindCell(cur, cell);
+                        }
+                    }
+                    if (reFilter) {
+                        render(q);
+                    }
+                } else {
+                    all.clear();
+                    all.addAll(calibrated);
+                    rememberClonePackages();
+                    loaded = true;
+                    render(q);
                 }
             });
         });
@@ -1090,8 +1475,12 @@ public class AppFreezeActivity extends BaseActivity {
      * 列表先出、图标后补：只给当前显示的这些应用并发解码图标，按显示顺序排队，
      * 首屏可见的格子先拿到图；已解码完的图标回填到对应格子，不整页重建。
      */
-    private void fillIconsAsync() {
-        for (final App a : new ArrayList<>(displayed)) {
+    private void fillIconsAsync(int from, int to) {
+        final List<App> snapshot = new ArrayList<>(displayed);
+        final int start = Math.max(0, from);
+        final int end = Math.min(snapshot.size(), to);
+        for (int idx = start; idx < end; idx++) {
+            final App a = snapshot.get(idx);
             if (a.icon != null) {
                 continue;
             }
@@ -1102,10 +1491,15 @@ public class AppFreezeActivity extends BaseActivity {
             AppIconCache.EXEC.execute(() -> {
                 android.graphics.drawable.Drawable icon = null;
                 try {
-                    PackageInfo pi = getPackageManager().getPackageInfo(
-                            a.pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES);
-                    if (pi != null && pi.applicationInfo != null) {
-                        icon = AppIconCache.load(AppFreezeActivity.this, a.pkg, pi.applicationInfo);
+                    // 先查内存/磁盘图标缓存；命中就不同再走 PackageManager，
+                    // 旧列表首帧补图时省掉几百次 getPackageInfo。
+                    icon = AppIconCache.peekAny(AppFreezeActivity.this, a.pkg);
+                    if (icon == null) {
+                        PackageInfo pi = getPackageManager().getPackageInfo(
+                                a.pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES);
+                        if (pi != null && pi.applicationInfo != null) {
+                            icon = AppIconCache.load(AppFreezeActivity.this, a.pkg, pi.applicationInfo);
+                        }
                     }
                 } catch (Exception ignored) {
                 }
@@ -1327,6 +1721,7 @@ public class AppFreezeActivity extends BaseActivity {
         }
         grid.removeAllViews();
         displayed.clear();
+        renderedCount = 0;
         if (!loaded || (loading && all.isEmpty())) {
             grid.addView(emptyText("正在读取应用列表…"));
             return;
@@ -1387,47 +1782,81 @@ public class AppFreezeActivity extends BaseActivity {
         // 顶部已选图标条始终展示全部勾选项。
         displayed.addAll(shown);
         updateBatchBar();
+        // 只先建首屏这一批：第一次只排 7 行（宫格）或 16 条（列表），
+        // 后面的滚动到附近再补，避免一次把几百个格子全部 measure/layout。
+        appendDisplayedChunk(list ? 16 : 28);
+    }
+
+    /** 把 displayed 中接下来的未渲染条目挂到 grid（宫格按整行补，最后一行补齐空位）。 */
+    private void appendDisplayedChunk(int chunkSize) {
+        if (grid == null || displayed.isEmpty() || renderedCount >= displayed.size()) {
+            return;
+        }
+        boolean list = cellViewsListMode;
+        int start = renderedCount;
+        int end = Math.min(displayed.size(), start + Math.max(1, chunkSize));
+        if (!list) {
+            // 宫格始终从整行开头续，避免分批时把一行拆散
+            end = Math.min(displayed.size(), start
+                    + Math.max(COLUMNS, ((chunkSize + COLUMNS - 1) / COLUMNS) * COLUMNS));
+        }
+        final int iconEnd = Math.min(displayed.size(), end + (list ? 16 : 28));
         if (list) {
-            for (int i = 0; i < shown.size(); i++) {
-                View r = cellViewFor(shown.get(i));
+            for (int i = start; i < end; i++) {
+                View r = cellViewFor(displayed.get(i));
                 if (pickMode && i == 0 && r.getLayoutParams() instanceof LinearLayout.LayoutParams) {
                     ((LinearLayout.LayoutParams) r.getLayoutParams()).topMargin = 0;
                 }
                 grid.addView(r);
             }
-            // 视图先落地，没图标的格子随后并发补图（只补当前显示的这些）
-            fillIconsAsync();
+        } else {
+            LinearLayout row = null;
+            for (int i = start; i < end; i++) {
+                if (i % COLUMNS == 0) {
+                    row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    // 选择应用页第一排不留额外间距：提示语到卡片上沿的距离按设计稿收紧
+                    if (!(pickMode && i == 0)) {
+                        rlp.topMargin = Ui.dp(this, 6);
+                    }
+                    row.setLayoutParams(rlp);
+                    grid.addView(row);
+                }
+                row.addView(cellViewFor(displayed.get(i)));
+            }
+            // 最后一行补空位，保证每格宽度一致
+            if (end == displayed.size() && row != null) {
+                int left = COLUMNS - displayed.size() % COLUMNS;
+                if (left < COLUMNS) {
+                    for (int i = 0; i < left; i++) {
+                        View gap = new View(this);
+                        row.addView(gap, new LinearLayout.LayoutParams(
+                                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    }
+                }
+            }
+        }
+        renderedCount = end;
+        // 当前这一批 + 预取下一批图标；更后面的等滚动到附近再补，避免一上来排几百个解码任务
+        fillIconsAsync(start, iconEnd);
+    }
+
+    /** 滚动到接近底部时补下一批；每批只加几行，主线程不会长时间卡住。 */
+    private void maybeAppendGridChunk() {
+        if (grid == null || gridScroll == null || displayed.isEmpty()
+                || renderedCount >= displayed.size()) {
             return;
         }
-        LinearLayout row = null;
-        for (int i = 0; i < shown.size(); i++) {
-            if (i % COLUMNS == 0) {
-                row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                // 选择应用页第一排不留额外间距：提示语到卡片上沿的距离按设计稿收紧
-                if (!(pickMode && i == 0)) {
-                    rlp.topMargin = Ui.dp(this, 6);
-                }
-                row.setLayoutParams(rlp);
-                grid.addView(row);
-            }
-            row.addView(cellViewFor(shown.get(i)));
+        int viewport = gridScroll.getHeight();
+        int content = grid.getHeight();
+        if (viewport <= 0 || content <= 0) {
+            return;
         }
-        // 最后一行补空位，保证每格宽度一致
-        if (row != null) {
-            int left = COLUMNS - shown.size() % COLUMNS;
-            if (left < COLUMNS) {
-                for (int i = 0; i < left; i++) {
-                    View gap = new View(this);
-                    row.addView(gap, new LinearLayout.LayoutParams(
-                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                }
-            }
+        if (gridScroll.getScrollY() + viewport >= content - Ui.dp(this, 320)) {
+            appendDisplayedChunk(cellViewsListMode ? 16 : 28);
         }
-        // 视图先落地，没图标的格子随后并发补图（只补当前显示的这些）
-        fillIconsAsync();
     }
 
     /** 表单里的视图缓存：脱离旧父容器，稍后按新顺序重新挂上。 */

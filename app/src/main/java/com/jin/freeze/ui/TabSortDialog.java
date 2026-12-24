@@ -112,7 +112,7 @@ public final class TabSortDialog {
 
         // 右下角两个文字按钮：返回在左、完成在最右；返回只关闭弹窗回到上一页长按菜单，不回写顺序
         final int btnPad = Ui.dp(c, 16);
-        TextView done = Ui.text(c, "完成", 13, Ui.color(c, R.color.blue), true);
+        TextView done = Ui.text(c, "完成", 13, Ui.color(c, R.color.blue), false);
         done.setGravity(Gravity.CENTER);
         done.setMinHeight(Ui.dp(c, 44));
         done.setPadding(btnPad, 0, btnPad, 0);
