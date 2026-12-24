@@ -8086,7 +8086,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /** 分组排序：拖动完把新顺序写回 tabs 并重绘分组栏与当前列表。 */
-    private void showTabSortDialog(Runnable refresh) {
+    private void showTabSortDialog(Runnable refresh, Runnable onBack) {
         List<TabSortDialog.Tab> entries = new ArrayList<>();
         for (Tab t : tabs) {
             entries.add(new TabSortDialog.Tab(t.id, t.name));
@@ -8114,7 +8114,19 @@ public class FreezeListActivity extends BaseActivity {
                 refresh.run();
             }
         }, 0, settingsSurfaceAlpha(),
-                panelMode ? openBottomLimitPx() : -1, statusBarHeightPx());
+                panelMode ? openBottomLimitPx() : -1, statusBarHeightPx(), onBack);
+    }
+
+    /** 长按分组菜单打开的弹窗点「返回」：等当前弹窗关闭后回到上一页（长按菜单）。 */
+    private void reopenTabLongPressMenu(Tab t) {
+        if (t == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        getWindow().getDecorView().postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                showTabLongPressMenu(t);
+            }
+        }, 200);
     }
 
     /** 长按分组页：改名、设默认、排序、隐藏分组列表。 */
@@ -8126,9 +8138,9 @@ public class FreezeListActivity extends BaseActivity {
         // 新建分组、重命名在标题栏右上角（宫格/列表切换左边），顺序：重命名 → 新建分组 → 列表和宫格。
         java.util.List<AppActionSheet.TextItem> headerActions = new java.util.ArrayList<>();
         headerActions.add(new AppActionSheet.TextItem(R.drawable.ic_action_edit, "重命名", null,
-                () -> showTabNameDialog(t, this::renderTabBar)));
+                () -> showTabNameDialog(t, this::renderTabBar, true, () -> reopenTabLongPressMenu(t))));
         headerActions.add(new AppActionSheet.TextItem(R.drawable.ic_tag_add, "新建分组", null,
-                () -> showTabNameDialog(null, null)));
+                () -> showTabNameDialog(null, null, true, () -> reopenTabLongPressMenu(t))));
         // 批量页操作：长按哪个分组页就处理哪个分组页（不受当前所在分组影响）
         items.add(new AppActionSheet.TextItem(R.drawable.ic_sc_fab_freeze, "压制当前页", null,
                 () -> runTabBatch(t, true)));
@@ -8181,7 +8193,7 @@ public class FreezeListActivity extends BaseActivity {
             render();
         }));
         items.add(new AppActionSheet.TextItem(R.drawable.ic_drag_handle, "排序分组", null,
-                () -> showTabSortDialog(null)));
+                () -> showTabSortDialog(null, () -> reopenTabLongPressMenu(t))));
         // 与长按图标弹出的选项框同一套宽度、圆角、壁纸与背景透明度；列数同样 5（行距/间距共用一套公式）
         int sheetAlpha = panelMode
                 ? prefs().getInt(lk(KEY_SURFACE), SURFACE_SOLID)
@@ -9630,6 +9642,16 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 新建 / 重命名分组；允许空名（显示为无文字），只禁止与其它分组重名。 */
     private void showTabNameDialog(Tab tab, Runnable done) {
+        showTabNameDialog(tab, done, false, null);
+    }
+
+    /** backLabel=true：长按分组页菜单打开的改名/新建弹窗，左按钮显示「返回」。 */
+    private void showTabNameDialog(Tab tab, Runnable done, boolean backLabel) {
+        showTabNameDialog(tab, done, backLabel, null);
+    }
+
+    /** onBack 非空：长按菜单打开的改名/新建弹窗点「返回」后，重新打开上一页的长按菜单。 */
+    private void showTabNameDialog(Tab tab, Runnable done, boolean backLabel, Runnable onBack) {
         showRenameDialog(tab == null ? "新建分组" : "重命名分组",
                 tab == null ? "" : tab.name, "分组名称", name -> {
                     if (!name.isEmpty()) {
@@ -9657,7 +9679,7 @@ public class FreezeListActivity extends BaseActivity {
                         done.run();
                     }
                     return true;
-                });
+                }, null, backLabel ? "返回" : "取消", onBack);
     }
 
     /**
@@ -9676,6 +9698,13 @@ public class FreezeListActivity extends BaseActivity {
     private void showRenameDialog(String dlgTitle, String initial, String hint,
                                   java.util.function.Predicate<String> onOk,
                                   final Runnable onRestore) {
+        showRenameDialog(dlgTitle, initial, hint, onOk, onRestore, "取消", null);
+    }
+
+    private void showRenameDialog(String dlgTitle, String initial, String hint,
+                                  java.util.function.Predicate<String> onOk,
+                                  final Runnable onRestore, String cancelLabel,
+                                  final Runnable onCancel) {
         // 紧凑卡片：自绘标题/输入/按钮，窗口宽度不撑满，内边距与间距统一压紧
         int padH = Ui.dp(this, 18);
         LinearLayout card = new LinearLayout(this);
@@ -9718,9 +9747,10 @@ public class FreezeListActivity extends BaseActivity {
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         // onRestore 非空时左侧多一个「恢复默认名」（2026-12-11）；其余保持「取消 / 确定」两按钮
+        String leftLabel = (cancelLabel == null || cancelLabel.isEmpty()) ? "取消" : cancelLabel;
         String[] labels = onRestore == null
-                ? new String[]{"取消", "确定"}
-                : new String[]{"恢复默认名", "取消", "确定"};
+                ? new String[]{leftLabel, "确定"}
+                : new String[]{"恢复默认名", leftLabel, "确定"};
         final TextView[] buttons = new TextView[labels.length];
         for (int i = 0; i < labels.length; i++) {
             TextView b = new TextView(this);
@@ -9753,6 +9783,9 @@ public class FreezeListActivity extends BaseActivity {
             d.getWindow().setSoftInputMode(
                     android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         }
+        if (onCancel != null) {
+            d.setOnCancelListener(dlg -> onCancel.run());
+        }
         d.show();
         Ui.roundAlertDialog(d);
         // 与白名单列表弹窗同一个宽度/对齐方式（原来固定 300dp 比白名单框窄）
@@ -9779,6 +9812,9 @@ public class FreezeListActivity extends BaseActivity {
         buttons[cancelIdx].setOnClickListener(v -> {
             hideIme(input);
             d.dismiss();
+            if (onCancel != null) {
+                onCancel.run();
+            }
         });
         buttons[okIdx].setOnClickListener(v -> {
             // 全空格也当作空名：允许不显示文字
@@ -24088,7 +24124,7 @@ public class FreezeListActivity extends BaseActivity {
         tabBody.addView(newTab);
         final LinearLayout tabHead = collapsibleHead(tabTitle, tabBody,
                 KEY_SETTINGS_TAB_COLLAPSED, this::showTabExpandHint, null,
-                R.drawable.ic_action_tag, "分组与应用的归类");
+                R.drawable.ic_group_settings, "分组与应用的归类");
         box.addView(tabHead);
         box.addView(tabBody);
         // 按钮大小/偏移收进这一层，标题右侧箭头负责折叠

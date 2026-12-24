@@ -43,7 +43,8 @@ public final class TabSortDialog {
     }
 
     public static void show(Context c, List<Tab> tabs, OnDone onDone, int xOffsetPx,
-                            int surfaceAlpha, int panelTopY, int statusBarInset) {
+                            int surfaceAlpha, int panelTopY, int statusBarInset,
+                            Runnable onCancel) {
         // 与其它弹窗统一：浮动窗口 + 圆角底板（窗口底仍是透明的，圆角由内容卡片负责）
         final Dialog dialog = new Dialog(c, com.jin.freeze.R.style.Theme_Jin_Alert);
         final List<Tab> order = new ArrayList<>(tabs);
@@ -109,13 +110,13 @@ public final class TabSortDialog {
         });
         touch.attachToRecyclerView(rv);
 
-        // 右下角两个文字按钮：完成在左、取消在最右；取消只关闭，不回写顺序
+        // 右下角两个文字按钮：返回在左、完成在最右；返回只关闭弹窗回到上一页长按菜单，不回写顺序
         final int btnPad = Ui.dp(c, 16);
         TextView done = Ui.text(c, "完成", 13, Ui.color(c, R.color.blue), true);
         done.setGravity(Gravity.CENTER);
         done.setMinHeight(Ui.dp(c, 44));
         done.setPadding(btnPad, 0, btnPad, 0);
-        TextView cancel = Ui.text(c, "取消", 13, Ui.color(c, R.color.blue), false);
+        TextView cancel = Ui.text(c, "返回", 13, Ui.color(c, R.color.blue), false);
         cancel.setGravity(Gravity.CENTER);
         cancel.setMinHeight(Ui.dp(c, 44));
         cancel.setPadding(btnPad, 0, btnPad, 0);
@@ -129,15 +130,20 @@ public final class TabSortDialog {
             dialog.dismiss();
             onDone.onDone(order);
         });
-        cancel.setOnClickListener(v -> dialog.dismiss());
+        cancel.setOnClickListener(v -> {
+            dialog.dismiss();
+            if (onCancel != null) {
+                onCancel.run();
+            }
+        });
 
         LinearLayout btnRow = new LinearLayout(c);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.CENTER_VERTICAL);
         btnRow.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
-        btnRow.addView(done, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         btnRow.addView(cancel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        btnRow.addView(done, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -151,6 +157,9 @@ public final class TabSortDialog {
         final int shadowPad = Ui.wrapShadow(dialog);
         // 排序期间只接受拖动：点弹窗外不关闭，避免误触丢结果
         dialog.setCanceledOnTouchOutside(false);
+        if (onCancel != null) {
+            dialog.setOnCancelListener(d -> onCancel.run());
+        }
         dialog.show();
         Ui.roundDialog(dialog, root, 18);
         // 2026-12-10 用户口径「所有弹窗都按长按图标弹窗的一样的压暗度」：

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设置页「分组设定」栏目图标：黑白扁平分组层级树。
+     24dp 视口、1.8 圆头描边，与相邻菜单图标同口径；上层 1 个父节点，下层 2 个对称子节点。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M8.7,3.5 L15.3,3.5 A1.2,1.2 0 0 1 16.5,4.7 L16.5,7.3 A1.2,1.2 0 0 1 15.3,8.5 L8.7,8.5 A1.2,1.2 0 0 1 7.5,7.3 L7.5,4.7 A1.2,1.2 0 0 1 8.7,3.5 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12,8.5 V11.4 M5.75,11.4 H18.25 M5.75,11.4 V14.5 M18.25,11.4 V14.5" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M3.2,14.5 L8.3,14.5 A1.2,1.2 0 0 1 9.5,15.7 L9.5,18.8 A1.2,1.2 0 0 1 8.3,20 L3.2,20 A1.2,1.2 0 0 1 2,18.8 L2,15.7 A1.2,1.2 0 0 1 3.2,14.5 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M15.7,14.5 L20.8,14.5 A1.2,1.2 0 0 1 22,15.7 L22,18.8 A1.2,1.2 0 0 1 20.8,20 L15.7,20 A1.2,1.2 0 0 1 14.5,18.8 L14.5,15.7 A1.2,1.2 0 0 1 15.7,14.5 Z" />
+</vector>
