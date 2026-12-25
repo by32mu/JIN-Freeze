@@ -2,7 +2,6 @@ package com.jin.freeze.ui.donghua;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -142,8 +141,8 @@ public class DonghuaSplashActivity extends AppCompatActivity implements DonghuaL
         intent.putExtra(FreezeListActivity.EXTRA_CHECK_PRIV, true);
         intent.putExtra(FreezeListActivity.EXTRA_PLAY_INTRO, true);
         intent.putExtra(FreezeListActivity.EXTRA_FORCE_PANEL, true);
-        if (getSharedPreferences("freeze_list", MODE_PRIVATE)
-                .getBoolean("hide_recents", false)) {
+        if (getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
+                .getBoolean(com.jin.freeze.core.PrefKeys.HIDE_RECENTS, false)) {
             intent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
         }
         startActivity(intent);

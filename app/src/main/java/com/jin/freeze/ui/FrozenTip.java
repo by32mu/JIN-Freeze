@@ -1,7 +1,6 @@
 package com.jin.freeze.ui;
 
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
@@ -41,8 +40,8 @@ public final class FrozenTip {
 
     /** 设置里勾了「去掉 toast 提示」后，所有自绘提示与 toast 都静默。 */
     private static boolean muted(Context c) {
-        return c.getSharedPreferences("freeze_list", Context.MODE_PRIVATE)
-                .getBoolean("hide_toasts", false);
+        return c.getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, Context.MODE_PRIVATE)
+                .getBoolean(com.jin.freeze.core.PrefKeys.HIDE_TOASTS, false);
     }
 
     private static void showOnMain(Context app, String text) {

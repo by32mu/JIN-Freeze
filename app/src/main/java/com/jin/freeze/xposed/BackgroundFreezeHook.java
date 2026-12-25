@@ -24,7 +24,6 @@ import java.util.Set;
  */
 final class BackgroundFreezeHook {
 
-    private static final String TAG = "JinBgFreeze";
     private static final int MAX_PENDING = 64;
     /** 等 ActivityManager 就绪的上限：240 × 500ms = 2 分钟。 */
     private static final int MAX_ATTEMPTS = 240;

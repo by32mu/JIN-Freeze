@@ -3,7 +3,6 @@ package com.jin.freeze.ui;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -16,14 +15,11 @@ import android.widget.TextView;
 import com.jin.freeze.R;
 import com.jin.freeze.core.AppIconCache;
 import com.jin.freeze.core.FreezeListStore;
-import com.jin.freeze.core.FreezeStyle;
 import com.jin.freeze.core.PrivShell;
 import com.jin.freeze.core.SystemProcNames;
 import com.jin.freeze.core.SystemUids;
 
 import java.util.ArrayList;
-import org.json.JSONArray;
-import org.json.JSONObject;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -289,14 +285,6 @@ public class PowerAuditActivity extends JinPanelActivity {
         return mode == SORT_CPU ? 2 : 0;
     }
 
-    private void updateChips() {
-        if (filterChip != null) {
-            filterChip.setText(SCOPE_LABELS[scope] + " ▾");
-        }
-        if (sortChip != null) {
-            sortChip.setText(SORT_LABELS[sortIndexOf(sortMode)] + " ▾");
-        }
-    }
 
     // ==================== 读取 ====================
 
@@ -1031,13 +1019,6 @@ public class PowerAuditActivity extends JinPanelActivity {
     /** 一行可勾选的选项：左侧文字，右侧勾选标记（带 check tag）。 */
 
     /** 关于凚同款：整行居中，可带上下外边距。 */
-    private LinearLayout.LayoutParams centeredLp(int topDp, int bottomDp) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        p.topMargin = Ui.dp(this, topDp);
-        p.bottomMargin = Ui.dp(this, bottomDp);
-        return p;
-    }
 
     private View detailRow(String label, String value) {
         LinearLayout row = new LinearLayout(this);

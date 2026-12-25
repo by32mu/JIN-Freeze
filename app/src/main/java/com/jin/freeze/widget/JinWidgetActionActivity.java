@@ -74,8 +74,8 @@ public class JinWidgetActionActivity extends Activity {
 
         // 与凚列表底部按钮 / 长按解冻图标同口径：保留桌面图标（暂停模式）用双竖杠，
         // 冻结模式用雪花；「解禁」用对应开锁标。每次弹框实时读，设置里切换后立即跟随。
-        boolean pauseStyle = getSharedPreferences("freeze_list", MODE_PRIVATE)
-                .getBoolean("keep_launcher_icon", false);
+        boolean pauseStyle = getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
+                .getBoolean(com.jin.freeze.core.PrefKeys.KEEP_LAUNCHER_ICON, false);
         int pressIcon = pauseStyle ? R.drawable.ic_sc_fab_pause : R.drawable.ic_sc_fab_freeze;
         int unpressIcon = pauseStyle ? R.drawable.ic_sc_unlock_pause : R.drawable.ic_sc_unlock_snow;
         root.addView(optionRow(pressIcon, R.string.widget_press,

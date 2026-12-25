@@ -18,9 +18,7 @@ public final class BatteryRepo {
     private static final String NODE = "/sys/class/power_supply/battery/";
 
     /** CPU 温度缓存：30 秒有效（避免每 5 秒一帧都去起 shell 读 thermal）。 */
-    private static final long CPU_TEMP_TTL_MS = 30000;
     private static volatile long cpuTempMilli;
-    private static volatile long cpuTempAt;
     /** 循环次数缓存：sysfs 只有 root 读得到，走特权通道读一次缓存 30 秒（读不到则 60 秒后再试）。 */
     private static volatile long cycleCountCache = -1;
     private static volatile long cycleCountAt;
@@ -252,33 +250,6 @@ public final class BatteryRepo {
     }
 
     /** thermal_zone 里 cpu / soc / ap 的最高值（毫摄氏度）。 */
-    private static long readCpuTempFromThermal() {
-        long max = -1;
-        java.io.File dir = new java.io.File("/sys/class/thermal");
-        java.io.File[] zones = dir.listFiles();
-        if (zones == null) {
-            return -1;
-        }
-        for (java.io.File z : zones) {
-            String name = z.getName();
-            if (!name.startsWith("thermal_zone")) {
-                continue;
-            }
-            String type = readNodeText(new java.io.File(z, "type"));
-            if (type == null) {
-                continue;
-            }
-            String lower = type.toLowerCase(java.util.Locale.US);
-            if (!lower.contains("cpu") && !lower.contains("soc") && !lower.contains("ap")) {
-                continue;
-            }
-            long v = readNodeLong(new java.io.File(z, "temp").getAbsolutePath(), -1);
-            if (v > 10000 && v < 150000 && v > max) {
-                max = v;
-            }
-        }
-        return max;
-    }
 
     private static String readNodeText(java.io.File f) {
         java.io.BufferedReader br = null;

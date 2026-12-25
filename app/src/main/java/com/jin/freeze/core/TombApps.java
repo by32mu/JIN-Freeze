@@ -196,7 +196,6 @@ public final class TombApps {
     }
 
     private static String packagePart(String key) {
-        int at = key.lastIndexOf('@');
-        return at > 0 ? key.substring(0, at) : key;
+        return AppKey.packagePart(key);
     }
 }

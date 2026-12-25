@@ -1,13 +1,7 @@
 package com.jin.freeze.ui.donghua;
 
 import android.content.Context;
-import android.graphics.Color;
-import android.util.TypedValue;
-import android.view.Gravity;
-import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 
 /**
  * 2.10.63-donghua：冰箱启动欢迎卡（蓝底 + 6 片 0.4 透明度飘落凚 logo + 底部欢迎文案）。

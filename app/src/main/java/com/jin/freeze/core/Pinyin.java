@@ -1,7 +1,6 @@
 package com.jin.freeze.core;
 
-import android.icu.text.Transliterator;
-
+import java.lang.reflect.Method;
 import java.text.Normalizer;
 import java.util.HashMap;
 import java.util.Locale;
@@ -12,7 +11,10 @@ import java.util.Map;
  * 走系统 ICU 的 Han-Latin 转写，不额外打包词库；结果由调用方按应用缓存。
  */
 public final class Pinyin {
-    private static Transliterator han;
+    /** android.icu.text.Transliterator 仅 API 29+ 提供；低版本直接降级跳过，不走异常路径。 */
+    private static volatile boolean unavailable;
+    private static Object han;
+    private static Method hanTransliterate;
     /** 单字转写缓存：整串转写拿不到音节分隔时按字兜底，避免重复转写同一个字。 */
     private static final Map<Character, String> CHAR_CACHE = new HashMap<>();
 
@@ -37,14 +39,25 @@ public final class Pinyin {
     }
 
     private static String transliterate(String text) {
+        if (unavailable) {
+            return null;
+        }
+        if (android.os.Build.VERSION.SDK_INT < 29) {
+            // 低版本系统没有该 ICU 转写器：明确降级（调用方只用名称/包名搜索），不反复抛异常
+            unavailable = true;
+            return null;
+        }
         try {
-            if (han == null) {
-                han = Transliterator.getInstance("Han-Latin");
-            }
             synchronized (Pinyin.class) {
-                return han.transliterate(text);
+                if (han == null) {
+                    Class<?> cls = Class.forName("android.icu.text.Transliterator");
+                    han = cls.getMethod("getInstance", String.class).invoke(null, "Han-Latin");
+                    hanTransliterate = cls.getMethod("transliterate", String.class);
+                }
+                return (String) hanTransliterate.invoke(han, text);
             }
         } catch (Throwable t) {
+            unavailable = true;
             return null;
         }
     }

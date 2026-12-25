@@ -221,26 +221,11 @@ public final class ScheduleEngine {
     }
 
     private static String packagePart(String key) {
-        if (key == null) {
-            return null;
-        }
-        int at = key.lastIndexOf('@');
-        return at > 0 ? key.substring(0, at) : key;
+        return key == null ? null : AppKey.packagePart(key);
     }
 
     private static int userIdPart(String key) {
-        if (key == null) {
-            return 0;
-        }
-        int at = key.lastIndexOf('@');
-        if (at <= 0) {
-            return 0;
-        }
-        try {
-            return Integer.parseInt(key.substring(at + 1).trim());
-        } catch (Throwable ignored) {
-            return 0;
-        }
+        return AppKey.userIdPart(key);
     }
 
     private static String labelOf(Context c, String pkg) {
@@ -266,8 +251,8 @@ public final class ScheduleEngine {
             return;
         }
         boolean freeze = p.isFreeze();
-        SharedPreferences sp = c.getSharedPreferences("freeze_list", Context.MODE_PRIVATE);
-        boolean keepIcon = sp.getBoolean("keep_launcher_icon", false);
+        SharedPreferences sp = c.getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, Context.MODE_PRIVATE);
+        boolean keepIcon = sp.getBoolean(com.jin.freeze.core.PrefKeys.KEEP_LAUNCHER_ICON, false);
         boolean whiteOn = Whitelist.enabled(c);
         Set<String> whiteKeys = whiteOn ? Whitelist.keys(c) : Collections.<String>emptySet();
         Set<String> hiddenKeys = HideSupport.hiddenIntentKeys(c);

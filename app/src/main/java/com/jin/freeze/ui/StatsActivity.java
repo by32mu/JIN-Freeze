@@ -2,9 +2,7 @@ package com.jin.freeze.ui;
 
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
@@ -16,7 +14,6 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -25,7 +22,6 @@ import com.jin.freeze.core.AppIconCache;
 import com.jin.freeze.core.StatsStore;
 
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -148,12 +144,6 @@ public class StatsActivity extends JinPanelActivity {
         return v;
     }
 
-    private TextView sectionTitle(String text) {
-        TextView t = Ui.text(this, text, 12, Ui.TEXT_SECONDARY, false);
-        // 与下方排行/统计数据的排名数字「1」左缘对齐（排名列 20dp，数字居中）
-        t.setPadding(Ui.dp(this, 7), Ui.dp(this, 2), 0, Ui.dp(this, 6));
-        return t;
-    }
 
     /** 栏目标题 + 「· 今日 ▾」切换，标题与排行数字「1」左缘对齐；每个栏目独立切换。 */
     private View periodSectionTitle(String title, boolean today, PeriodListener listener) {
@@ -188,36 +178,6 @@ public class StatsActivity extends JinPanelActivity {
     }
 
     /** 栏目标题 + 右侧「今日 ▾ / 近7日 ▾」胶囊，交互与「正在运行」的全部/系统/用户筛选一致。 */
-    private View periodHeader(String title, boolean today, PeriodListener listener) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
-
-        TextView t = Ui.text(this, title, 13, Ui.TEXT_PRIMARY, true);
-        row.addView(t, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        final boolean[] cur = {today};
-        final String[] labels = {"今日", "近7日"};
-        TextView chip = Ui.text(this, labels[today ? 0 : 1] + " ▾", 12,
-                Ui.TEXT_SECONDARY, false);
-        chip.setBackgroundResource(R.drawable.bg_btn_soft);
-        int px = Ui.dp(this, 8);
-        int py = Ui.dp(this, 8);
-        chip.setPadding(px, py, px, py);
-        chip.setOnClickListener(v -> Ui.showChipMenu(chip, labels, cur[0] ? 0 : 1, i -> {
-            boolean newToday = i == 0;
-            if (newToday == cur[0]) {
-                return;
-            }
-            cur[0] = newToday;
-            chip.setText(labels[i] + " ▾");
-            listener.onChanged(newToday);
-        }));
-        row.addView(chip);
-        return row;
-    }
 
     private void updateRankSection() {
         if (rankBody == null || snapshot == null || snapshot.week == null || snapshot.today == null) {
@@ -262,32 +222,6 @@ public class StatsActivity extends JinPanelActivity {
         return t;
     }
 
-    private View buildWeeklyCard(StatsStore.Summary week) {
-        LinearLayout c = card();
-        TextView title = line("本周冻结战报", 15, Ui.TEXT_PRIMARY, true);
-        c.addView(title);
-
-        TextView hero = line("本周共冻结 " + StatsStore.formatDuration(week.frozenMs),
-                18, Ui.BLUE, true);
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.topMargin = Ui.dp(this, 6);
-        c.addView(hero, hlp);
-
-        TextView sub = line("冻结 " + (week.freezeCount + week.refreezeCount)
-                + " 次 · 解冻 " + week.unfreezeCount
-                + " 次 · 自动回冻 " + week.refreezeCount + " 次",
-                11, Ui.TEXT_SECONDARY, false);
-        sub.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 8));
-        c.addView(sub);
-
-        c.addView(bullet("最顽固后台应用",
-                rankOne(week.stubbornTop, "stubborn")));
-        c.addView(bullet("最常用临时解冻",
-                rankOne(week.tempThawTop, "temp")));
-        c.addView(bullet("解禁次数排行", joinTop(week.unfreezeTop, "unfreeze", 3)));
-        return c;
-    }
 
     private View bullet(String head, String value) {
         LinearLayout row = new LinearLayout(this);
@@ -304,46 +238,7 @@ public class StatsActivity extends JinPanelActivity {
         return row;
     }
 
-    private View buildTodayCard(StatsStore.Summary today, long now) {
-        LinearLayout c = card();
-        TextView title = line("今日冻结统计（00:00 至今）", 14, Ui.TEXT_PRIMARY, true);
-        c.addView(title);
 
-        TextView hero = line("共冻结 " + StatsStore.formatDuration(today.frozenMs),
-                17, Ui.BLUE, true);
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.topMargin = Ui.dp(this, 5);
-        c.addView(hero, hlp);
-
-        String hm = new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(now));
-        TextView sub = line("冻结 " + (today.freezeCount + today.refreezeCount)
-                + " 次 · 解冻 " + today.unfreezeCount
-                + " 次 · 涉及 " + today.apps.size() + " 个应用 · 截至 " + hm,
-                11, Ui.TEXT_SECONDARY, false);
-        sub.setPadding(0, Ui.dp(this, 3), 0, 0);
-        c.addView(sub);
-
-        if (!today.benefitTop.isEmpty()) {
-            StatsStore.AppStat top = today.benefitTop.get(0);
-            TextView topLine = line("今日冻结最多：" + labelFor(top.key)
-                    + "（" + StatsStore.formatDuration(top.frozenMs) + "）",
-                    11.5f, Ui.TEXT_SECONDARY, false);
-            topLine.setPadding(0, Ui.dp(this, 5), 0, 0);
-            c.addView(topLine);
-        }
-        return c;
-    }
-
-    private View buildTrendChart(StatsStore.Snapshot snap) {
-        LinearLayout box = card();
-        long[] values = new long[7];
-        System.arraycopy(snap.dayFrozenMs, 0, values, 0, Math.min(7, snap.dayFrozenMs.length));
-        TrendChartView chart = new TrendChartView(values, snap.dayStarts);
-        box.addView(chart, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 138)));
-        return box;
-    }
 
     private View buildRankList(List<StatsStore.AppStat> list, boolean today, boolean freezeMode) {
         if (list == null || list.isEmpty()) {
@@ -591,6 +486,8 @@ public class StatsActivity extends JinPanelActivity {
         private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint valuePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        /** 柱子矩形复用，避免 onDraw 每根柱子 new RectF。 */
+        private final RectF barRect = new RectF();
 
         TrendChartView(long[] values, long[] days) {
             super(StatsActivity.this);
@@ -645,8 +542,8 @@ public class StatsActivity extends JinPanelActivity {
                         chartH * ratio);
                 float left = cx - barW / 2f;
                 float top = padTop + chartH - bh;
-                RectF rf = new RectF(left, top, left + barW, padTop + chartH);
-                canvas.drawRoundRect(rf, barW / 2f, barW / 2f, barPaint);
+                barRect.set(left, top, left + barW, padTop + chartH);
+                canvas.drawRoundRect(barRect, barW / 2f, barW / 2f, barPaint);
                 if (values[i] > 0L) {
                     long mins = Math.max(1L, Math.round(values[i] / 60000.0));
                     String label = mins >= 60

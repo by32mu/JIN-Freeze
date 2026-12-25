@@ -47,11 +47,11 @@ public final class AddToListDialog {
         if (pkg == null || pkg.isEmpty()) {
             return;
         }
-        SharedPreferences sp = c.getSharedPreferences("freeze_list", Context.MODE_PRIVATE);
+        SharedPreferences sp = c.getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, Context.MODE_PRIVATE);
         final List<String> ids = new ArrayList<>();
         final List<String> names = new ArrayList<>();
         try {
-            JSONArray arr = new JSONArray(sp.getString("tabs", ""));
+            JSONArray arr = new JSONArray(sp.getString(com.jin.freeze.core.PrefKeys.TABS, ""));
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) {
@@ -85,7 +85,7 @@ public final class AddToListDialog {
         // 已经在某个分组里的应用：默认勾住它上次所在的分组
         String current = null;
         try {
-            Object v = new JSONObject(sp.getString("app_tabs", "{}")).opt(pkg);
+            Object v = new JSONObject(sp.getString(com.jin.freeze.core.PrefKeys.APP_TABS, "{}")).opt(pkg);
             if (v instanceof JSONArray && ((JSONArray) v).length() > 0) {
                 current = ((JSONArray) v).optString(0, "");
             } else if (v instanceof String) {

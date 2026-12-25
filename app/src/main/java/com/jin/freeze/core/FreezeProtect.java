@@ -379,7 +379,7 @@ public final class FreezeProtect {
                 if (im.find()) {
                     id = im.group(1);
                 }
-                String key = u == 0 ? pkg : pkg + "@" + u;
+                String key = AppKey.keyOf(pkg, u);
                 if (!taskOrder.containsKey(id)) {
                     taskOrder.put(id, key);
                 }
@@ -388,8 +388,7 @@ public final class FreezeProtect {
                 }
             }
             String self = c.getPackageName();
-            String cur = resumedPkg.isEmpty() ? "" : (resumedUser == 0
-                    ? resumedPkg : resumedPkg + "@" + resumedUser);
+            String cur = resumedPkg.isEmpty() ? "" : AppKey.keyOf(resumedPkg, resumedUser);
             String lastReal = "";
             if (self.equals(packageOf(cur))) {
                 boolean afterSelf = false;

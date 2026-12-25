@@ -1,6 +1,5 @@
 package com.jin.freeze.core;
 
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -295,7 +294,7 @@ public final class ProtectParse {
             if (um.find()) {
                 u = parseInt(um.group(1));
             }
-            out.add(u == 0 ? pkg : pkg + "@" + u);
+            out.add(AppKey.keyOf(pkg, u));
         }
         return out;
     }

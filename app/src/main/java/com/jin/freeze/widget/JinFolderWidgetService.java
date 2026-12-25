@@ -7,9 +7,6 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.ColorMatrix;
-import android.graphics.ColorMatrixColorFilter;
-import android.graphics.Paint;
 import android.graphics.drawable.Drawable;
 import android.util.LruCache;
 import android.view.View;
@@ -96,16 +93,45 @@ public class JinFolderWidgetService extends RemoteViewsService {
             synchronized (CLONE_TRUTH) {
                 truth = CLONE_TRUTH.get(userId);
             }
-            boolean reusable = truth != null
+            // 过期的、或上次停用真值没读到的缓存不再复用
+            boolean usable = truth != null
                     && now - truth.at < CLONE_TRUTH_TTL_MS
-                    && truth.queried.containsAll(pkgs);
-            if (!reusable) {
-                truth = new CloneTruth();
-                truth.at = now;
-                truth.disabled = disabledPackagesFor(userId);
-                Set<String> susp = SuspendSupport.suspendedTruth(pkgs, userId);
-                truth.suspended = susp == null ? new HashSet<String>() : susp;
-                truth.queried = new HashSet<>(pkgs);
+                    && truth.disabled != null;
+            if (!usable) {
+                truth = null;
+            }
+            List<String> missing = new ArrayList<>();
+            if (truth == null) {
+                missing.addAll(pkgs);
+            } else {
+                for (String p : pkgs) {
+                    if (!truth.queried.contains(p)) {
+                        missing.add(p);
+                    }
+                }
+            }
+            if (truth == null || !missing.isEmpty()) {
+                // 合并而不是整表覆盖：多个小组件配置了不同的分身集合时互相不打断
+                CloneTruth next = new CloneTruth();
+                next.at = now;
+                if (truth != null) {
+                    next.disabled = truth.disabled;
+                    next.suspended = new HashSet<>(truth.suspended);
+                    next.queried = new HashSet<>(truth.queried);
+                } else {
+                    next.disabled = disabledPackagesFor(userId);
+                    next.suspended = new HashSet<>();
+                    next.queried = new HashSet<>();
+                }
+                if (!missing.isEmpty()) {
+                    Set<String> susp = SuspendSupport.suspendedTruth(missing, userId);
+                    if (susp != null) {
+                        next.queried.addAll(missing);
+                        next.suspended.addAll(susp);
+                    }
+                    // 读失败时这些包不标 queried，下次刷新重试
+                }
+                truth = next;
                 synchronized (CLONE_TRUTH) {
                     CLONE_TRUTH.put(userId, truth);
                 }
@@ -176,8 +202,8 @@ public class JinFolderWidgetService extends RemoteViewsService {
                         JinFolderWidgetStore.MIN_ICON_SIZE, JinFolderWidgetStore.MAX_ICON_SIZE);
                 showNames = cfg.showNames;
                 Set<String> suspended = SuspendSupport.cached(context);
-                boolean keepIcon = context.getSharedPreferences("freeze_list", Context.MODE_PRIVATE)
-                        .getBoolean("keep_launcher_icon", false);
+                boolean keepIcon = context.getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, Context.MODE_PRIVATE)
+                        .getBoolean(com.jin.freeze.core.PrefKeys.KEEP_LAUNCHER_ICON, false);
                 Map<Integer, Set<String>> clonePkgs = new HashMap<>();
                 for (String key : cfg.apps) {
                     String pkg = JinFolderWidgetStore.packagePart(key);
@@ -220,9 +246,9 @@ public class JinFolderWidgetService extends RemoteViewsService {
                         e.paused = paused;
                     } else {
                         CloneTruth truth = cloneTruth.get(e.userId);
+                        // 读失败按“未知=未停用”处理，不拿主用户的启用状态顶分身
                         e.disabled = truth != null && truth.disabled != null
-                                ? truth.disabled.contains(e.pkg)
-                                : !LaunchTarget.enabled(context, e.pkg);
+                                && truth.disabled.contains(e.pkg);
                         e.paused = truth != null && truth.suspended.contains(e.pkg);
                         e.sysOff = false;
                     }

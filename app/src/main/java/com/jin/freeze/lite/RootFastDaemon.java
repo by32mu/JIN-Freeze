@@ -109,20 +109,6 @@ public final class RootFastDaemon {
         scheduleNextAlarm(context, core, System.currentTimeMillis() + 2000L);
     }
 
-    private static void registerWakeReceiver(final Context context, final JinLiteService core) {
-        BroadcastReceiver receiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context c, Intent intent) {
-                onWakeAlarm(context, core);
-            }
-        };
-        android.content.IntentFilter filter = new android.content.IntentFilter(WAKE_ACTION);
-        if (Build.VERSION.SDK_INT >= 33) {
-            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            context.registerReceiver(receiver, filter);
-        }
-    }
 
     private static void registerPackageUpdateReceiver(final Context context, final JinLiteService core) {
         try {

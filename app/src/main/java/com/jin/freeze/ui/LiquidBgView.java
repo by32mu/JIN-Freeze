@@ -36,6 +36,8 @@ public class LiquidBgView extends View {
     private final Paint blobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     /** 位图绘制 + 背景渐变专用：构造时带 DITHER_FLAG，消除色阶圈线。 */
     private final Paint silkPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+    /** 色团位图绘制复用的目标矩形，避免每帧 new RectF。 */
+    private final android.graphics.RectF blobRect = new android.graphics.RectF();
     private Blob[] blobs;
     private final long startTime = SystemClock.uptimeMillis();
 
@@ -237,8 +239,8 @@ public class LiquidBgView extends View {
             if (b.silkBmp != null) {
                 // 位图绘制：双线性放大 + 抖动 Paint，零 GPU 色阶
                 float rr = b.radius * width;
-                canvas.drawBitmap(b.silkBmp, null,
-                        new android.graphics.RectF(x - rr, y - rr, x + rr, y + rr), silkPaint);
+                blobRect.set(x - rr, y - rr, x + rr, y + rr);
+                canvas.drawBitmap(b.silkBmp, null, blobRect, silkPaint);
             } else {
                 if (b.shader == null) {
                     b.shader = LiquidShape.shader(b.radius * width, b.color, b.falloff);

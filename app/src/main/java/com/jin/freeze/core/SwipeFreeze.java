@@ -77,7 +77,7 @@ public final class SwipeFreeze {
     /** RootFlash / Shizuku 快捷方式打开后的自动回冻延时：-1 / 0 / 1-300 秒。 */
     public static final String KEY_LITE_SHORTCUT_REFREEZE = "lite_shortcut_refreeze_seconds";
     /** 冻结方式：保留桌面图标（转暂停）。划卡/锁屏也必须跟着用 suspend，否则直接停用会让图标消失。 */
-    public static final String KEY_KEEP_ICON = "keep_launcher_icon";
+    public static final String KEY_KEEP_ICON = com.jin.freeze.core.PrefKeys.KEEP_LAUNCHER_ICON;
     /** 在桌面显示：关闭后冻结中的列表应用从桌面查询里滤掉（LSPosed hook 桌面）。 */
     public static final String KEY_LAUNCHER_SHOW = "launcher_show_enabled";
     /** 即停Lite：进程级冻结方式（v1/v2/kill/api），空 = 未开启；只作用于列表里未冻结的应用。 */

@@ -21,7 +21,6 @@ import android.widget.TextView;
 import com.jin.freeze.R;
 import com.jin.freeze.core.LaunchTarget;
 import com.jin.freeze.core.PrivShell;
-import com.jin.freeze.core.IconPick;
 import com.jin.freeze.core.ShortcutStore;
 import com.jin.freeze.core.TileStore;
 import com.jin.freeze.tile.PageTileService;
@@ -621,12 +620,6 @@ public class ShortcutCreateActivity extends JinPanelActivity {
         prompt.onActivityResult(requestCode, resultCode, data);
     }
 
-    private void hideIme(View v) {
-        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
-        }
-    }
 
     /** 减磁贴：只解绑槽位，磁贴本身留给用户在快捷设置里删（系统不给应用删别人的磁贴）。 */
     private void removeTile(Page p) {
@@ -702,10 +695,5 @@ public class ShortcutCreateActivity extends JinPanelActivity {
         if (listBox != null) {
             render();
         }
-    }
-
-    @SuppressWarnings("unused")
-    private static String fmt(String s, Object... args) {
-        return String.format(Locale.US, s, args);
     }
 }

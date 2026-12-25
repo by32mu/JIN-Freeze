@@ -15,7 +15,6 @@ import android.text.TextWatcher;
 import android.text.style.ImageSpan;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
 import android.widget.TextView;
 
 import org.json.JSONObject;

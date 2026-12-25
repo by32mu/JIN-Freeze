@@ -40,7 +40,6 @@ public final class TreasureBg {
     private static final int DAY_UNIFORM = 0xFFEBF3FC;
 
     /** 用户认可过的色调（原渐变底端档），换色时首选回落此值。 */
-    private static final int DAY_APPROVED = 0xFFDFE9F6;
 
     public static int bgTop(boolean night) {
         return night ? LiquidGlassBg.bgTop(true) : DAY_UNIFORM;

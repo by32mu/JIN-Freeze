@@ -99,8 +99,8 @@ public class FloatPanelService extends Service {
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_CLEAR_TASK
                 | (asOverlay ? Intent.FLAG_ACTIVITY_NO_ANIMATION : 0));
-        if (getSharedPreferences("freeze_list", MODE_PRIVATE)
-                .getBoolean("hide_recents", false)) {
+        if (getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
+                .getBoolean(com.jin.freeze.core.PrefKeys.HIDE_RECENTS, false)) {
             open.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
         }
         try {

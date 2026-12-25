@@ -4,7 +4,6 @@
     <string name="module_description">为凚激活LSPosed特权功能</string>
     <string name="zone_title">搞机助手</string>
     <!-- 「打开方式」列表里显示的名称 -->
-    <string name="open_apk_label">搞机助手安装应用</string>
     <!-- 桌面静态快捷方式 -->
     <string name="sc_open_list">打开列表</string>
     <string name="sc_open_list_long">打开冻结列表</string>
@@ -13,10 +12,6 @@
     <string name="sc_unfreeze_all">一键解冻</string>
     <string name="sc_unfreeze_all_long">解冻名单里全部应用</string>
     <!-- 快捷设置磁贴 -->
-    <string name="tile_whitelist">凚·白名单开关</string>
-    <string name="tile_hide_mode">凚·隐藏应用开关</string>
-    <string name="tile_freeze_all">凚·一键冻结</string>
-    <string name="tile_unfreeze_all">凚·一键解冻</string>
     <!-- 桌面大文件夹小组件 -->
     <string name="widget_folder_label">凚文件夹</string>
     <string name="widget_folder_title">凚</string>
@@ -40,8 +35,4 @@
     <string name="widget_action_title">小组件操作</string>
     <string name="widget_config_title">小组件设置</string>
     <string name="widget_config_cancel">取消</string>
-    <string name="widget_config_save">保存</string>
-    <string name="widget_config_selected">已选 %d 个</string>
-    <string name="widget_select_all">全选</string>
-    <string name="widget_unselect_all">全不选</string>
 </resources>

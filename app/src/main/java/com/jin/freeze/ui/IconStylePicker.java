@@ -141,6 +141,12 @@ public final class IconStylePicker {
             this.split = split;
         }
 
+        private final RectF allRect = new RectF();
+        private final Path outlinePath = new Path();
+        private final Path grayPath = new Path();
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
         @Override
         protected void onDraw(Canvas cv) {
             float w = getWidth();
@@ -149,82 +155,81 @@ public final class IconStylePicker {
                 return;
             }
             float r = Math.min(w, h) * 0.22f;
-            RectF all = new RectF(0, 0, w, h);
-            Path outline = new Path();
-            outline.addRoundRect(all, r, r, Path.Direction.CW);
+            allRect.set(0, 0, w, h);
+            outlinePath.rewind();
+            outlinePath.addRoundRect(allRect, r, r, Path.Direction.CW);
 
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            p.setColor(0xFF3B82F6);
+            fillPaint.setColor(0xFF3B82F6);
             cv.save();
-            cv.clipPath(outline);
-            cv.drawRect(all, p);
+            cv.clipPath(outlinePath);
+            cv.drawRect(allRect, fillPaint);
             cv.restore();
 
-            Path gray = grayArea(w, h);
-            if (gray != null) {
-                p.setColor(0xFFAEB6C2);
+            if (buildGrayArea(w, h)) {
+                fillPaint.setColor(0xFFAEB6C2);
                 cv.save();
-                cv.clipPath(outline);
-                cv.clipPath(gray);
-                cv.drawRect(all, p);
+                cv.clipPath(outlinePath);
+                cv.clipPath(grayPath);
+                cv.drawRect(allRect, fillPaint);
                 cv.restore();
             }
 
-            Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-            stroke.setStyle(Paint.Style.STROKE);
-            stroke.setStrokeWidth(Math.max(1f, w * 0.03f));
-            stroke.setColor(0x1F000000);
-            cv.drawPath(outline, stroke);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(Math.max(1f, w * 0.03f));
+            strokePaint.setColor(0x1F000000);
+            cv.drawPath(outlinePath, strokePaint);
         }
 
-        private Path grayArea(float w, float h) {
-            Path p = new Path();
+        /** 灰化区域写入复用的 grayPath；返回 false 表示全彩。 */
+        private boolean buildGrayArea(float w, float h) {
+            if (split == 0) {
+                return false;
+            }
+            grayPath.rewind();
             float mx = w / 2f;
             float my = h / 2f;
             switch (split) {
-                case 0:
-                    return null;
                 case 1:
-                    p.addRect(0, 0, mx, h, Path.Direction.CW);
+                    grayPath.addRect(0, 0, mx, h, Path.Direction.CW);
                     break;
                 case 2:
-                    p.addRect(mx, 0, w, h, Path.Direction.CW);
+                    grayPath.addRect(mx, 0, w, h, Path.Direction.CW);
                     break;
                 case 3:
-                    p.addRect(0, 0, w, my, Path.Direction.CW);
+                    grayPath.addRect(0, 0, w, my, Path.Direction.CW);
                     break;
                 case 4:
-                    p.addRect(0, my, w, h, Path.Direction.CW);
+                    grayPath.addRect(0, my, w, h, Path.Direction.CW);
                     break;
                 case 5:
-                    p.moveTo(0, 0);
-                    p.lineTo(w, 0);
-                    p.lineTo(0, h);
-                    p.close();
+                    grayPath.moveTo(0, 0);
+                    grayPath.lineTo(w, 0);
+                    grayPath.lineTo(0, h);
+                    grayPath.close();
                     break;
                 case 6:
-                    p.moveTo(0, 0);
-                    p.lineTo(w, 0);
-                    p.lineTo(w, h);
-                    p.close();
+                    grayPath.moveTo(0, 0);
+                    grayPath.lineTo(w, 0);
+                    grayPath.lineTo(w, h);
+                    grayPath.close();
                     break;
                 case 7:
-                    p.moveTo(0, 0);
-                    p.lineTo(0, h);
-                    p.lineTo(w, h);
-                    p.close();
+                    grayPath.moveTo(0, 0);
+                    grayPath.lineTo(0, h);
+                    grayPath.lineTo(w, h);
+                    grayPath.close();
                     break;
                 case 8:
-                    p.moveTo(w, 0);
-                    p.lineTo(w, h);
-                    p.lineTo(0, h);
-                    p.close();
+                    grayPath.moveTo(w, 0);
+                    grayPath.lineTo(w, h);
+                    grayPath.lineTo(0, h);
+                    grayPath.close();
                     break;
                 default:
-                    p.addRect(0, 0, w, h, Path.Direction.CW);
+                    grayPath.addRect(0, 0, w, h, Path.Direction.CW);
                     break;
             }
-            return p;
+            return true;
         }
     }
 
@@ -233,6 +238,7 @@ public final class IconStylePicker {
         private final boolean on;
         private final int colorOn;
         private final int colorOff;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         SelectDot(Context c, boolean on) {
             super(c);
@@ -253,18 +259,17 @@ public final class IconStylePicker {
             float cx = w / 2f;
             float cy = h / 2f;
             float r = Math.min(w, h) / 2f - sw / 2f;
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             if (on) {
-                p.setStyle(Paint.Style.FILL);
-                p.setColor(colorOn);
-                cv.drawCircle(cx, cy, r, p);
-                p.setColor(0xFFFFFFFF);
-                cv.drawCircle(cx, cy, r * 0.38f, p);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(colorOn);
+                cv.drawCircle(cx, cy, r, paint);
+                paint.setColor(0xFFFFFFFF);
+                cv.drawCircle(cx, cy, r * 0.38f, paint);
             } else {
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(sw);
-                p.setColor(colorOff);
-                cv.drawCircle(cx, cy, r, p);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(sw);
+                paint.setColor(colorOff);
+                cv.drawCircle(cx, cy, r, paint);
             }
         }
     }

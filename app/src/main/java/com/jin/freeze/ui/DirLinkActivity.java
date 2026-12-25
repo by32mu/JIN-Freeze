@@ -6,7 +6,6 @@ import android.app.usage.StorageStatsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageInfo;
 import android.os.AsyncTask;
 import android.os.Build;
 import android.os.Process;
@@ -17,11 +16,9 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import com.jin.freeze.R;
 import com.jin.freeze.core.PrivShell;
 
 import java.io.File;
-import java.util.List;
 import java.util.Locale;
 
 /**

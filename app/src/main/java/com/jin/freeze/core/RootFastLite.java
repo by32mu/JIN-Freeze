@@ -25,7 +25,6 @@ public final class RootFastLite {
     private static final String STATUS = DIR + "/status.txt";
     private static final String VERSION = DIR + "/version";
     private static final String PREFS = "freeze_list";
-    private static final String KEY_KEEP_ICON = "keep_launcher_icon";
     /** Root极速自己的划卡 / 锁屏 / 回后台开关：与 LSPosed 开关分开，避免隐藏 LSPosed 时把 Root极速一起关掉。 */
     private static final String KEY_SWIPE = "root_fast_swipe_enabled";
     private static final String KEY_LOCK = "root_fast_lock_enabled";

@@ -26,11 +26,9 @@ public final class ShizukuLite {
     private static final String PREFS = "freeze_list";
     public static final String KEY_SWIPE = "sz_swipe_enabled";
     public static final String KEY_LOCK = "sz_lock_enabled";
-    private static final String KEY_DELAY = "sz_lock_delay";
     /** 应用回后台定时冻结：开关与延时（秒）。 */
     public static final String KEY_BG = "sz_bg_enabled";
-    private static final String KEY_BG_DELAY = "sz_bg_delay";
-    private static final String KEY_KEEP_ICON = "keep_launcher_icon";
+    private static final String KEY_KEEP_ICON = com.jin.freeze.core.PrefKeys.KEEP_LAUNCHER_ICON;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 

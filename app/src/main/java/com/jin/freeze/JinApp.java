@@ -3,9 +3,7 @@ package com.jin.freeze;
 import android.app.Activity;
 import android.app.Application;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.res.Configuration;
-import android.os.Bundle;
 
 import com.jin.freeze.core.AuthMode;
 import com.jin.freeze.core.PrivShell;
@@ -171,7 +169,7 @@ public class JinApp extends Application {
     private void purgeLegacyDebugPrefs() {
         try {
             android.content.SharedPreferences sp =
-                    getSharedPreferences("freeze_list", MODE_PRIVATE);
+                    getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE);
             android.content.SharedPreferences.Editor ed = null;
             for (String key : LEGACY_DEBUG_KEYS) {
                 if (!sp.contains(key)) {

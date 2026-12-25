@@ -1,11 +1,9 @@
 package com.jin.freeze.widget;
 
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 
 import com.jin.freeze.R;
 import com.jin.freeze.core.FreezeListStore;
@@ -15,7 +13,6 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.TreeSet;
 
 /**
  * 桌面「大文件夹」小组件的配置存储。
@@ -44,8 +41,6 @@ public final class JinFolderWidgetStore {
     public static final int DEFAULT_COLUMNS = 5;
     public static final int MIN_COLUMNS = 2;
     public static final int MAX_COLUMNS = 6;
-    /** 没有配置应用时默认选冻结名单前 N 个可用应用（与 Hail 一致）。 */
-    public static final int DEFAULT_APP_COUNT = 16;
 
     private JinFolderWidgetStore() {
     }
@@ -54,15 +49,13 @@ public final class JinFolderWidgetStore {
         public String title;
         public int iconSize;
         public int backgroundAlpha;
-        /** 底部按钮透明度，0~255，默认 255 完全不透明。 */
+        /** 底部按钮透明度，0~255，默认 127。 */
         public int buttonAlpha;
         public boolean showNames;
-        /** 小组件每行列数，2~6，默认 4。 */
+        /** 小组件每行列数，2~6，默认 5。 */
         public int columns;
         /** 选中的应用实例键，按显示顺序保存。 */
         public List<String> apps;
-        /** true = 用户保存过应用列表（哪怕是空列表）；false = 走默认前 16 个。 */
-        public boolean hasSavedApps;
 
         public Config() {
             this.title = "";
@@ -72,7 +65,6 @@ public final class JinFolderWidgetStore {
             this.showNames = true;
             this.columns = DEFAULT_COLUMNS;
             this.apps = new ArrayList<>();
-            this.hasSavedApps = false;
         }
     }
 
@@ -104,11 +96,9 @@ public final class JinFolderWidgetStore {
 
         String raw = sp.getString(KEY_APPS + widgetId, null);
         if (raw == null) {
-            cfg.hasSavedApps = false;
             // 新添加小组件时默认不勾选，由用户在配置页自己点选
             cfg.apps = new ArrayList<>();
         } else {
-            cfg.hasSavedApps = true;
             cfg.apps = parseApps(raw);
         }
         return cfg;
@@ -176,15 +166,6 @@ public final class JinFolderWidgetStore {
         return out;
     }
 
-    /** 默认应用：冻结名单顺序里前 16 个当前可启动的应用。 */
-    public static List<String> defaultApps(Context c) {
-        List<String> available = availableApps(c);
-        if (available.size() > DEFAULT_APP_COUNT) {
-            return new ArrayList<>(available.subList(0, DEFAULT_APP_COUNT));
-        }
-        return available;
-    }
-
     /**
      * 配置页可选的冻结名单应用：按名单顺序，只过滤已卸载/取不到应用信息的项。
      *
@@ -213,8 +194,8 @@ public final class JinFolderWidgetStore {
             return new ArrayList<>();
         }
         LinkedHashSet<String> ordered = new LinkedHashSet<>();
-        String raw = c.getSharedPreferences("freeze_list", Context.MODE_PRIVATE)
-                .getString("order", "");
+        String raw = c.getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, Context.MODE_PRIVATE)
+                .getString(com.jin.freeze.core.PrefKeys.ORDER, "");
         if (raw != null && !raw.isEmpty()) {
             for (String line : raw.split("\n")) {
                 String k = line == null ? "" : line.trim();
@@ -234,24 +215,6 @@ public final class JinFolderWidgetStore {
         return new ArrayList<>(ordered);
     }
 
-    /** 包是否还有可启动的 Launcher Activity（冻结停用中的应用也要算在内）。 */
-    public static boolean isLaunchable(Context c, String pkg) {
-        if (c == null || pkg == null || pkg.isEmpty()) {
-            return false;
-        }
-        try {
-            Intent intent = new Intent(Intent.ACTION_MAIN)
-                    .addCategory(Intent.CATEGORY_LAUNCHER)
-                    .setPackage(pkg);
-            List<ResolveInfo> list = c.getPackageManager().queryIntentActivities(
-                    intent, PackageManager.MATCH_DEFAULT_ONLY
-                            | PackageManager.MATCH_DISABLED_COMPONENTS);
-            return list != null && !list.isEmpty();
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
     /** 取应用信息；冻结停用的应用也要能取到。 */
     public static ApplicationInfo appInfo(Context c, String pkg) {
         if (c == null || pkg == null || pkg.isEmpty()) {
@@ -266,27 +229,16 @@ public final class JinFolderWidgetStore {
     }
 
     public static String packagePart(String key) {
-        int at = key == null ? -1 : key.lastIndexOf('@');
-        return at > 0 ? key.substring(0, at) : key;
+        return key == null ? null : com.jin.freeze.core.AppKey.packagePart(key);
     }
 
     public static int userIdPart(String key) {
-        int at = key == null ? -1 : key.lastIndexOf('@');
-        if (at >= 0) {
-            try {
-                return Integer.parseInt(key.substring(at + 1).trim());
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        return 0;
+        return com.jin.freeze.core.AppKey.userIdPart(key);
     }
 
     /** 与凚列表一致：999 叫双开，其它非主用户叫分身。 */
     public static String userSuffix(int userId) {
-        if (userId == 0) {
-            return "";
-        }
-        return userId == 999 ? "(双开)" : "(分身)";
+        return userId == 0 ? "" : com.jin.freeze.core.AppKey.cloneTag(userId);
     }
 
     public static String appLabel(Context c, String key, ApplicationInfo ai) {

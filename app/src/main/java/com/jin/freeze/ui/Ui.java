@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
@@ -44,6 +45,11 @@ public final class Ui {
      * 卡片页 / 半屏这类没有窗口 dim 的浮层用它压暗身后页面，观感与长按图标弹窗一致。
      */
     public static final int SHEET_SCRIM = 0x1F000000;
+
+    /** 应用图标为空时回退到系统默认应用图标（不另造占位图案）。 */
+    public static Drawable iconOrFallback(Context context, Drawable icon) {
+        return icon != null ? icon : ContextCompat.getDrawable(context, android.R.drawable.sym_def_app_icon);
+    }
 
     public static void dimLikeSheet(Window w) {
         if (w == null) {

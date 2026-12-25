@@ -71,8 +71,8 @@ public class QuickLaunchActivity extends Activity {
      * 2026-12-10 用户口径「给我恢复之前的 196 的」——照 2.10.26（v196）原样用系统文本 toast。
      */
     private void toast(CharSequence text) {
-        if (getSharedPreferences("freeze_list", MODE_PRIVATE)
-                .getBoolean("hide_toasts", false)) {
+        if (getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
+                .getBoolean(com.jin.freeze.core.PrefKeys.HIDE_TOASTS, false)) {
             return;
         }
         android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show();
@@ -161,8 +161,8 @@ public class QuickLaunchActivity extends Activity {
                     .putExtra(FreezeListActivity.EXTRA_CHECK_PRIV, true)
                     // 与桌面图标入口一致：半屏是透明窗口，先清掉旧任务里残留的页面
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-            if (getSharedPreferences("freeze_list", MODE_PRIVATE)
-                    .getBoolean("hide_recents", false)) {
+            if (getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
+                    .getBoolean(com.jin.freeze.core.PrefKeys.HIDE_RECENTS, false)) {
                 open.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
             }
             startActivity(open);
@@ -221,10 +221,10 @@ public class QuickLaunchActivity extends Activity {
             finish();
             return;
         }
-        boolean keepIcon = getSharedPreferences("freeze_list", MODE_PRIVATE)
-                .getBoolean("keep_icon", false);
+        boolean keepIcon = getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
+                .getBoolean(com.jin.freeze.core.PrefKeys.KEEP_LAUNCHER_ICON, false);
         boolean pause = com.jin.freeze.core.FreezeStyle.usePause(
-                this, t.pkg + "@" + t.user, t.pkg, keepIcon);
+                this, com.jin.freeze.core.AppKey.instanceKey(t.pkg, t.user), t.pkg, keepIcon);
         if (pause) {
             SuspendSupport.cliBatch(this, java.util.Collections.singletonList(t.pkg), null, false, t.user);
         }
@@ -458,10 +458,10 @@ public class QuickLaunchActivity extends Activity {
             finish();
             return;
         }
-        boolean keepIcon = getSharedPreferences("freeze_list", MODE_PRIVATE)
-                .getBoolean("keep_icon", false);
+        boolean keepIcon = getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
+                .getBoolean(com.jin.freeze.core.PrefKeys.KEEP_LAUNCHER_ICON, false);
         boolean pause = com.jin.freeze.core.FreezeStyle.usePause(
-                this, pkg + "@" + userId, pkg, keepIcon);
+                this, com.jin.freeze.core.AppKey.instanceKey(pkg, userId), pkg, keepIcon);
         if (pause) {
             SuspendSupport.cliBatch(this, java.util.Collections.singletonList(pkg), null, false, userId);
         }
@@ -638,8 +638,8 @@ public class QuickLaunchActivity extends Activity {
 
     /** 收壳之后的结果反馈：读 hide_toasts，走系统 toast（后台可入队，见 capsule）。 */
     private void notifyAndQuit(CharSequence text) {
-        if (getSharedPreferences("freeze_list", MODE_PRIVATE)
-                .getBoolean("hide_toasts", false)) {
+        if (getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
+                .getBoolean(com.jin.freeze.core.PrefKeys.HIDE_TOASTS, false)) {
             return;
         }
         capsule(text);
@@ -884,8 +884,7 @@ public class QuickLaunchActivity extends Activity {
      * 否则 disable-user，被 ROM 拦住停用时再降级 suspend。
      * 返回值语义照搬 Hail：null = 一个都没成功；1 个 = 应用名；多个 = 数量字符串。
      */
-    private String setListFrozen(boolean freeze) {
-        SharedPreferences sp = getSharedPreferences("freeze_list", MODE_PRIVATE);
+    private Set<String> resolveShortcutPkgs(SharedPreferences sp) {
         Set<String> pkgs = new HashSet<>(sp.getStringSet("pkgs", new HashSet<>()));
         // 自身快捷方式可以只对某几个分组生效：按分组索引挑出实例键，剩下的照旧走整批逻辑
         // （冻结保护、分身、暂停/停用通道、执行后核对全都不用重写）。
@@ -896,7 +895,7 @@ public class QuickLaunchActivity extends Activity {
             java.util.Collections.addAll(want, tagIds);
             pkgs.retainAll(com.jin.freeze.core.TagIndex.keysInTags(this, want));
             if (pkgs.isEmpty()) {
-                return "EMPTY";
+                return null;
             }
         }
         // 桌面小组件：只对配置里选中的应用执行；空列表也收窄成空，不能回落到整份名单
@@ -908,10 +907,14 @@ public class QuickLaunchActivity extends Activity {
             }
             pkgs.retainAll(want);
             if (pkgs.isEmpty()) {
-                return "EMPTY";
+                return null;
             }
         }
-        boolean keepIcon = sp.getBoolean("keep_launcher_icon", false);
+        return pkgs;
+    }
+
+    private BatchPlan prepareBatchPlan(boolean freeze, SharedPreferences sp, Set<String> pkgs) {
+        boolean keepIcon = sp.getBoolean(com.jin.freeze.core.PrefKeys.KEEP_LAUNCHER_ICON, false);
         // 用户标记隐藏的实例键：快捷方式冻结/解冻都不动它们；冻结时改走隐藏
         Set<String> hiddenKeys = com.jin.freeze.core.HideSupport.hiddenIntentKeys(this);
         PackageManager pm = getPackageManager();
@@ -960,6 +963,7 @@ public class QuickLaunchActivity extends Activity {
         // 主副联动：与底部按钮同一口径——冻结主应用时，把配了映射的副应用一并冻结。
         if (freeze) {
             Set<String> have = new HashSet<>(todo);
+            List<String> pendingSubs = new ArrayList<>();
             for (String p : new ArrayList<>(todo)) {
                 for (String subKey : com.jin.freeze.core.CompanionPairs.subsOf(this, p)) {
                     if (have.contains(subKey)) {
@@ -977,15 +981,28 @@ public class QuickLaunchActivity extends Activity {
                         if (!cloneTodo.contains(subKey)) {
                             cloneTodo.add(subKey);
                         }
-                    } else if (!todo.contains(subPkg)) {
-                        // 副应用若已冻结/暂停则跳过（复用后面的真值判断）
-                        Set<String> ss = suspendedBefore.contains(subPkg)
-                                ? suspendedBefore : SuspendSupport.suspendedAmong(java.util.Arrays.asList(subPkg));
-                        Boolean en = enabledOf(pm, subPkg);
-                        if (!ss.contains(subPkg) && !(en != null && !en)) {
-                            todo.add(subPkg);
-                        }
+                    } else if (!todo.contains(subPkg) && !pendingSubs.contains(subPkg)) {
+                        pendingSubs.add(subPkg);
                     }
+                }
+            }
+            // 副应用若不在本次名单里，暂停真值还没查过：缺失的合起来只查一次壳命令，
+            // 不再在循环里逐个 suspendedAmong（每个一次 dumpsys）
+            Set<String> subSusp = new HashSet<>(suspendedBefore);
+            List<String> needQuery = new ArrayList<>();
+            for (String subPkg : pendingSubs) {
+                if (!mainPkgs.contains(subPkg)) {
+                    needQuery.add(subPkg);
+                }
+            }
+            if (!needQuery.isEmpty()) {
+                subSusp.addAll(SuspendSupport.suspendedAmong(needQuery));
+            }
+            for (String subPkg : pendingSubs) {
+                boolean suspended = subSusp.contains(subPkg);
+                Boolean en = enabledOf(pm, subPkg);
+                if (!suspended && !(en != null && !en)) {
+                    todo.add(subPkg);
                 }
             }
         }
@@ -1013,7 +1030,63 @@ public class QuickLaunchActivity extends Activity {
             }
             cloneRun.add(key);
         }
-        // Dhizuku 只作用 user 0：分身实例跳过，主用户逐包走暂停/取消暂停
+        BatchPlan plan = new BatchPlan();
+        plan.keepIcon = keepIcon;
+        plan.hiddenKeys = hiddenKeys;
+        plan.mainPkgs = mainPkgs;
+        plan.suspendedBefore = suspendedBefore;
+        plan.whiteOn = whiteOn;
+        plan.whiteKeys = whiteKeys;
+        plan.todo = todo;
+        plan.cloneRun = cloneRun;
+        return plan;
+    }
+
+    private static final class BatchPlan {
+        boolean keepIcon;
+        Set<String> hiddenKeys;
+        List<String> mainPkgs;
+        Set<String> suspendedBefore;
+        boolean whiteOn;
+        Set<String> whiteKeys;
+        List<String> todo;
+        List<String> cloneRun;
+    }
+    private void revokeCloneSuspensions(List<String> cloneRun) {
+        if (!cloneRun.isEmpty()) {
+        // 分身同理：按各自的用户用一个 CLI 进程撤销暂停
+        java.util.Map<Integer, List<String>> byUser = new java.util.HashMap<>();
+        for (String key : cloneRun) {
+            int uid = userIdPart(key);
+            List<String> group = byUser.get(uid);
+            if (group == null) {
+                group = new ArrayList<>();
+                byUser.put(uid, group);
+            }
+            group.add(packagePart(key));
+        }
+        for (java.util.Map.Entry<Integer, List<String>> e : byUser.entrySet()) {
+            SuspendSupport.cliBatch(this, e.getValue(), null, false, e.getKey());
+        }
+        }
+    }
+
+    private String setListFrozen(boolean freeze) {
+        SharedPreferences sp = getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE);
+        Set<String> pkgs = resolveShortcutPkgs(sp);
+        if (pkgs == null) {
+            return "EMPTY";
+        }
+        BatchPlan plan = prepareBatchPlan(freeze, sp, pkgs);
+        boolean keepIcon = plan.keepIcon;
+        Set<String> hiddenKeys = plan.hiddenKeys;
+        List<String> mainPkgs = plan.mainPkgs;
+        Set<String> suspendedBefore = plan.suspendedBefore;
+        boolean whiteOn = plan.whiteOn;
+        Set<String> whiteKeys = plan.whiteKeys;
+        List<String> todo = plan.todo;
+        List<String> cloneRun = plan.cloneRun;
+        PackageManager pm = getPackageManager();
         final boolean dhizuku = DhizukuGate.only(this);
         if (dhizuku) {
             cloneRun.clear();
@@ -1123,10 +1196,15 @@ public class QuickLaunchActivity extends Activity {
         for (String key : cloneRun) {
             String pkg = packagePart(key);
             int userId = userIdPart(key);
-            cmd.append(freeze
-                            ? "pm disable-user --user " + userId
-                            : "pm unsuspend --user " + userId + "; pm enable --user " + userId)
-                    .append(" ").append(pkg).append(" >/dev/null 2>&1 & ");
+            if (freeze) {
+                cmd.append("pm disable-user --user ").append(userId).append(' ').append(pkg)
+                        .append(" >/dev/null 2>&1 & ");
+            } else {
+                // 两条命令都放进同一组里整体后台执行，避免 ; 把 & 只绑到后半句
+                cmd.append("{ pm unsuspend --user ").append(userId).append(' ').append(pkg)
+                        .append("; pm enable --user ").append(userId).append(' ').append(pkg)
+                        .append("; } >/dev/null 2>&1 & ");
+            }
         }
         if (!cloneRun.isEmpty()) {
             cmd.append("wait");
@@ -1160,22 +1238,7 @@ public class QuickLaunchActivity extends Activity {
                 SuspendSupport.unsuspendBatch(this, suspTodo);
             }
         }
-        if (!freeze && !cloneRun.isEmpty()) {
-            // 分身同理：按各自的用户用一个 CLI 进程撤销暂停
-            java.util.Map<Integer, List<String>> byUser = new java.util.HashMap<>();
-            for (String key : cloneRun) {
-                int uid = userIdPart(key);
-                List<String> group = byUser.get(uid);
-                if (group == null) {
-                    group = new ArrayList<>();
-                    byUser.put(uid, group);
-                }
-                group.add(packagePart(key));
-            }
-            for (java.util.Map.Entry<Integer, List<String>> e : byUser.entrySet()) {
-                SuspendSupport.cliBatch(this, e.getValue(), null, false, e.getKey());
-            }
-        }
+        revokeCloneSuspensions(cloneRun);
         if (dhizuku) {
             // 没有 shell：主用户逐包走 Dhizuku 暂停/取消暂停
             for (String p : todo) {

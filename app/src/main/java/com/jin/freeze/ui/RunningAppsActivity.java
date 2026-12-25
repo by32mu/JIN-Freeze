@@ -499,51 +499,6 @@ public class RunningAppsActivity extends JinPanelActivity {
         final Map<Integer, Long> ticks = new HashMap<>();
     }
 
-    private static Snap snap(String raw) {
-        Snap s = new Snap();
-        boolean saw = false;
-        for (String line : raw.split("\n")) {
-            String t = line.trim();
-            if (t.startsWith("cpu ")) {
-                String[] f = t.split("\\s+");
-                long sum = 0;
-                for (int i = 1; i < f.length && i <= 8; i++) {
-                    try {
-                        sum += Long.parseLong(f[i]);
-                    } catch (Exception ignored) {
-                    }
-                }
-                s.total = sum;
-                try {
-                    s.idle = Long.parseLong(f[4]) + Long.parseLong(f[5]);
-                } catch (Exception ignored) {
-                }
-                saw = true;
-                continue;
-            }
-            int sp = t.indexOf(' ');
-            int lp = t.lastIndexOf(')');
-            if (sp < 0 || lp <= sp) {
-                continue;
-            }
-            int pid;
-            try {
-                pid = Integer.parseInt(t.substring(0, sp));
-            } catch (Exception e) {
-                continue;
-            }
-            String[] f = t.substring(lp + 1).trim().split("\\s+");
-            if (f.length < 13) {
-                continue;
-            }
-            try {
-                s.ticks.put(pid, Long.parseLong(f[11]) + Long.parseLong(f[12]));
-                saw = true;
-            } catch (Exception ignored) {
-            }
-        }
-        return saw ? s : null;
-    }
 
     private static String section(String raw, String from, String to) {
         if (raw == null) {

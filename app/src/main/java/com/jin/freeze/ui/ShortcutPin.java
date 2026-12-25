@@ -10,7 +10,6 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.Toast;
 
 import androidx.core.content.pm.ShortcutInfoCompat;
 import androidx.core.content.pm.ShortcutManagerCompat;
@@ -705,7 +704,7 @@ public final class ShortcutPin {
     /** 名单里保存的自定义显示名（空 = 没重命名）。 */
     private static String customName(Context c, String key) {
         try {
-            String raw = c.getSharedPreferences("freeze_list", Context.MODE_PRIVATE)
+            String raw = c.getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, Context.MODE_PRIVATE)
                     .getString("app_names", "{}");
             return new org.json.JSONObject(raw).optString(key, "");
         } catch (Throwable ignored) {

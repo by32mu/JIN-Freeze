@@ -1,7 +1,6 @@
 package com.jin.freeze.ui;
 
 import android.app.AlertDialog;
-import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
@@ -34,7 +33,6 @@ import com.jin.freeze.R;
 import com.jin.freeze.core.AppIconCache;
 import com.jin.freeze.core.AuthMode;
 import com.jin.freeze.core.DhizukuGate;
-import com.jin.freeze.core.FreezeProtect;
 import com.jin.freeze.core.HideSupport;
 import com.jin.freeze.core.LaunchTarget;
 import com.jin.freeze.core.Pinyin;
@@ -455,7 +453,7 @@ public class AppFreezeActivity extends BaseActivity {
             return;
         }
         android.content.SharedPreferences fl =
-                getSharedPreferences("freeze_list", MODE_PRIVATE);
+                getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE);
         // 横幅：0 = 全透明，与全屏列表默认档一致
         int headerPct = Math.max(0, Math.min(100, fl.getInt("header_surface", 0)));
         View header = findViewById(R.id.pick_header);
@@ -677,7 +675,7 @@ public class AppFreezeActivity extends BaseActivity {
     }
 
     private static String instanceKey(String pkg, int userId) {
-        return pkg + "@" + userId;
+        return com.jin.freeze.core.AppKey.instanceKey(pkg, userId);
     }
 
     /** 白名单与冻结列表共用 freeze_list 里的 freeze_whitelist，白名单应用不会被冻结。 */
@@ -685,7 +683,7 @@ public class AppFreezeActivity extends BaseActivity {
         if (!com.jin.freeze.core.Whitelist.enabled(this)) {
             return false;
         }
-        Set<String> raw = getSharedPreferences("freeze_list", MODE_PRIVATE)
+        Set<String> raw = getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
                 .getStringSet("freeze_whitelist", null);
         if (raw == null || raw.isEmpty()) {
             return false;
@@ -695,12 +693,12 @@ public class AppFreezeActivity extends BaseActivity {
 
     /** 名单存储键：主用户用纯包名（兼容旧数据），分身才带「@用户」。 */
     private static String storageKey(String pkg, int userId) {
-        return userId == 0 ? pkg : instanceKey(pkg, userId);
+        return com.jin.freeze.core.AppKey.storageKey(pkg, userId);
     }
 
     /** 多用户实例的名称后缀：999 是双开，其余（如 10）是分身。括号用半角（2026-12-10 用户口径）。 */
     private static String cloneTag(int userId) {
-        return userId == 999 ? "(双开)" : "(分身)";
+        return com.jin.freeze.core.AppKey.cloneTag(userId);
     }
 
     /** 判断名单/顺序里的一条记录是否就是当前这个应用实例。 */
@@ -742,64 +740,9 @@ public class AppFreezeActivity extends BaseActivity {
         return key.replaceFirst("\\s*\\(\\s*\\d+\\s*\\)$", "").trim();
     }
 
-    private List<Integer> discoverUsers() {
-        Set<Integer> ids = new HashSet<>();
-        ids.add(0);
-        PrivShell.Result r = PrivShell.exec("pm list users", 15);
-        if (r.out != null) {
-            java.util.regex.Matcher m = java.util.regex.Pattern
-                    .compile("UserInfo\\{(\\d+):").matcher(r.out);
-            while (m.find()) {
-                try {
-                    ids.add(Integer.parseInt(m.group(1)));
-                } catch (NumberFormatException ignored) {
-                }
-            }
-        }
-        List<Integer> result = new ArrayList<>(ids);
-        Collections.sort(result);
-        return result;
-    }
 
-    private Set<String> listPackagesForUser(int userId) {
-        Set<String> packages = new HashSet<>();
-        PrivShell.Result r = PrivShell.exec("pm list packages --user " + userId, 30);
-        if (r.out == null) {
-            return packages;
-        }
-        for (String line : r.out.split("\\n")) {
-            String t = line.trim();
-            if (t.startsWith("package:")) {
-                String pkg = t.substring("package:".length()).trim();
-                // 系统/部分工作空间会把用户号拼在包名后（如 com.android.settings (10)），还原成真实包名
-                pkg = pkg.replaceFirst("\\s*\\(\\s*\\d+\\s*\\)$", "").trim();
-                if (!pkg.isEmpty()) {
-                    packages.add(pkg);
-                }
-            }
-        }
-        return packages;
-    }
 
     /** 指定用户下的系统应用包名：分身里只装着的系统组件也能归到「系统应用」分组。 */
-    private Set<String> listSystemPackagesForUser(int userId) {
-        Set<String> packages = new HashSet<>();
-        PrivShell.Result r = PrivShell.exec("pm list packages -s --user " + userId, 30);
-        if (r.out == null) {
-            return packages;
-        }
-        for (String line : r.out.split("\\n")) {
-            String t = line.trim();
-            if (t.startsWith("package:")) {
-                String pkg = t.substring("package:".length()).trim();
-                pkg = pkg.replaceFirst("\\s*\\(\\s*\\d+\\s*\\)$", "").trim();
-                if (!pkg.isEmpty()) {
-                    packages.add(pkg);
-                }
-            }
-        }
-        return packages;
-    }
 
     /** 一次取回多用户包信息的快照：把原来七八次 su 合并成两条 shell 命令。 */
     private static final class ShellSnapshot {
@@ -1665,7 +1608,7 @@ public class AppFreezeActivity extends BaseActivity {
 
     /** 冻结列表里的键：主用户是纯包名，分身是 pkg@uid（与冻结列表落盘格式一致）。 */
     private void loadFreezeListKeys() {
-        Set<String> raw = getSharedPreferences("freeze_list", MODE_PRIVATE)
+        Set<String> raw = getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
                 .getStringSet("pkgs", new HashSet<>());
         listKeys = new HashSet<>(raw);
     }
@@ -2106,7 +2049,7 @@ public class AppFreezeActivity extends BaseActivity {
             @Override
             public boolean shortcutAndComponentsEnabled() {
                 // 普通模式隐藏长按菜单里的「创快捷方式」
-                return getSharedPreferences("freeze_list", MODE_PRIVATE)
+                return getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
                         .getBoolean("geek_mode", true);
             }
 
@@ -2407,7 +2350,7 @@ public class AppFreezeActivity extends BaseActivity {
     }
 
     private SharedPreferences listPrefs() {
-        return getSharedPreferences("freeze_list", MODE_PRIVATE);
+        return getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE);
     }
 
     private boolean inFreezeList(App a) {
@@ -2441,7 +2384,7 @@ public class AppFreezeActivity extends BaseActivity {
             return;
         }
         SharedPreferences.Editor ed = fp.edit().putStringSet("pkgs", cur);
-        String raw = fp.getString("order", "");
+        String raw = fp.getString(com.jin.freeze.core.PrefKeys.ORDER, "");
         if (!raw.isEmpty()) {
             StringBuilder sb = new StringBuilder();
             for (String line : raw.split("\n")) {
@@ -2454,14 +2397,14 @@ public class AppFreezeActivity extends BaseActivity {
                 }
                 sb.append(p);
             }
-            ed.putString("order", sb.toString());
+            ed.putString(com.jin.freeze.core.PrefKeys.ORDER, sb.toString());
         }
         try {
-            JSONObject o = new JSONObject(fp.getString("app_tabs", "{}"));
+            JSONObject o = new JSONObject(fp.getString(com.jin.freeze.core.PrefKeys.APP_TABS, "{}"));
             String listKey = storageKey(a.pkg, a.userId);
             if (o.has(listKey)) {
                 o.remove(listKey);
-                ed.putString("app_tabs", o.toString());
+                ed.putString(com.jin.freeze.core.PrefKeys.APP_TABS, o.toString());
             }
         } catch (Exception ignored) {
         }
@@ -2476,7 +2419,7 @@ public class AppFreezeActivity extends BaseActivity {
         Set<String> cur = new HashSet<>(fp.getStringSet("pkgs", new HashSet<>()));
         cur.remove(storageKey(a.pkg, a.userId));
         SharedPreferences.Editor ed = fp.edit().putStringSet("pkgs", cur);
-        String raw = fp.getString("order", "");
+        String raw = fp.getString(com.jin.freeze.core.PrefKeys.ORDER, "");
         if (!raw.isEmpty()) {
             StringBuilder sb = new StringBuilder();
             for (String line : raw.split("\n")) {
@@ -2489,14 +2432,14 @@ public class AppFreezeActivity extends BaseActivity {
                 }
                 sb.append(p);
             }
-            ed.putString("order", sb.toString());
+            ed.putString(com.jin.freeze.core.PrefKeys.ORDER, sb.toString());
         }
         try {
-            JSONObject o = new JSONObject(fp.getString("app_tabs", "{}"));
+            JSONObject o = new JSONObject(fp.getString(com.jin.freeze.core.PrefKeys.APP_TABS, "{}"));
             String listKey = storageKey(a.pkg, a.userId);
             if (o.has(listKey)) {
                 o.remove(listKey);
-                ed.putString("app_tabs", o.toString());
+                ed.putString(com.jin.freeze.core.PrefKeys.APP_TABS, o.toString());
             }
         } catch (Exception ignored) {
         }
@@ -2515,7 +2458,7 @@ public class AppFreezeActivity extends BaseActivity {
         List<String> names = new ArrayList<>();
         List<Boolean> visibles = new ArrayList<>();
         try {
-            JSONArray arr = new JSONArray(fp.getString("tabs", ""));
+            JSONArray arr = new JSONArray(fp.getString(com.jin.freeze.core.PrefKeys.TABS, ""));
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) {
@@ -2557,7 +2500,7 @@ public class AppFreezeActivity extends BaseActivity {
         // 旧数据是单个分组字符串，新数据是数组；一个应用可以同时加入多个分组
         java.util.Set<String> mine = new java.util.LinkedHashSet<>();
         try {
-            Object v = new JSONObject(fp.getString("app_tabs", "{}")).opt(key);
+            Object v = new JSONObject(fp.getString(com.jin.freeze.core.PrefKeys.APP_TABS, "{}")).opt(key);
             if (v instanceof JSONArray) {
                 JSONArray arr = (JSONArray) v;
                 for (int i = 0; i < arr.length(); i++) {
@@ -2588,11 +2531,11 @@ public class AppFreezeActivity extends BaseActivity {
             }
             try {
                 // 移动语义：覆盖原有归属，只留目标分组
-                JSONObject o = new JSONObject(fp.getString("app_tabs", "{}"));
+                JSONObject o = new JSONObject(fp.getString(com.jin.freeze.core.PrefKeys.APP_TABS, "{}"));
                 JSONArray arr = new JSONArray();
                 arr.put(target.id);
                 o.put(key, arr);
-                fp.edit().putString("app_tabs", o.toString()).apply();
+                fp.edit().putString(com.jin.freeze.core.PrefKeys.APP_TABS, o.toString()).apply();
                 com.jin.freeze.core.SwipeFreeze.syncAsync(this);
                 JinToast.show(this, "已移动到「" + target.name + "」");
             } catch (Exception ignored) {
@@ -2625,7 +2568,7 @@ public class AppFreezeActivity extends BaseActivity {
     private void rememberClonePackages() {
         Set<String> pkgs = new HashSet<>();
         try {
-            Set<String> old = getSharedPreferences("freeze_list", MODE_PRIVATE)
+            Set<String> old = getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
                     .getStringSet("clone_pkgs", null);
             if (old != null) {
                 pkgs.addAll(old);
@@ -3143,8 +3086,8 @@ public class AppFreezeActivity extends BaseActivity {
     /** 批量冻结/解冻选中的应用：逐条执行并汇总成功/失败，失败项带 pm 原始报错。 */
     /** 全局「保留桌面图标」开关：没设置过偏好时用它兜底。 */
     private boolean keepLauncherIcon() {
-        return getSharedPreferences("freeze_list", MODE_PRIVATE)
-                .getBoolean("keep_launcher_icon", false);
+        return getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
+                .getBoolean(com.jin.freeze.core.PrefKeys.KEEP_LAUNCHER_ICON, false);
     }
 
     private void runBatch(boolean freeze) {
@@ -3422,14 +3365,6 @@ public class AppFreezeActivity extends BaseActivity {
                 && !low.contains("failure") && !low.contains("denied");
     }
 
-    private String labelOf(String pkg) {
-        for (App a : all) {
-            if (a.pkg.equals(pkg)) {
-                return a.label;
-            }
-        }
-        return pkg;
-    }
 
     private void launch(App a) {
         // 分身要在它自己的用户下解析启动组件：主应用被冻结时 PackageManager 会返回 null，

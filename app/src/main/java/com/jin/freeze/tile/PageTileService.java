@@ -3,14 +3,12 @@ package com.jin.freeze.tile;
 import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Intent;
-import android.content.pm.ShortcutManager;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 import android.widget.Toast;
 
-import com.jin.freeze.core.LaunchTarget;
 import com.jin.freeze.core.SelfShortcutStore;
 import com.jin.freeze.core.TileStore;
 import com.jin.freeze.ui.QuickLaunchActivity;

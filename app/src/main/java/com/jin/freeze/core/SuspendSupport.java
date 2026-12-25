@@ -269,27 +269,31 @@ public final class SuspendSupport {
         if (c != null) {
             prefs(c); // 初始化 appCtx，供 unsuspend / Dhizuku 判断使用
         }
-        // 2026-12-15 优化：解冻时调用方常常把「停用态（disabled-user）」的包也递进来，
-        // 这些包从来没被暂停过，对它们 pm unsuspend 只会打一行 "No change is needed"
-        // 空转（实测 200 个包两轮空跑 ~10 秒）。这里先按「本机暂停缓存」筛掉明显不在
-        // 暂停态的包——只做陈旧的纯白名单过滤，被跳过的不进任何 pm/CLI 调用。
-        Collection<String> work = pkgs;
-        if (appCtx != null) {
-            try {
-                Set<String> cachedSusp = cached(appCtx);
-                if (!cachedSusp.isEmpty()) {
-                    List<String> filtered = new ArrayList<>();
-                    for (String p : pkgs) {
-                        if (p == null || !p.matches("[A-Za-z0-9._]+")) {
-                            continue;
-                        }
-                        if (cachedSusp.contains(p)) {
-                            filtered.add(p);
-                        }
+        // 解冻时调用方常常把「停用态（disabled-user）」的包也递进来，这些包没被暂停过，
+        // 对它们 pm unsuspend 只会空转（200 个包约 10 秒）。这里先查一次系统真值、
+        // 只把确实处于暂停态的包送进 pm/CLI；不再用本地缓存做白名单——缓存可能缺项
+        // （外部/旧版本挂起的包），按缓存筛会漏解冻。
+        List<String> valid = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String p : pkgs) {
+            if (p != null && p.matches("[A-Za-z0-9._]+") && seen.add(p)) {
+                valid.add(p);
+            }
+        }
+        if (valid.isEmpty()) {
+            return new HashSet<>();
+        }
+        Collection<String> work = valid;
+        if (!dhizukuOnly()) {
+            Set<String> truth = suspendedTruth(valid);
+            if (truth != null) {
+                List<String> onlySusp = new ArrayList<>();
+                for (String p : valid) {
+                    if (truth.contains(p)) {
+                        onlySusp.add(p);
                     }
-                    work = filtered;
                 }
-            } catch (Throwable ignored) {
+                work = onlySusp;
             }
         }
         if (work.isEmpty()) {
@@ -297,15 +301,7 @@ public final class SuspendSupport {
         }
         if (dhizukuOnly()) {
             // 一次 DPM 调用批量恢复，避免逐包 binder（与 Hail / 冻结批量路径一致）
-            List<String> valid = new ArrayList<>();
-            for (String p : work) {
-                if (p != null && p.matches("[A-Za-z0-9._]+")) {
-                    valid.add(p);
-                }
-            }
-            if (!valid.isEmpty()) {
-                DhizukuGate.setSuspendedBatch(appCtx, valid, false);
-            }
+            DhizukuGate.setSuspendedBatch(appCtx, valid, false);
             for (String p : valid) {
                 notifyDone(listener, p);
             }
@@ -951,8 +947,15 @@ public final class SuspendSupport {
         StringBuilder cmd = new StringBuilder();
         for (String p : valid) {
             cmd.append("echo -n '").append(p).append(" '; ")
-                    .append("dumpsys package ").append(p)
-                    .append(" 2>/dev/null | grep -m1 -o 'suspended=[a-z]*' || true; ");
+                    .append("dumpsys package ").append(p).append(" 2>/dev/null");
+            if (userId == 0) {
+                cmd.append(" | grep -m1 -o 'suspended=[a-z]*' || true; ");
+            } else {
+                // 分身必须取该用户自己的 User <uid>: 行；主用户那行不是它的状态。
+                // 该分身没装这个包时查不到，用 echo 补换行，避免相邻包名粘成一行。
+                cmd.append(" | grep \"^ *User ").append(userId)
+                        .append(":\" | grep -m1 -o 'suspended=[a-z]*' || true; echo; ");
+            }
         }
         return cmd.toString();
     }

@@ -3,16 +3,13 @@ package com.jin.freeze.ui;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
-import android.graphics.Typeface;
 import android.os.Build;
-import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import com.jin.freeze.R;
 
 import java.io.ByteArrayInputStream;
 import java.math.BigInteger;

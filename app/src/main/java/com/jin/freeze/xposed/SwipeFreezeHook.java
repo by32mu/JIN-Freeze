@@ -21,7 +21,6 @@ import java.util.List;
  */
 final class SwipeFreezeHook {
 
-    private static final String TAG = "JinSwipeFreeze";
     private static final String ATMS = "com.android.server.wm.ActivityTaskManagerService";
     private static final String ATSS = "com.android.server.wm.ActivityTaskSupervisor";
 

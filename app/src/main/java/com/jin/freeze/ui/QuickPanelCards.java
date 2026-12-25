@@ -23,13 +23,10 @@ import com.jin.freeze.core.SystemUids;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 快面板里的两张小卡：正在运行 / 耗电审计。
@@ -40,7 +37,6 @@ public final class QuickPanelCards {
 
     /** 面板里先展示 6 条：快面板本身可滚动，条数太多会把下面的设置项顶出视野。 */
     private static final int ROWS = 6;
-    private static final String METRIC_KEY = "qp_proc_metric";
 
     private QuickPanelCards() {
     }

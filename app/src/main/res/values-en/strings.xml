@@ -3,17 +3,12 @@
     <string name="app_name">凚</string>
     <string name="module_description">Activate LSPosed privileged features for Jin</string>
     <string name="zone_title">Modding Assistant</string>
-    <string name="open_apk_label">Install APK with Assistant</string>
     <string name="sc_open_list">Open list</string>
     <string name="sc_open_list_long">Open frozen list</string>
     <string name="sc_freeze_all">Freeze all</string>
     <string name="sc_freeze_all_long">Freeze all apps in the list</string>
     <string name="sc_unfreeze_all">Unfreeze all</string>
     <string name="sc_unfreeze_all_long">Unfreeze all apps in the list</string>
-    <string name="tile_whitelist">Jin whitelist</string>
-    <string name="tile_hide_mode">Jin hidden apps</string>
-    <string name="tile_freeze_all">Jin freeze all</string>
-    <string name="tile_unfreeze_all">Jin unfreeze all</string>
     <!-- Desktop folder widget -->
     <string name="widget_folder_label">Jin folder</string>
     <string name="widget_folder_title">Jin</string>
@@ -32,8 +27,9 @@
     <string name="widget_action_title">Widget actions</string>
     <string name="widget_config_title">Widget settings</string>
     <string name="widget_config_cancel">Cancel</string>
-    <string name="widget_config_save">Save</string>
-    <string name="widget_config_selected">%d selected</string>
-    <string name="widget_select_all">Select all</string>
-    <string name="widget_unselect_all">Deselect all</string>
+    <string name="widget_background_alpha_title">Background opacity</string>
+    <string name="widget_button_alpha_title">Button opacity</string>
+    <string name="widget_button_alpha">%d%%</string>
+    <string name="widget_icon_size_title">Icon size</string>
+    <string name="widget_columns_title">Columns</string>
 </resources>

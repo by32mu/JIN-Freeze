@@ -212,7 +212,8 @@ public final class AppIconCache {
                 // 在小组件里按 bounds 同步 draw 会拿到错图（多个应用显示成同一个图标）
                 return new BitmapDrawable(c.getResources(), bmp);
             }
-            return d;
+            // toBitmap 失败（极端内存情况）不返回原始 Drawable：调用方约定拿到的是已渲染位图
+            return null;
         } catch (Exception e) {
             return null;
         }

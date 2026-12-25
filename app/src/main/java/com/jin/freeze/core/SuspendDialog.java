@@ -272,13 +272,6 @@ public final class SuspendDialog {
     }
 
     /** 出问题时能看出是「Shizuku 没连上」还是「权限没给」。 */
-    private static String shizukuState() {
-        try {
-            return "ping=" + Shizuku.pingBinder() + " perm=" + Shizuku.checkSelfPermission();
-        } catch (Throwable t) {
-            return "err=" + t;
-        }
-    }
 
     /**
      * 豁免隐藏 API：IPackageManager / SuspendDialogInfo$Builder / TRANSACTION_* 都是非 SDK 成员，

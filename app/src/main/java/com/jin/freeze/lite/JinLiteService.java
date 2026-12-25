@@ -129,14 +129,18 @@ public class JinLiteService extends IJinLite.Stub {
     private final Map<String, Long> shortcutWakeStart =
             Collections.synchronizedMap(new LinkedHashMap<>());
     private volatile String shortcutForegroundPkg = "";
+    private final File relayReqTmpFile = new File(RELAY_REQ_TMP);
+    private final File relayReqRootFile = new File(RELAY_REQ_ROOT);
+    private final File shortcutReqTmpFile = new File(SHORTCUT_REQ_TMP);
+    private final File shortcutReqRootFile = new File(SHORTCUT_REQ_ROOT);
     private final Runnable relayReqPoll = new Runnable() {
         @Override
         public void run() {
             try {
-                drainRelayRequest(new File(RELAY_REQ_TMP));
-                drainRelayRequest(new File(RELAY_REQ_ROOT));
-                drainShortcutRequest(new File(SHORTCUT_REQ_TMP));
-                drainShortcutRequest(new File(SHORTCUT_REQ_ROOT));
+                drainRelayRequest(relayReqTmpFile);
+                drainRelayRequest(relayReqRootFile);
+                drainShortcutRequest(shortcutReqTmpFile);
+                drainShortcutRequest(shortcutReqRootFile);
             } catch (Throwable ignored) {
             }
             handler.postDelayed(this, 500L);
@@ -326,11 +330,15 @@ public class JinLiteService extends IJinLite.Stub {
     private final Runnable planPoll = new Runnable() {
         @Override
         public void run() {
-            try {
-                runDuePlans();
-            } catch (Throwable ignored) {
+            boolean hasPlans = !plans.isEmpty();
+            if (hasPlans) {
+                try {
+                    runDuePlans();
+                } catch (Throwable ignored) {
+                }
             }
-            handler.postDelayed(this, 1000L);
+            // 没有计划时降到 5 秒一次，syncPlans 收到计划会立刻唤醒回到每秒 tick
+            handler.postDelayed(this, hasPlans ? 1000L : 5000L);
         }
     };
 
@@ -368,6 +376,11 @@ public class JinLiteService extends IJinLite.Stub {
             lastEvent = "syncPlans 解析失败:" + t;
         }
         plans = list;
+        if (!list.isEmpty()) {
+            // 空闲期轮询已降频，新同步到计划立即唤醒执行
+            handler.removeCallbacks(planPoll);
+            handler.post(planPoll);
+        }
     }
 
     /**
@@ -2230,7 +2243,7 @@ public class JinLiteService extends IJinLite.Stub {
     }
 
     private static String keyOf(String pkg, int userId) {
-        return userId == 0 ? pkg : pkg + "@" + userId;
+        return com.jin.freeze.core.AppKey.keyOf(pkg, userId);
     }
 
     /** 回前台：取消该实例尚未到点的定时冻结。 */
@@ -2804,7 +2817,6 @@ public class JinLiteService extends IJinLite.Stub {
     }
 
     /** 隐藏应用模式的系统隐藏位（ApplicationInfo.privateFlags & 1）。 */
-    private static final int FLAG_HIDDEN = 1;
     /** ApplicationInfo.FLAG_SUSPENDED：暂停冻结。 */
     private static final int FLAG_SUSPENDED = 1 << 30;
     /** 查隐藏应用必须带 MATCH_UNINSTALLED_PACKAGES，否则系统查不到被隐藏的包。 */
@@ -2975,20 +2987,11 @@ public class JinLiteService extends IJinLite.Stub {
     }
 
     private static int userId(String key) {
-        int at = key.lastIndexOf('@');
-        if (at > 0) {
-            try {
-                return Integer.parseInt(key.substring(at + 1).trim());
-            } catch (NumberFormatException ignored) {
-                return 0;
-            }
-        }
-        return 0;
+        return com.jin.freeze.core.AppKey.userIdPart(key);
     }
 
     private static String packagePart(String key) {
-        int at = key.lastIndexOf('@');
-        return at > 0 ? key.substring(0, at) : key;
+        return com.jin.freeze.core.AppKey.packagePart(key);
     }
 
     private static Set<String> toSet(String[] arr) {

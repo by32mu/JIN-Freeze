@@ -1,7 +1,6 @@
 package com.jin.freeze.core;
 
 import android.content.Context;
-import android.util.Log;
 
 import org.json.JSONObject;
 
@@ -116,11 +115,7 @@ public final class StatsStore {
     }
 
     public static String packagePart(String key) {
-        if (key == null) {
-            return "";
-        }
-        int at = key.indexOf('@');
-        return at > 0 ? key.substring(0, at) : key;
+        return AppKey.packagePart(key);
     }
 
     public static void record(Context ctx, String key, String action, String trigger, String channel) {
@@ -218,52 +213,68 @@ public final class StatsStore {
     }
 
     /** 后台线程读取：本地日志 + 三条常驻通道日志，解析后按时间排序。 */
-    public static Snapshot load(Context ctx) {
-        Snapshot snap = new Snapshot();
-        snap.loadedAt = System.currentTimeMillis();
-        List<String> blocks = new ArrayList<>();
-        try {
-            String local = readTextFile(new File(localPath(ctx)));
-            if (!local.trim().isEmpty()) {
-                blocks.add(local);
+    private static void collectLocalLogBlocks(Context ctx, List<String> blocks, Snapshot snap) {
+    try {
+        String local = readTextFile(new File(localPath(ctx)));
+        if (!local.trim().isEmpty()) {
+            blocks.add(local);
+            snap.sourceCount++;
+        }
+    } catch (Throwable ignored) {
+    }
+    }
+
+    private static void collectChannelLogBlocks(List<String> blocks, Snapshot snap) {
+    try {
+        String cmd = "echo '@@LSP'; cat " + PATH_LSP + " 2>/dev/null; "
+                + "echo '@@RF'; cat " + PATH_ROOTFLASH + " 2>/dev/null; "
+                + "echo '@@SH'; cat " + PATH_SHIZUKU + " 2>/dev/null; "
+                + "echo '@@END'";
+        PrivShell.Result r = PrivShell.exec(cmd, 5);
+        String out = r == null || r.out == null ? "" : r.out;
+        String[] names = {"lsp", "rf", "sh"};
+        for (String name : names) {
+            String body = section(out, "@@" + name.toUpperCase(Locale.US), name.equals("sh") ? "@@END" : "@@" + (name.equals("lsp") ? "RF" : "SH"));
+            if (!body.trim().isEmpty() && body.contains("{")) {
+                blocks.add(body);
                 snap.sourceCount++;
             }
-        } catch (Throwable ignored) {
         }
-        try {
-            String cmd = "echo '@@LSP'; cat " + PATH_LSP + " 2>/dev/null; "
-                    + "echo '@@RF'; cat " + PATH_ROOTFLASH + " 2>/dev/null; "
-                    + "echo '@@SH'; cat " + PATH_SHIZUKU + " 2>/dev/null; "
-                    + "echo '@@END'";
-            PrivShell.Result r = PrivShell.exec(cmd, 5);
-            String out = r == null || r.out == null ? "" : r.out;
-            String[] names = {"lsp", "rf", "sh"};
-            for (String name : names) {
-                String body = section(out, "@@" + name.toUpperCase(Locale.US), name.equals("sh") ? "@@END" : "@@" + (name.equals("lsp") ? "RF" : "SH"));
-                if (!body.trim().isEmpty() && body.contains("{")) {
-                    blocks.add(body);
-                    snap.sourceCount++;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
+    } catch (Throwable ignored) {
+    }
+    }
+
+    private static void summarizeOverall(Snapshot snap, List<String> blocks, long now) {
         for (String block : blocks) {
             parseInto(block, snap.events);
         }
         Collections.sort(snap.events, Comparator.comparingLong(e -> e.t));
-        long now = snap.loadedAt;
         long todayStart = startOfDay(now, 0);
         long weekStart = startOfDay(now, 6);
         snap.week = summarize(snap.events, weekStart, now, now);
         snap.today = summarize(snap.events, todayStart, now, now);
-        for (int i = 0; i < 7; i++) {
-            long ds = startOfDay(now, 6 - i);
-            snap.dayStarts[i] = ds;
-            long de = startOfDay(now, 5 - i);
-            Summary one = summarize(snap.events, ds, de, now);
-            snap.dayFrozenMs[i] = one.frozenMs;
-            snap.dayFreezeCount[i] = one.freezeCount + one.refreezeCount;
-        }
+    }
+
+    private static void summarizeRecentDays(Snapshot snap, long now) {
+    for (int i = 0; i < 7; i++) {
+        long ds = startOfDay(now, 6 - i);
+        snap.dayStarts[i] = ds;
+        long de = startOfDay(now, 5 - i);
+        Summary one = summarize(snap.events, ds, de, now);
+        snap.dayFrozenMs[i] = one.frozenMs;
+        snap.dayFreezeCount[i] = one.freezeCount + one.refreezeCount;
+    }
+    }
+
+    public static Snapshot load(Context ctx) {
+        Snapshot snap = new Snapshot();
+        snap.loadedAt = System.currentTimeMillis();
+        List<String> blocks = new ArrayList<>();
+        collectLocalLogBlocks(ctx, blocks, snap);
+        collectChannelLogBlocks(blocks, snap);
+        long now = snap.loadedAt;
+        summarizeOverall(snap, blocks, now);
+        summarizeRecentDays(snap, now);
         return snap;
     }
 
@@ -337,12 +348,6 @@ public final class StatsStore {
         return cal.getTimeInMillis();
     }
 
-    private static boolean isTempThaw(String trigger) {
-        String t = trigger == null ? "" : trigger.toLowerCase(Locale.US);
-        return t.contains("thaw") || t.contains("relay") || t.contains("shortcut")
-                || t.contains("launch") || t.contains("pair") || t.contains("unlock")
-                || t.contains("screen_on") || t.contains("screen-on") || t.contains("fast");
-    }
 
     private static boolean isRefreeze(Event e) {
         if (ACTION_REFREEZE.equals(e.action)) {

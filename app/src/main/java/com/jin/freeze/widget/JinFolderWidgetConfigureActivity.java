@@ -1,7 +1,5 @@
 package com.jin.freeze.widget;
 
-import android.app.Activity;
-import android.app.AlertDialog;
 import android.appwidget.AppWidgetManager;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
@@ -15,11 +13,9 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
-import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -127,6 +123,12 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
 
     /** 点右上角「保存」：把当前界面状态写入配置并刷新桌面小组件。 */
     private void save() {
+        JinFolderWidgetStore.Config cfg = collectConfigFromUi();
+        config = cfg;
+        persistConfigAndFinish(cfg);
+    }
+
+    private JinFolderWidgetStore.Config collectConfigFromUi() {
         JinFolderWidgetStore.Config cfg = new JinFolderWidgetStore.Config();
         cfg.title = titleEdit.getText() == null ? "" : titleEdit.getText().toString();
         cfg.showNames = showNamesOn;
@@ -140,8 +142,10 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
                 cfg.apps.add(key);
             }
         }
-        cfg.hasSavedApps = true;
-        config = cfg;
+        return cfg;
+    }
+
+    private void persistConfigAndFinish(JinFolderWidgetStore.Config cfg) {
         JinFolderWidgetStore.save(this, widgetId, cfg);
         JinFolderWidgetProvider.refreshAll(getApplicationContext());
         Intent result = new Intent();
@@ -154,26 +158,7 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
         return getColor(resId);
     }
 
-    private View buildUi() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        if (plainSkin()) {
-            scroll.setBackgroundColor(col(R.color.page_bg));
-        } else {
-            scroll.setBackgroundColor(Color.TRANSPARENT);
-        }
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = Ui.dp(this, 18);
-        root.setPadding(pad, Ui.dp(this, 14), pad, Ui.dp(this, 28));
-        scroll.addView(root, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // 标题栏
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
+    private void addHeaderNavigation(LinearLayout header) {
         TextView back = new TextView(this);
         back.setText("‹");
         back.setTextSize(30);
@@ -191,6 +176,9 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
         title.setTextColor(col(R.color.text_primary));
         header.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+    }
+
+    private void addHeaderSaveButton(LinearLayout header) {
         // 右上角「保存」文字按钮
         TextView saveBtn = new TextView(this);
         saveBtn.setText("保存");
@@ -214,15 +202,61 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
                 saveBtn.setLayoutParams(saveLp);
             }
         });
+    }
+
+    private void buildConfigHeader(LinearLayout root) {
+        // 标题栏
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        addHeaderNavigation(header);
+        addHeaderSaveButton(header);
         root.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        addSpace(root, 12);
+    }
 
-        // 小组件标题 + 小组件应用名：同一排、左右各半，各自独立卡片，每张小卡只留一行
-        LinearLayout topRow = new LinearLayout(this);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
-        topRow.setGravity(Gravity.CENTER_VERTICAL);
+    private void bindTitleEditInteractions(LinearLayout titleCard) {
+        titleCard.setOnClickListener(v -> {
+            titleEdit.requestFocus();
+            titleEdit.setCursorVisible(true);
+            titleEdit.setSelection(titleEdit.getText().length());
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager)
+                            getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showSoftInput(titleEdit,
+                        android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+        titleEdit.setOnFocusChangeListener((v, hasFocus) -> {
+            titleEdit.setCursorVisible(hasFocus);
+        });
+    }
 
+    private void watchTitleImeVisibility(LinearLayout root) {
+        // 输入法收起时停止光标闪动并恢复未编辑状态
+        final boolean[] imeWasVisible = {false};
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            android.graphics.Rect vis = new android.graphics.Rect();
+            getWindow().getDecorView().getWindowVisibleDisplayFrame(vis);
+            int rootH = v.getRootView().getHeight();
+            boolean imeVisible = rootH - vis.bottom > Ui.dp(this, 120);
+            if (imeVisible == imeWasVisible[0]) {
+                return;
+            }
+            imeWasVisible[0] = imeVisible;
+            if (!imeVisible) {
+                if (titleEdit.hasFocus()) {
+                    titleEdit.clearFocus();
+                }
+                titleEdit.setCursorVisible(false);
+            } else if (titleEdit.hasFocus()) {
+                titleEdit.setCursorVisible(true);
+            }
+        });
+    }
+
+    private void addTitleCard(LinearLayout topRow, LinearLayout root) {
         LinearLayout titleCard = card();
         titleCard.setOrientation(LinearLayout.HORIZONTAL);
         titleCard.setGravity(Gravity.CENTER_VERTICAL);
@@ -255,45 +289,14 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tcolLp.leftMargin = Ui.dp(this, 2);
         titleCard.addView(titleInputCol, tcolLp);
-        titleCard.setOnClickListener(v -> {
-            titleEdit.requestFocus();
-            titleEdit.setCursorVisible(true);
-            titleEdit.setSelection(titleEdit.getText().length());
-            android.view.inputmethod.InputMethodManager imm =
-                    (android.view.inputmethod.InputMethodManager)
-                            getSystemService(INPUT_METHOD_SERVICE);
-            if (imm != null) {
-                imm.showSoftInput(titleEdit,
-                        android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-            }
-        });
-        titleEdit.setOnFocusChangeListener((v, hasFocus) -> {
-            titleEdit.setCursorVisible(hasFocus);
-        });
-        // 输入法收起时停止光标闪动并恢复未编辑状态
-        final boolean[] imeWasVisible = {false};
-        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            android.graphics.Rect vis = new android.graphics.Rect();
-            getWindow().getDecorView().getWindowVisibleDisplayFrame(vis);
-            int rootH = v.getRootView().getHeight();
-            boolean imeVisible = rootH - vis.bottom > Ui.dp(this, 120);
-            if (imeVisible == imeWasVisible[0]) {
-                return;
-            }
-            imeWasVisible[0] = imeVisible;
-            if (!imeVisible) {
-                if (titleEdit.hasFocus()) {
-                    titleEdit.clearFocus();
-                }
-                titleEdit.setCursorVisible(false);
-            } else if (titleEdit.hasFocus()) {
-                titleEdit.setCursorVisible(true);
-            }
-        });
+        bindTitleEditInteractions(titleCard);
+        watchTitleImeVisibility(root);
         LinearLayout.LayoutParams titleClp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         topRow.addView(titleCard, titleClp);
+    }
 
+    private void addNamesCard(LinearLayout topRow) {
         LinearLayout namesCard = card();
         namesCard.setOrientation(LinearLayout.HORIZONTAL);
         namesCard.setGravity(Gravity.CENTER_VERTICAL);
@@ -321,13 +324,22 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         namesClp.leftMargin = Ui.dp(this, 10);
         topRow.addView(namesCard, namesClp);
+    }
+
+    private void addTitleAndNamesRow(LinearLayout root) {
+        // 小组件标题 + 小组件应用名：同一排、左右各半，各自独立卡片，每张小卡只留一行
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        addTitleCard(topRow, root);
+
+        addNamesCard(topRow);
 
         root.addView(topRow, cardParams());
+    }
 
-        // 透明度 + 图标大小
-        LinearLayout optsCard = card();
-        addSpace(optsCard, 2);
-
+    private void addAlphaSliderRow(LinearLayout optsCard) {
         alphaSeek = new SeekBar(this);
         applyPrettySeekBar(alphaSeek);
         alphaSeek.setMax(100);
@@ -348,7 +360,9 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
             public void onStopTrackingTouch(SeekBar seekBar) {
             }
         });
+    }
 
+    private void addButtonAlphaSliderRow(LinearLayout optsCard) {
         buttonSeek = new SeekBar(this);
         applyPrettySeekBar(buttonSeek);
         buttonSeek.setMax(100);
@@ -369,7 +383,9 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
             public void onStopTrackingTouch(SeekBar seekBar) {
             }
         });
+    }
 
+    private void addIconSizeSliderRow(LinearLayout optsCard) {
         iconSeek = new SeekBar(this);
         applyPrettySeekBar(iconSeek);
         iconSeek.setMax(JinFolderWidgetStore.MAX_ICON_SIZE - JinFolderWidgetStore.MIN_ICON_SIZE);
@@ -391,7 +407,9 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
             public void onStopTrackingTouch(SeekBar seekBar) {
             }
         });
+    }
 
+    private void addColumnsSliderRow(LinearLayout optsCard) {
         columnsSeek = new SeekBar(this);
         applyPrettySeekBar(columnsSeek);
         columnsSeek.setMax(JinFolderWidgetStore.MAX_COLUMNS - JinFolderWidgetStore.MIN_COLUMNS);
@@ -413,8 +431,24 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
             public void onStopTrackingTouch(SeekBar seekBar) {
             }
         });
-        root.addView(optsCard, cardParams());
+    }
 
+    private void addWidgetOptionsCard(LinearLayout root) {
+        // 透明度 + 图标大小
+        LinearLayout optsCard = card();
+        addSpace(optsCard, 2);
+
+        addAlphaSliderRow(optsCard);
+
+        addButtonAlphaSliderRow(optsCard);
+
+        addIconSizeSliderRow(optsCard);
+
+        addColumnsSliderRow(optsCard);
+        root.addView(optsCard, cardParams());
+    }
+
+    private void addAppsPickerCard(LinearLayout root) {
         // 应用多选
         LinearLayout appsCard = card();
         if (!plainSkin()) {
@@ -423,6 +457,14 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
             appsCard.setBackground(null);
             appsCard.setPadding(0, 0, 0, 0);
         }
+        LinearLayout appsHeader = buildAppsPickerHeader();
+        appsCard.addView(appsHeader, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        populateAppsPickerBody(appsCard);
+        root.addView(appsCard, cardParams());
+    }
+
+    private LinearLayout buildAppsPickerHeader() {
         LinearLayout appsHeader = new LinearLayout(this);
         appsHeader.setOrientation(LinearLayout.HORIZONTAL);
         appsHeader.setGravity(Gravity.CENTER_VERTICAL);
@@ -444,30 +486,64 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
                 pickAllBtn.setLayoutParams(pallLp);
             }
         });
-        appsCard.addView(appsHeader, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return appsHeader;
+    }
 
+    private void populateAppsPickerBody(LinearLayout appsCard) {
+        resetAppsPickerState();
+        if (appKeys.isEmpty()) {
+            addEmptyAppsPlaceholder(appsCard);
+        } else {
+            buildTaggedApps(appsCard);
+        }
+    }
+
+    private void resetAppsPickerState() {
         appKeys.clear();
         selectedKeys.clear();
         byTag.clear();
         chipViews.clear();
         appKeys.addAll(JinFolderWidgetStore.availableApps(this));
-        if (appKeys.isEmpty()) {
-            TextView empty = new TextView(this);
-            empty.setText(R.string.widget_folder_no_apps);
-            empty.setTextSize(14);
-            empty.setTextColor(col(R.color.text_secondary));
-            empty.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
-            appsCard.addView(empty);
+    }
+
+    private void addEmptyAppsPlaceholder(LinearLayout appsCard) {
+        TextView empty = new TextView(this);
+        empty.setText(R.string.widget_folder_no_apps);
+        empty.setTextSize(14);
+        empty.setTextColor(col(R.color.text_secondary));
+        empty.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+        appsCard.addView(empty);
+    }
+
+    private View buildUi() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        if (plainSkin()) {
+            scroll.setBackgroundColor(col(R.color.page_bg));
         } else {
-            buildTaggedApps(appsCard);
+            scroll.setBackgroundColor(Color.TRANSPARENT);
         }
-        root.addView(appsCard, cardParams());
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(this, 18);
+        root.setPadding(pad, Ui.dp(this, 14), pad, Ui.dp(this, 28));
+        scroll.addView(root, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        buildConfigHeader(root);
+        addSpace(root, 12);
+
+        addTitleAndNamesRow(root);
+
+        addWidgetOptionsCard(root);
+
+        addAppsPickerCard(root);
 
         return scroll;
     }
 
-    private void buildTaggedApps(LinearLayout parent) {
+    private void collectAppsByTag() {
         // 分组沿用凚列表的自定义分组（用户应用 / 自定义标签），不新增「全部应用」
         Map<String, List<String>> tagMap = TagIndex.tagsOfKeys(this, appKeys);
         for (String key : appKeys) {
@@ -486,7 +562,9 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
                 }
             }
         }
+    }
 
+    private void buildTagChipBar(LinearLayout parent) {
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
         tagChips = new LinearLayout(this);
@@ -499,8 +577,9 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
         hlp.topMargin = Ui.dp(this, 10);
         hlp.bottomMargin = Ui.dp(this, 4);
         parent.addView(hsv, hlp);
+    }
 
-        List<String> visibleTags = new ArrayList<>();
+    private void buildTagChips(List<String> visibleTags) {
         for (TagIndex.Tag tag : TagIndex.tabs(this)) {
             List<String> keys = byTag.get(tag.id);
             if (keys == null || keys.isEmpty()) {
@@ -524,6 +603,9 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
             tagChips.addView(chip, clp);
             chipViews.put(tag.id, chip);
         }
+    }
+
+    private void addAllAppsChip(List<String> visibleTags) {
         if (visibleTags.isEmpty()) {
             byTag.put("all", new ArrayList<>(appKeys));
             TextView chip = new TextView(this);
@@ -539,14 +621,29 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
             chipViews.put("all", chip);
             visibleTags.add("all");
         }
+    }
 
+    private void buildAppListContainer(LinearLayout parent) {
         appListContainer = new LinearLayout(this);
         appListContainer.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         llp.topMargin = Ui.dp(this, 2);
         parent.addView(appListContainer, llp);
+    }
 
+    private void buildTaggedApps(LinearLayout parent) {
+        collectAppsByTag();
+
+        buildTagChipBar(parent);
+
+        List<String> visibleTags = new ArrayList<>();
+        buildTagChips(visibleTags);
+        if (visibleTags.isEmpty()) {
+            addAllAppsChip(visibleTags);
+        }
+
+        buildAppListContainer(parent);
         selectTag(visibleTags.get(0));
     }
 
@@ -562,6 +659,50 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
         rebuildAppRows();
     }
 
+    private void buildAppGrid(List<String> keys) {
+        // 宫格：每行 4 个，列间 8dp 间隔，最左/最右卡片边缘与上方卡片框对齐
+        final int cols = 4;
+        final int gap = Ui.dp(this, 8);
+        LinearLayout row = null;
+        for (int i = 0; i < keys.size(); i++) {
+            int col = i % cols;
+            if (col == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = Ui.dp(this, 6);
+                appListContainer.addView(row, rlp);
+            } else {
+                View spacer = new View(this);
+                row.addView(spacer, new LinearLayout.LayoutParams(
+                        gap, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            clp.topMargin = Ui.dp(this, 4);
+            clp.bottomMargin = Ui.dp(this, 4);
+            row.addView(buildAppCell(keys.get(i)), clp);
+        }
+        fillEmptyGridTail(row, keys.size(), cols, gap);
+    }
+
+    private void fillEmptyGridTail(LinearLayout row, int used, int cols, int gap) {
+        // 末行补空位，保持列宽与间隔一致
+        if (row == null || used % cols == 0) {
+            return;
+        }
+        for (int i = used % cols; i < cols; i++) {
+            if (i > 0) {
+                row.addView(new View(this), new LinearLayout.LayoutParams(
+                        gap, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            row.addView(new View(this), new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+    }
+
     private void rebuildAppRows() {
         if (appListContainer == null) {
             return;
@@ -569,42 +710,7 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
         appListContainer.removeAllViews();
         List<String> keys = byTag.get(currentTagId);
         if (keys != null) {
-            // 宫格：每行 4 个，列间 8dp 间隔，最左/最右卡片边缘与上方卡片框对齐
-            final int cols = 4;
-            final int gap = Ui.dp(this, 8);
-            LinearLayout row = null;
-            for (int i = 0; i < keys.size(); i++) {
-                int col = i % cols;
-                if (col == 0) {
-                    row = new LinearLayout(this);
-                    row.setOrientation(LinearLayout.HORIZONTAL);
-                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-                    rlp.topMargin = Ui.dp(this, 6);
-                    appListContainer.addView(row, rlp);
-                } else {
-                    View spacer = new View(this);
-                    row.addView(spacer, new LinearLayout.LayoutParams(
-                            gap, ViewGroup.LayoutParams.WRAP_CONTENT));
-                }
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                clp.topMargin = Ui.dp(this, 4);
-                clp.bottomMargin = Ui.dp(this, 4);
-                row.addView(buildAppCell(keys.get(i)), clp);
-            }
-            // 末行补空位，保持列宽与间隔一致
-            if (row != null && keys.size() % cols != 0) {
-                for (int i = keys.size() % cols; i < cols; i++) {
-                    if (i > 0) {
-                        row.addView(new View(this), new LinearLayout.LayoutParams(
-                                gap, ViewGroup.LayoutParams.WRAP_CONTENT));
-                    }
-                    row.addView(new View(this), new LinearLayout.LayoutParams(
-                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                }
-            }
+            buildAppGrid(keys);
         }
         updateSelectedCount();
     }
@@ -612,6 +718,40 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
     private List<String> currentKeys() {
         List<String> keys = byTag.get(currentTagId);
         return keys == null ? new ArrayList<>() : keys;
+    }
+
+    private void addAppIcon(LinearLayout cell, final String key) {
+        final int iconPx = Ui.dp(this, 46);
+        ImageView icon = new ImageView(this);
+        Drawable placeholder = getPackageManager().getDefaultActivityIcon();
+        if (placeholder != null) {
+            icon.setImageDrawable(placeholder);
+        }
+        GradientDrawable round = new GradientDrawable();
+        round.setShape(GradientDrawable.RECTANGLE);
+        round.setColor(0x00000000);
+        round.setCornerRadius(Math.max(Ui.dp(this, 6), (int) (iconPx * 0.18f)));
+        icon.setBackground(round);
+        icon.setClipToOutline(true);
+        cell.addView(icon, new LinearLayout.LayoutParams(iconPx, iconPx));
+        loadIconAsync(key, icon);
+    }
+
+    private void addAppName(LinearLayout cell, final String key) {
+        ApplicationInfo ai = JinFolderWidgetStore.appInfo(this, JinFolderWidgetStore.packagePart(key));
+        TextView name = new TextView(this);
+        name.setText(JinFolderWidgetStore.appLabel(this, key, ai));
+        name.setTextSize(11f);
+        name.setTextColor(col(R.color.text_primary));
+        name.setGravity(Gravity.CENTER);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nameLp.topMargin = Ui.dp(this, 6);
+        nameLp.leftMargin = Ui.dp(this, 2);
+        nameLp.rightMargin = Ui.dp(this, 2);
+        cell.addView(name, nameLp);
     }
 
     private View buildAppCell(final String key) {
@@ -627,35 +767,9 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
         cell.setClickable(true);
         cell.setFocusable(true);
 
-        final int iconPx = Ui.dp(this, 46);
-        ImageView icon = new ImageView(this);
-        Drawable placeholder = getPackageManager().getDefaultActivityIcon();
-        if (placeholder != null) {
-            icon.setImageDrawable(placeholder);
-        }
-        GradientDrawable round = new GradientDrawable();
-        round.setShape(GradientDrawable.RECTANGLE);
-        round.setColor(0x00000000);
-        round.setCornerRadius(Math.max(Ui.dp(this, 6), (int) (iconPx * 0.18f)));
-        icon.setBackground(round);
-        icon.setClipToOutline(true);
-        cell.addView(icon, new LinearLayout.LayoutParams(iconPx, iconPx));
-        loadIconAsync(key, icon);
+        addAppIcon(cell, key);
 
-        ApplicationInfo ai = JinFolderWidgetStore.appInfo(this, JinFolderWidgetStore.packagePart(key));
-        TextView name = new TextView(this);
-        name.setText(JinFolderWidgetStore.appLabel(this, key, ai));
-        name.setTextSize(11f);
-        name.setTextColor(col(R.color.text_primary));
-        name.setGravity(Gravity.CENTER);
-        name.setSingleLine(true);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nameLp.topMargin = Ui.dp(this, 6);
-        nameLp.leftMargin = Ui.dp(this, 2);
-        nameLp.rightMargin = Ui.dp(this, 2);
-        cell.addView(name, nameLp);
+        addAppName(cell, key);
 
         wrap.addView(cell, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -682,27 +796,38 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
     /** 与凚设置页 okSwitchView 同款：横向圆角轨道 + 白色圆钮。 */
     private FrameLayout buildSettingsSwitch(boolean on) {
         final int h = Ui.dp(this, 14);
+        FrameLayout track = buildSwitchTrack(h, on);
+        track.addView(buildSwitchKnob(h, on), buildSwitchKnobLayout(h, on));
+        return track;
+    }
+
+    private FrameLayout buildSwitchTrack(int h, boolean on) {
         FrameLayout track = new FrameLayout(this);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
         bg.setCornerRadius(h / 2f);
         bg.setColor(on ? Ui.color(this, R.color.blue) : 0xFFC6C9CE);
         track.setBackground(bg);
+        return track;
+    }
 
+    private View buildSwitchKnob(int h, boolean on) {
         View knob = new View(this);
         GradientDrawable kb = new GradientDrawable();
         kb.setShape(GradientDrawable.OVAL);
         kb.setColor(0xFFFFFFFF);
         knob.setBackground(kb);
+        return knob;
+    }
 
+    private FrameLayout.LayoutParams buildSwitchKnobLayout(int h, boolean on) {
         int size = h - Ui.dp(this, 4);
         FrameLayout.LayoutParams klp = new FrameLayout.LayoutParams(size, size);
         klp.gravity = Gravity.CENTER_VERTICAL | (on ? Gravity.END : Gravity.START);
         int edge = Ui.dp(this, 2);
         klp.leftMargin = edge;
         klp.rightMargin = edge;
-        track.addView(knob, klp);
-        return track;
+        return klp;
     }
 
     private void updateSettingsSwitch(FrameLayout track, boolean on) {
@@ -723,14 +848,14 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
     }
 
     /** 与凚设置页同款滑块：细圆角槽 + 浅色胶囊把手。 */
-    private void applyPrettySeekBar(SeekBar bar) {
-        int trackColor = (getColor(R.color.text_secondary) & 0x00FFFFFF) | 0x3D000000;
-        int thumbColor = getColor(R.color.text_secondary);
+    private void applyPrettySeekTrack(SeekBar bar, int trackColor) {
         bar.setProgressDrawable(new SlimSeekTrack(trackColor,
                 Ui.dp(this, 2f), 0));
         bar.setSplitTrack(false);
+    }
+
+    private void applyPrettySeekThumb(SeekBar bar, int thumbColor, int th) {
         int tw = Ui.dp(this, 8);
-        int th = Ui.dp(this, 3.5f);
         GradientDrawable thumb = new GradientDrawable();
         thumb.setShape(GradientDrawable.RECTANGLE);
         thumb.setColor(thumbColor);
@@ -738,11 +863,23 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
         thumb.setSize(tw, th);
         bar.setThumb(thumb);
         bar.setThumbOffset(0);
+    }
+
+    private void applyPrettySeekBarMetrics(SeekBar bar, int th) {
         bar.setPadding(bar.getPaddingLeft(), Ui.dp(this, 4),
                 Ui.dp(this, 24), Ui.dp(this, 4));
         int barH = Math.max(th + Ui.dp(this, 4), Ui.dp(this, 10));
         bar.setMinimumHeight(barH);
         bar.setMaxHeight(barH);
+    }
+
+    private void applyPrettySeekBar(SeekBar bar) {
+        int trackColor = (getColor(R.color.text_secondary) & 0x00FFFFFF) | 0x3D000000;
+        int thumbColor = getColor(R.color.text_secondary);
+        applyPrettySeekTrack(bar, trackColor);
+        int th = Ui.dp(this, 3.5f);
+        applyPrettySeekThumb(bar, thumbColor, th);
+        applyPrettySeekBarMetrics(bar, th);
     }
 
     /** 圆角槽；与设置页 SlimSeekTrack 同款。 */
@@ -837,24 +974,28 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
     }
 
     private void loadIconAsync(final String key, final ImageView view) {
+        AppIconCache.EXEC.execute(() -> loadIconInBackground(key, view));
+    }
+
+    private void loadIconInBackground(String key, ImageView view) {
         final String pkg = JinFolderWidgetStore.packagePart(key);
         final ApplicationInfo ai = JinFolderWidgetStore.appInfo(this, pkg);
-        AppIconCache.EXEC.execute(() -> {
-            Drawable d = null;
-            try {
-                d = AppIconCache.load(getApplicationContext(), pkg, ai);
-            } catch (Throwable ignored) {
-            }
-            if (d == null) {
-                return;
-            }
-            final Drawable icon = d;
-            runOnUiThread(() -> {
-                if (!isFinishing() && !isDestroyed()) {
-                    view.setImageDrawable(icon);
-                }
-            });
-        });
+        Drawable d = null;
+        try {
+            d = AppIconCache.load(getApplicationContext(), pkg, ai);
+        } catch (Throwable ignored) {
+        }
+        if (d == null) {
+            return;
+        }
+        final Drawable icon = d;
+        runOnUiThread(() -> applyLoadedIcon(view, icon));
+    }
+
+    private void applyLoadedIcon(ImageView view, Drawable icon) {
+        if (!isFinishing() && !isDestroyed()) {
+            view.setImageDrawable(icon);
+        }
     }
 
     private void updateSelectedCount() {
@@ -865,40 +1006,55 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
         }
     }
 
+    private void applyTitleAndNamesConfig() {
+        titleEdit.setText(config.title == null ? "" : config.title);
+        showNamesOn = config.showNames;
+        if (namesTrack != null) {
+            updateSettingsSwitch(namesTrack, showNamesOn);
+        }
+    }
+
+    private void applyAlphaSlidersConfig() {
+        // 透明度语义：0% = 不透明，100% = 全透明，越大越透明
+        int alphaProgress = Math.round((255 - config.backgroundAlpha) * 100f / 255f);
+        alphaSeek.setProgress(JinFolderWidgetStore.clamp(alphaProgress, 0, 100));
+        alphaValue.setText(getString(R.string.widget_background_alpha, alphaSeek.getProgress()));
+        int buttonProgress = Math.round((255 - config.buttonAlpha) * 100f / 255f);
+        buttonSeek.setProgress(JinFolderWidgetStore.clamp(buttonProgress, 0, 100));
+        buttonValue.setText(getString(R.string.widget_button_alpha, buttonSeek.getProgress()));
+    }
+
+    private void applySizeSlidersConfig() {
+        iconSeek.setProgress(JinFolderWidgetStore.clamp(
+                config.iconSize - JinFolderWidgetStore.MIN_ICON_SIZE,
+                0, JinFolderWidgetStore.MAX_ICON_SIZE - JinFolderWidgetStore.MIN_ICON_SIZE));
+        iconValue.setText(getString(R.string.widget_icon_size_value,
+                JinFolderWidgetStore.MIN_ICON_SIZE + iconSeek.getProgress()));
+        columnsSeek.setProgress(JinFolderWidgetStore.clamp(
+                config.columns - JinFolderWidgetStore.MIN_COLUMNS,
+                0, JinFolderWidgetStore.MAX_COLUMNS - JinFolderWidgetStore.MIN_COLUMNS));
+        columnsValue.setText(getString(R.string.widget_columns_value,
+                JinFolderWidgetStore.MIN_COLUMNS + columnsSeek.getProgress()));
+    }
+
+    private void applySelectedKeysConfig() {
+        // config.apps 在 load() 里已经处理过「没保存过时默认前 16 个」
+        Set<String> checked = new HashSet<>(config.apps);
+        selectedKeys.clear();
+        for (String key : appKeys) {
+            if (checked.contains(key)) {
+                selectedKeys.add(key);
+            }
+        }
+    }
+
     private void applyConfigToUi() {
         loadingConfig = true;
         try {
-            titleEdit.setText(config.title == null ? "" : config.title);
-            showNamesOn = config.showNames;
-            if (namesTrack != null) {
-                updateSettingsSwitch(namesTrack, showNamesOn);
-            }
-            // 透明度语义：0% = 不透明，100% = 全透明，越大越透明
-            int alphaProgress = Math.round((255 - config.backgroundAlpha) * 100f / 255f);
-            alphaSeek.setProgress(JinFolderWidgetStore.clamp(alphaProgress, 0, 100));
-            alphaValue.setText(getString(R.string.widget_background_alpha, alphaSeek.getProgress()));
-            int buttonProgress = Math.round((255 - config.buttonAlpha) * 100f / 255f);
-            buttonSeek.setProgress(JinFolderWidgetStore.clamp(buttonProgress, 0, 100));
-            buttonValue.setText(getString(R.string.widget_button_alpha, buttonSeek.getProgress()));
-            iconSeek.setProgress(JinFolderWidgetStore.clamp(
-                    config.iconSize - JinFolderWidgetStore.MIN_ICON_SIZE,
-                    0, JinFolderWidgetStore.MAX_ICON_SIZE - JinFolderWidgetStore.MIN_ICON_SIZE));
-            iconValue.setText(getString(R.string.widget_icon_size_value,
-                    JinFolderWidgetStore.MIN_ICON_SIZE + iconSeek.getProgress()));
-            columnsSeek.setProgress(JinFolderWidgetStore.clamp(
-                    config.columns - JinFolderWidgetStore.MIN_COLUMNS,
-                    0, JinFolderWidgetStore.MAX_COLUMNS - JinFolderWidgetStore.MIN_COLUMNS));
-            columnsValue.setText(getString(R.string.widget_columns_value,
-                    JinFolderWidgetStore.MIN_COLUMNS + columnsSeek.getProgress()));
-
-            // config.apps 在 load() 里已经处理过「没保存过时默认前 16 个」
-            Set<String> checked = new HashSet<>(config.apps);
-            selectedKeys.clear();
-            for (String key : appKeys) {
-                if (checked.contains(key)) {
-                    selectedKeys.add(key);
-                }
-            }
+            applyTitleAndNamesConfig();
+            applyAlphaSlidersConfig();
+            applySizeSlidersConfig();
+            applySelectedKeysConfig();
             rebuildAppRows();
         } finally {
             loadingConfig = false;
@@ -974,16 +1130,4 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
         return v;
     }
 
-    private TextView button(String text, boolean primary) {
-        TextView v = new TextView(this);
-        v.setText(text);
-        v.setTextSize(16);
-        v.setTypeface(Typeface.DEFAULT_BOLD);
-        v.setGravity(Gravity.CENTER);
-        v.setBackgroundResource(primary ? R.drawable.bg_btn_blue : R.drawable.bg_btn_soft);
-        v.setTextColor(primary ? 0xFFFFFFFF : col(R.color.text_primary));
-        v.setClickable(true);
-        v.setFocusable(true);
-        return v;
-    }
 }

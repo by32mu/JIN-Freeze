@@ -47,7 +47,7 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
     private static final String KEY_SNAPSHOT_DIRTY = "refreeze_snapshot_dirty";
     private static final String KEY_LAST_MAINTAIN = "refreeze_last_maintain";
     private static final String KEY_LAST_KEYS = "refreeze_last_keys";
-    private static final String KEY_KEEP_LAUNCHER_ICON = "keep_launcher_icon";
+    private static final String KEY_KEEP_LAUNCHER_ICON = com.jin.freeze.core.PrefKeys.KEEP_LAUNCHER_ICON;
     private static final int JOB_ID = 0x4A1F;
     /** 打开列表后等界面稳定再检查快照，合并同一轮多次 reload。 */
     private static final long MAINTAIN_DELAY_MS = 1500L;
@@ -644,18 +644,10 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
     }
 
     private static String packagePart(String key) {
-        int at = key.lastIndexOf('@');
-        return at > 0 ? key.substring(0, at) : key;
+        return AppKey.packagePart(key);
     }
 
     private static int userIdPart(String key) {
-        int at = key.lastIndexOf('@');
-        if (at >= 0) {
-            try {
-                return Integer.parseInt(key.substring(at + 1).trim());
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        return 0;
+        return AppKey.userIdPart(key);
     }
 }

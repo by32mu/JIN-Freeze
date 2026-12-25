@@ -1,7 +1,6 @@
 package com.jin.freeze.ui;
 
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -40,8 +39,8 @@ public final class JinToast {
         }
         final Context app = c.getApplicationContext();
         // 设置里勾了「去掉 toast 提示」后统一静默，调用点不用各写一遍
-        if (app.getSharedPreferences("freeze_list", Context.MODE_PRIVATE)
-                .getBoolean("hide_toasts", false)) {
+        if (app.getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, Context.MODE_PRIVATE)
+                .getBoolean(com.jin.freeze.core.PrefKeys.HIDE_TOASTS, false)) {
             return;
         }
         // 批量冻结等工作线程也会调到，Toast 构造要求有 Looper，统一投到主线程

@@ -16,6 +16,7 @@ import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -103,7 +104,7 @@ public final class HideSupport {
     // ---------------- 实例键 ----------------
 
     public static String key(String pkg, int userId) {
-        return userId == 0 ? pkg : pkg + "@" + userId;
+        return AppKey.keyOf(pkg, userId);
     }
 
     public static String pkgOf(String key) {
@@ -149,6 +150,75 @@ public final class HideSupport {
         } catch (Throwable t) {
             return ledger(c).contains(pkg);
         }
+    }
+
+    /** 已知 ApplicationInfo 时复用同一份，避免首帧循环里对每个包重复 getApplicationInfo。 */
+    public static boolean systemHiddenOne(Context c, String pkg, int userId, ApplicationInfo ai) {
+        if (pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        if (userId != 0) {
+            return ledger(c).contains(key(pkg, userId));
+        }
+        if (ai == null) {
+            return systemHiddenOne(c, pkg, userId);
+        }
+        try {
+            exemptHiddenApi();
+            Field f = ApplicationInfo.class.getField("privateFlags");
+            return (f.getInt(ai) & PRIVATE_FLAG_HIDDEN) != 0;
+        } catch (Throwable t) {
+            return ledger(c).contains(pkg);
+        }
+    }
+
+    private static Boolean flagsHidden(ApplicationInfo ai) {
+        try {
+            exemptHiddenApi();
+            Field f = ApplicationInfo.class.getField("privateFlags");
+            return (f.getInt(ai) & PRIVATE_FLAG_HIDDEN) != 0;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 批量读真值：返回已隐藏的实例键。主用户复用传入的 ApplicationInfo，读不到的按账本。 */
+    public static Set<String> hiddenAmong(Context c, Collection<String> keys,
+            Map<String, ApplicationInfo> infos) {
+        if (keys == null || keys.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<String> out = new HashSet<>();
+        Set<String> book = null;
+        for (String k : keys) {
+            if (k == null || k.isEmpty()) {
+                continue;
+            }
+            if (book == null) {
+                book = ledger(c);
+            }
+            String pkg = pkgOf(k);
+            int uid = userIdOf(k);
+            Boolean hidden;
+            if (uid != 0) {
+                hidden = book.contains(k);
+            } else {
+                ApplicationInfo ai = infos == null ? null : infos.get(pkg);
+                if (ai != null) {
+                    Boolean h = flagsHidden(ai);
+                    hidden = h == null ? null : (h || book.contains(pkg));
+                } else {
+                    hidden = hiddenOne(c, pkg, 0);
+                }
+            }
+            if (hidden == null) {
+                hidden = book.contains(k) || book.contains(pkg);
+            }
+            if (hidden) {
+                out.add(k);
+            }
+        }
+        return out;
     }
 
     /** TRUE=已隐藏、FALSE=未隐藏、null=没读到（调用方按账本兜底）。 */

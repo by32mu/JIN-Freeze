@@ -52,7 +52,6 @@ public class LiquidBgDrawable extends Drawable {
     /** 整层不透明度（0–255）：「设置页与快面板透明度」派发下来的那一档。 */
     private int drawAlpha = 255;
     /** 与 LiquidBgView 同一档：10fps 慢速漂移。 */
-    private static final long FRAME_DELAY_MS = 100;
     // 玻璃底板本身不再各自定时重绘：页面里往往有十几块，
     // 每块 10fps 会叠加成 120fps 的逐帧刷新。漂移动画统一交给页面的 LiquidBgView，
     // 底板只画一次静态底色（半透明叠加，肉眼几乎看不出差别）。
