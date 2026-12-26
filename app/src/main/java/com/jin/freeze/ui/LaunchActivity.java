@@ -48,11 +48,11 @@ public class LaunchActivity extends androidx.appcompat.app.AppCompatActivity {
             // 2.10.63：完全照 IceBox MainAppActivity 的做法——入口壳是透明主题、不画任何内容，
             // 在 onCreate 里立刻用 NEW_TASK|CLEAR_TASK 在同任务切到欢迎 Splash 并 finish，
             // 避免入口壳自己的窗口/任务切换闪一下。
-            // 【红线】AndroidManifest 里 LaunchActivity 必须是 Theme.Jin.EntryTransparent 且
-            // 不设 taskAffinity，与欢迎 Splash/主界面同属默认任务；不要改回 Theme.Jin.Entry +
-            // com.jin.freeze.entry 独立任务（2.10.74-1 那样改回会让 HyperOS 冷启动先显示
-            // 白色占位卡）。这里是冷启动白闪问题的根因点，只许改主题/任务归属，不许改
-            // Donghua 欢迎动画与半屏面板动画的任何时长/透明度/位移。
+            // 【红线】其他品牌桌面入口保持 MainLauncher → FreezeListActivity 直启（HyperOS/kpad
+            // 不白闪）；vivo / iQOO 由 JinApp 只启用 VivoLauncher alias 指向本类，复刻用户确认
+            // vivo 正常的 2.30.4 入口结构（独立 entry 任务 + Theme.Jin.Entry）。不要把本类改回
+            // 所有品牌的唯一 LAUNCHER，也不要给非 vivo 启用 entry 任务入口。
+            // 只许改入口主题/任务归属，不许改 Donghua 欢迎动画与半屏面板动画的任何时长/透明度/位移。
             startDonghuaSplash();
             return;
         }

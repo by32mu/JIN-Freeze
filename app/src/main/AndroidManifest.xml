@@ -56,28 +56,16 @@
         <!-- 模块声明只用 META-INF/xposed（module.prop + java_init.list + scope.list，静态作用域），
              不写旧 API 的 xposedmodule meta-data，与 hyper2B 的接入方式一致 -->
 
-        <!-- 桌面图标入口壳：作为唯一 LAUNCHER，保留 295 的快速显示链。
-             手机实体快捷键（如 Moto 快捷键「启动应用 → 凚」）按桌面入口拉起时必须
-             先经过这里，再复用/启动 singleTask 主界面；主界面直接当 LAUNCHER 时，
-             开启「隐藏后台」后主界面任务被排除出最近任务，实体键会拉不起界面。
-             入口壳必须用透明主题 Theme.Jin.EntryTransparent、不设 taskAffinity，
-             与欢迎 Splash/主界面同属默认任务（2.10.63 起做法）：
-             独立 .entry 空壳任务会让 HyperOS 启动动画先绑在没画过帧的任务上，
-             冷启动出白色占位卡（2.10.74-1 回退后复现，2.20.1/2.30.4 已恢复同任务）。
-             红线：只改入口壳主题/任务归属，不改 Donghua 欢迎动画与半屏面板动画。 -->
+        <!-- vivo / iQOO 专用桌面入口目标：由 JinApp 按机型只启用 VivoLauncher alias 指向本类。
+             复刻用户此前确认 vivo 正常的 2.30.4 入口结构（独立 entry 任务 + Theme.Jin.Entry），
+             其他品牌仍由 MainLauncher alias 直启 FreezeListActivity，避免 HyperOS(kpad) 白闪。
+             红线：不许更改 Donghua 欢迎动画与半屏面板动画。 -->
         <activity
             android:name=".ui.LaunchActivity"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:theme="@style/Theme.Jin.EntryTransparent">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/shortcuts" />
-        </activity>
+            android:taskAffinity="com.jin.freeze.entry"
+            android:theme="@style/Theme.Jin.Entry" />
 
         <!-- 2.10.63-donghua：冰箱式欢迎 Splash（仅在 donghua 半屏模式由 LaunchActivity 拉起；
              与 FreezePanelActivity 同为默认 taskAffinity，面板 singleTask 直接叠在本页之上，
@@ -232,15 +220,47 @@
         </activity>
 
         <!-- 主界面：半屏、全屏、隐藏后台合并为同一个 singleTask Activity。
-             形态由 Intent / fullscreen_open 在内部切换，任务里始终只有同一条记录；
+             桌面入口由下面两个 activity-alias 按机型二选一，只影响桌面解析到的入口：
+             - MainLauncher：非 vivo 默认启用，直启本界面（HyperOS/kpad 不白闪）；
+             - VivoLauncher：vivo/iQOO 启用，指向 LaunchActivity 的独立 entry 任务入口。
+             形态由 Intent / fullscreen_open 在内部切换；桌面 MAIN/LAUNCHER 直启时
+             由 FreezeListActivity 自己补启动参数，并在半屏 + 欢迎动画开启时转发到 DonghuaSplash。
              「隐藏最近任务」由页面运行时通过 AppTask.setExcludeFromRecents 同步。
-             不再直接作为 LAUNCHER，统一由 LaunchActivity 入口壳分流（与 295 一致）。 -->
+             红线：不许更改 Donghua 欢迎动画与半屏面板动画。 -->
         <activity
             android:name=".ui.FreezeListActivity"
-            android:exported="false"
+            android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.Jin.Full"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity-alias
+            android:name=".ui.MainLauncher"
+            android:targetActivity=".ui.FreezeListActivity"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.VivoLauncher"
+            android:targetActivity=".ui.LaunchActivity"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity-alias>
 
         <!-- 搜索入口：选择应用加入名单 -->
         <activity

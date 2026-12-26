@@ -2,7 +2,9 @@ package com.jin.freeze;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 
 import com.jin.freeze.core.AuthMode;
@@ -75,9 +77,67 @@ public class JinApp extends Application {
         return t;
     });
 
+
+    /**
+     * vivo / iQOO 兼容：只把桌面解析到的入口 alias 切到 LaunchActivity（独立 entry 任务，
+     * 与用户此前确认 vivo 正常的 2.30.4 入口结构一致）。其他品牌保持 MainLauncher
+     * 直启 FreezeListActivity，避免 HyperOS/kpad 冷启动白卡。两个 Activity 自身都能被
+     * 内部正常调用；这里不涉及任何欢迎动画或面板动画参数。
+     */
+    void applyVivoLauncherAlias() {
+        try {
+            final boolean vivo = com.jin.freeze.ui.FreezeListActivity.isVivoOriginOs();
+            PackageManager pm = getPackageManager();
+            ComponentName main = new ComponentName(this, "com.jin.freeze.ui.MainLauncher");
+            ComponentName vivoAlias = new ComponentName(this, "com.jin.freeze.ui.VivoLauncher");
+            boolean mainOn = isLauncherAliasOn(pm, main, true);
+            boolean vivoOn = isLauncherAliasOn(pm, vivoAlias, false);
+            if (vivo) {
+                // 先启用新入口再停用旧入口，尽量避免桌面图标短暂消失。
+                if (!vivoOn) {
+                    pm.setComponentEnabledSetting(vivoAlias,
+                            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                            PackageManager.DONT_KILL_APP);
+                }
+                if (mainOn) {
+                    pm.setComponentEnabledSetting(main,
+                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                            PackageManager.DONT_KILL_APP);
+                }
+            } else {
+                if (!mainOn) {
+                    pm.setComponentEnabledSetting(main,
+                            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                            PackageManager.DONT_KILL_APP);
+                }
+                if (vivoOn) {
+                    pm.setComponentEnabledSetting(vivoAlias,
+                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                            PackageManager.DONT_KILL_APP);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean isLauncherAliasOn(PackageManager pm, ComponentName name, boolean defaultOn) {
+        int state = pm.getComponentEnabledSetting(name);
+        if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+            return true;
+        }
+        if (state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                || state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+                || state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED) {
+            return false;
+        }
+        // COMPONENT_ENABLED_STATE_DEFAULT：按清单里的 enabled 默认值（升级后重置时会回到这里）。
+        return defaultOn;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        applyVivoLauncherAlias();
         // 「主题模式」先于任何界面创建下发，避免冷启动先按系统深浅画一帧再跳色
         ThemeMode.apply(this);
         com.jin.freeze.core.LangManager.init(this);

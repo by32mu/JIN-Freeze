@@ -1596,6 +1596,35 @@ public class FreezeListActivity extends BaseActivity {
                 && !intent.hasExtra(EXTRA_FORCE_PANEL);
     }
 
+    /**
+     * 桌面图标直启（MainLauncher alias 或直启 Intent）时，保留原来
+     * LaunchActivity.startDonghuaSplash 的欢迎 Splash 分流：仅在欢迎动画开启且当前为
+     * 半屏形态时拉起 DonghuaSplashActivity 再进面板。只在真正的桌面 MAIN/LAUNCHER
+     * Intent 上触发，内部跳转（带 EXTRA_FORCE_PANEL）与 recreate 不会走这里。
+     * 红线：这里只决定是否进入欢迎 Splash，不修改动画本身。
+     */
+    private boolean shouldStartDonghuaSplashOnDirectLaunch() {
+        if (!com.jin.freeze.ui.donghua.DonghuaConfig.ENABLED) {
+            return false;
+        }
+        if (!isDirectLauncherIntent(getIntent())) {
+            return false;
+        }
+        return !prefs().getBoolean(KEY_FULLSCREEN_OPEN, true);
+    }
+
+    private void startDonghuaSplashAndFinish() {
+        Intent target = new Intent(this, com.jin.freeze.ui.donghua.DonghuaSplashActivity.class);
+        if (!isVivoOriginOs()) {
+            target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        }
+        // vivo / iQOO 兼容：欢迎 Splash 在同一任务内接力，避免 OriginOS 在任务清空/重建
+        // 时拿旧任务预览帧（固定分组页）当启动动画首帧；不改任何动画参数，其它厂商保持原行为。
+        startActivity(target);
+        overridePendingTransition(0, 0);
+        finish();
+    }
+
     /** 给桌面直接启动的 Intent 补齐原来由 LaunchActivity 注入的启动参数。 */
     private void normalizeDirectLauncherIntent(Intent intent) {
         if (!isDirectLauncherIntent(intent)) {
@@ -1977,6 +2006,13 @@ public class FreezeListActivity extends BaseActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (shouldStartDonghuaSplashOnDirectLaunch()) {
+            // 必须先调用 super.onCreate（BaseActivity 的初始化），否则系统会抛
+            // SuperNotCalledException；之后只转发到欢迎 Splash 并结束本实例。
+            super.onCreate(savedInstanceState);
+            startDonghuaSplashAndFinish();
+            return;
+        }
         refactorStep596();
         autoOpt664_0(savedInstanceState);
         sAlive = new java.lang.ref.WeakReference<>(this);
@@ -5655,7 +5691,7 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     /** vivo / iQOO 机型：OriginOS 呼出动画会复用旧任务预览帧，需要在退出时清系统预览缓存。 */
-    private static boolean isVivoOriginOs() {
+    public static boolean isVivoOriginOs() {
         String brand = (android.os.Build.MANUFACTURER + "/" + android.os.Build.BRAND)
                 .toLowerCase(java.util.Locale.ROOT);
         return brand.contains("vivo") || brand.contains("iqoo");

@@ -145,6 +145,11 @@ public class DonghuaSplashActivity extends AppCompatActivity implements DonghuaL
                 .getBoolean(com.jin.freeze.core.PrefKeys.HIDE_RECENTS, false)) {
             intent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
         }
+        if (FreezeListActivity.isVivoOriginOs()) {
+            // vivo / iQOO 兼容：面板接棒时不播系统转场，避免 OriginOS 在转场期间
+            // 先展示旧分组预览帧；Splash 自身的淡出动画与面板入场动画完全不变。
+            intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        }
         startActivity(intent);
         // 禁止系统默认切页动画，面板透明窗口直接叠在蓝色 Splash 上
         overridePendingTransition(0, 0);
