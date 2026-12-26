@@ -56,18 +56,20 @@
         <!-- 模块声明只用 META-INF/xposed（module.prop + java_init.list + scope.list，静态作用域），
              不写旧 API 的 xposedmodule meta-data，与 hyper2B 的接入方式一致 -->
 
-        <!-- 桌面图标入口壳：恢复 295 的入口结构，作为唯一 LAUNCHER。
+        <!-- 桌面图标入口壳：作为唯一 LAUNCHER，保留 295 的快速显示链。
              手机实体快捷键（如 Moto 快捷键「启动应用 → 凚」）按桌面入口拉起时必须
              先经过这里，再复用/启动 singleTask 主界面；主界面直接当 LAUNCHER 时，
              开启「隐藏后台」后主界面任务被排除出最近任务，实体键会拉不起界面。
-             入口壳单独用 com.jin.freeze.entry 任务并从创建起排除最近任务，
-             拉起目标后再 finish，既保留 295 的快速显示链，也不会留下空壳任务。 -->
+             入口壳必须用透明主题 Theme.Jin.EntryTransparent、不设 taskAffinity，
+             与欢迎 Splash/主界面同属默认任务（2.10.63 起做法）：
+             独立 .entry 空壳任务会让 HyperOS 启动动画先绑在没画过帧的任务上，
+             冷启动出白色占位卡（2.10.74-1 回退后复现，2.20.1/2.30.4 已恢复同任务）。
+             红线：只改入口壳主题/任务归属，不改 Donghua 欢迎动画与半屏面板动画。 -->
         <activity
             android:name=".ui.LaunchActivity"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:taskAffinity="com.jin.freeze.entry"
-            android:theme="@style/Theme.Jin.Entry">
+            android:theme="@style/Theme.Jin.EntryTransparent">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

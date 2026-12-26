@@ -790,6 +790,8 @@ public class FreezeListActivity extends BaseActivity {
     private int fabAppliedY = Integer.MIN_VALUE;
     /** 全屏页底部导航栏（经典三键）高度：悬浮按钮贴底时要减掉，否则会被导航栏压住。 */
     private int navBottomInsetPx;
+    /** 半屏面板的底部安全区（小白条/导航栏高度）：面板背景延伸到屏幕底，底栏/按钮按它内缩。 */
+    private int panelNavBottomInsetPx;
     /** 长按冻结按钮浮出的一键解冻小图标。 */
     private View unfreezeFab;
     /** 设置页「静默打开置灰图标」勾选框：后台定时冻结打开时要跟着一起勾上。 */
@@ -1875,19 +1877,22 @@ public class FreezeListActivity extends BaseActivity {
                             ? 0 : Math.max(bars.top, statusBarReservePx);
                     // 全屏列表不为键盘让位：底栏和冻结按钮保持原位，键盘直接盖在上面；
                     // 半屏浮层仍按键盘高度让位，避免搜索框被挡住。
-                    int bottom = panelMode ? Math.max(bars.bottom, ime.bottom) : bars.bottom;
+                    // 半屏和全屏一样铺到屏幕最下沿（小白条/导航栏后面）：底边不再给 content
+                    // 整块让位，而是把 bars.bottom 作为安全区留给底栏内边距、悬浮按钮和浮条，
+                    // 面板背景 bg_sheet 一直延伸到底，导航栏区域不再露出一条桌面。
+                    int bottom = panelMode ? ime.bottom : bars.bottom;
                     insetTarget.setPadding(bars.left, top, bars.right, bottom);
                     // 本类接管了 insets 监听，键盘可见性要回传给 BaseActivity 控制搜索框光标
                     applyImeState(insets.isVisible(WindowInsetsCompat.Type.ime()));
-                    // 全屏页的悬浮冻结按钮直接挂在 page_root 上，不跟着内层 padding 走：
-                    // 经典三键导航时底部要再让出一块，否则按钮会被导航栏压住（半屏面板自身已避让）
-                    if (!panelMode) {
-                        navBottomInsetPx = bars.bottom;
-                        if (fabGroup != null) {
-                            fabGroup.post(FreezeListActivity.this::applyFabPosition);
-                        }
-                    } else {
-                        navBottomInsetPx = 0;
+                    // 悬浮冻结按钮/底部浮条直接挂在 page_root 上，不跟着内层 padding 走，
+                    // 导航栏高度要自己在这里扣掉（全屏经典三键、半屏小白条同理）。
+                    navBottomInsetPx = bars.bottom;
+                    if (panelMode) {
+                        panelNavBottomInsetPx = bars.bottom;
+                        applyPanelBottomInset();
+                        applyPanelFabPosition();
+                    } else if (fabGroup != null) {
+                        fabGroup.post(FreezeListActivity.this::applyFabPosition);
                     }
                     updateDockBottomMargin();
                     return insets;
@@ -4752,12 +4757,44 @@ public class FreezeListActivity extends BaseActivity {
         }
     }
 
+    /**
+     * 半屏适配小白条/导航栏：面板背景（bg_sheet）继续铺到屏幕最下沿，
+     * 只把底栏内部内容抬高导航栏高度，避免搜索/布局按钮被手势条或三键导航压住；
+     * 面板总高同步加回这段，保持面板顶边位置不变（只延伸下沿）。
+     */
+    private void applyPanelBottomInset() {
+        int inset = panelNavBottomInsetPx;
+        View bar = findViewById(R.id.panel_bottom_bar);
+        if (bar != null) {
+            ViewGroup.LayoutParams lp = bar.getLayoutParams();
+            if (lp != null) {
+                int wantH = Ui.dp(this, 54) + inset;
+                if (lp.height != wantH) {
+                    lp.height = wantH;
+                    bar.setLayoutParams(lp);
+                }
+            }
+            if (bar.getPaddingBottom() != inset) {
+                bar.setPadding(bar.getPaddingLeft(), bar.getPaddingTop(),
+                        bar.getPaddingRight(), inset);
+            }
+        }
+        View panel = findViewById(R.id.panel);
+        if (panel != null) {
+            setPanelHeight(panel, panelContentPx
+                    + (panelHandleEnabled ? panelHandleHeightPx() : 0));
+        }
+    }
+
     private void setPanelHeight(View panel, int h) {
+        // h 是内容区 + 把手；面板背景额外向下延伸 panelNavBottomInsetPx 贴到屏幕底，
+        // 让小白条/导航栏区域也被 bg_sheet 盖住，面板顶边保持原位。
+        int total = h + panelNavBottomInsetPx;
         ViewGroup.LayoutParams lp = panel.getLayoutParams();
-        if (lp.height == h) {
+        if (lp.height == total) {
             return;
         }
-        lp.height = h;
+        lp.height = total;
         panel.setLayoutParams(lp);
     }
 
@@ -12189,7 +12226,7 @@ public class FreezeListActivity extends BaseActivity {
         FrameLayout.LayoutParams hostLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hostLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        hostLp.bottomMargin = Ui.dp(this, 58) + (panelMode ? 0 : navBottomInsetPx);
+        hostLp.bottomMargin = Ui.dp(this, 58) + navBottomInsetPx;
         dockHost.setLayoutParams(hostLp);
 
         autoOpt687_1();
@@ -12278,7 +12315,7 @@ public class FreezeListActivity extends BaseActivity {
      * 这样展开态默认位置永远落在底栏最上沿上面，不随形态或底栏样式跑偏。
      */
     private int dockDefaultBottomMarginPx() {
-        int fallback = Ui.dp(this, 58) + (panelMode ? 0 : navBottomInsetPx);
+        int fallback = Ui.dp(this, 58) + navBottomInsetPx;
         if (dockHost == null) {
             return fallback;
         }
@@ -16760,7 +16797,10 @@ public class FreezeListActivity extends BaseActivity {
     private int fabMaxLiftPx() {
         View parent = (View) fabGroup.getParent();
         int top = (scrollView == null ? 0 : scrollView.getTop()) + fabInsetPx();
-        int bottom = parent.getHeight() - fabInsetPx() - fabGroup.getHeight();
+        // 半屏 parent 现在铺到屏幕底，底部安全区 panelNavBottomInsetPx 要扣掉，
+        // 可上抬范围与改造前（content 底部让出导航栏时）保持一致。
+        int nav = panelMode ? panelNavBottomInsetPx : 0;
+        int bottom = parent.getHeight() - nav - fabInsetPx() - fabGroup.getHeight();
         return Math.max(0, bottom - top);
     }
 
@@ -16816,9 +16856,13 @@ public class FreezeListActivity extends BaseActivity {
         }
         int maxX = Math.max(0, (w - fabGroup.getWidth()) / 2 - Ui.dp(this, 8));
         int x = Math.max(-maxX, Math.min(maxX, Ui.dp(this, fabDx)));
-        // 只允许往上抬：上限取按钮到列表顶部的真实空间（大屏平板也能拖到顶，但绝不超过顶部）
+        // 只允许往上抬：上限取按钮到列表顶部的真实空间（大屏平板也能拖到顶，但绝不超过顶部）；
+        // 半屏页面已铺到屏幕底，按钮要从屏幕底整体抬起「小白条/导航栏高度 + 距底偏移」，
+        // 视觉位置才和改造前（content 底部先让出导航栏再抬 fabDy）完全一致。
         int maxUp = fabMaxLiftPx();
-        int y = Math.max(-maxUp, Math.min(0, -Ui.dp(this, fabDy)));
+        int lift = Math.min(maxUp + panelNavBottomInsetPx,
+                panelNavBottomInsetPx + Ui.dp(this, fabDy));
+        int y = -lift;
         fabGroup.setTranslationX(x);
         fabGroup.setTranslationY(y);
         positionUnfreezeFab();
@@ -45197,7 +45241,7 @@ refactorStep595(before, later, nowBtn, d);
         int rootH = parent.getHeight();
         int shellW = dockShell.getWidth() > 0 ? dockShell.getWidth() : Ui.dp(this, 180);
         int hostH = dockHost.getHeight() > 0 ? dockHost.getHeight() : Ui.dp(this, 58);
-        int bottomMargin = Ui.dp(this, 58) + (panelMode ? 0 : navBottomInsetPx);
+        int bottomMargin = Ui.dp(this, 58) + navBottomInsetPx;
         if (dockHost.getLayoutParams() instanceof FrameLayout.LayoutParams) {
             bottomMargin = ((FrameLayout.LayoutParams) dockHost.getLayoutParams()).bottomMargin;
         }
@@ -46999,7 +47043,7 @@ refactorStep595(before, later, nowBtn, d);
         int rootH = parent.getHeight();
         int shellW = dockShell.getWidth() > 0 ? dockShell.getWidth() : Ui.dp(this, 28);
         int hostH = dockHost.getHeight() > 0 ? dockHost.getHeight() : Ui.dp(this, 58);
-        int bottomMargin = Ui.dp(this, 58) + (panelMode ? 0 : navBottomInsetPx);
+        int bottomMargin = Ui.dp(this, 58) + navBottomInsetPx;
         if (dockHost.getLayoutParams() instanceof FrameLayout.LayoutParams) {
             bottomMargin = ((FrameLayout.LayoutParams) dockHost.getLayoutParams()).bottomMargin;
         }
