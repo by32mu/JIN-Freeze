@@ -408,20 +408,21 @@ public final class ShizukuLite {
     }
 
     private static void ensureDaemon(Context app) {
-        ensureDaemon(app, 0);
-    }
-
-    private static void ensureDaemon(Context app, int attempt) {
         try {
             final String vc = String.valueOf(serviceVersion(app));
-            if (daemonRunning()) {
+            int count = daemonCount();
+            if (count == 1) {
                 // 守护进程把 dex 加载在内存里，应用升级后它仍在跑旧逻辑（例如不认识隐藏名单）：
                 // 版本不一致就重启它，否则划卡/锁屏会一直按旧代码冻结
                 PrivShell.Result v = PrivShell.exec(
                         "cat /data/local/tmp/jin_lite/version 2>/dev/null", 4);
                 if (v.out != null && vc.equals(v.out.trim()) && statusFresh()) {
+                    lastError = "";
                     return;
                 }
+                stopDaemon();
+            } else if (count > 1) {
+                // 旧版无单实例锁时可能遗留多个 jin_lite，全部收掉后只启动一个
                 stopDaemon();
             }
             String apk = app.getPackageCodePath();
@@ -434,29 +435,42 @@ public final class ShizukuLite {
                     + " setsid nohup app_process /system/bin --nice-name=jin_lite"
                     + " com.jin.freeze.lite.LiteDaemon >/dev/null 2>&1 &";
             PrivShell.exec(cmd, 8);
-            // 启动后 0.8 秒自检一次：进程没活就重来（最多 2 次），别让界面停在「未连接」
-            if (attempt < 2) {
+            // 只启动一次，等待守护拉起；不再在 800ms 内没就绪就递归重复拉起
+            long deadline = android.os.SystemClock.elapsedRealtime() + 6000L;
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
                 try {
-                    Thread.sleep(800L);
+                    Thread.sleep(400L);
                 } catch (InterruptedException ignored) {
                 }
-                if (!daemonRunning()) {
-                    lastError = "守护未启动，重试中";
-                    ensureDaemon(app, attempt + 1);
-                } else {
+                count = daemonCount();
+                if (count == 1) {
                     lastError = "";
+                    return;
+                }
+                if (count > 1) {
+                    stopDaemon();
+                    lastError = "检测到重复守护，已清理";
+                    return;
                 }
             }
+            lastError = "守护未启动，重试中";
         } catch (Throwable t) {
             lastError = "启动守护失败:" + t;
         }
     }
 
-    private static boolean daemonRunning() {
-        // 用 jin_lit[e] 防止 pgrep 匹配到自己这条命令
+    private static int daemonCount() {
         PrivShell.Result r = PrivShell.exec(
-                "if pgrep -f 'jin_lit[e]' >/dev/null 2>&1; then echo yes; fi", 5);
-        return r.out != null && r.out.contains("yes");
+                "set -- $(/system/bin/pidof jin_lite 2>/dev/null); echo $#", 5);
+        try {
+            return Integer.parseInt(r.out == null ? "0" : r.out.trim());
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    private static boolean daemonRunning() {
+        return daemonCount() > 0;
     }
 
     /** 守护进程每 2 秒写一次 status.txt；超过 15 秒说明进程卡死，不能复用。 */
@@ -475,7 +489,8 @@ public final class ShizukuLite {
         if (!daemonRunning()) {
             return;
         }
-        PrivShell.exec("pkill -f 'jin_lit[e]'; "
+        PrivShell.exec("P=$(/system/bin/pidof jin_lite 2>/dev/null); "
+                + "if [ -n \"$P\" ]; then kill -9 $P 2>/dev/null; fi; "
                 + "rm -f /data/local/tmp/jin_lite/status.txt", 5);
     }
 

@@ -34,6 +34,9 @@ public final class LiteDaemon {
     }
 
     public static void main(String[] args) {
+        if (!DaemonGuard.acquire(DIR, "daemon.lock", "jin_lite")) {
+            return;
+        }
         if (Looper.getMainLooper() == null) {
             Looper.prepareMainLooper();
         }

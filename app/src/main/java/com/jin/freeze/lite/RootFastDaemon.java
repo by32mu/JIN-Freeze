@@ -139,6 +139,9 @@ public final class RootFastDaemon {
     }
 
     public static void main(String[] args) {
+        if (!DaemonGuard.acquire(DIR, "daemon.lock", "jin_fast")) {
+            return;
+        }
         if (Looper.getMainLooper() == null) {
             Looper.prepareMainLooper();
         }

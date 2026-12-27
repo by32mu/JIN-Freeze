@@ -37,6 +37,8 @@ public final class RootFastLite {
     private static volatile long sLastDaemonOkAt;
     /** 是否已确认守护停止（用于跳过重复的 onStop pkill）。 */
     private static volatile boolean sDaemonStopped;
+    /** 非 Root 环境只清理一次遗留 jin_fast，避免每次同步都多一次 shell。 */
+    private static volatile boolean sStaleDaemonCleaned;
 
     private RootFastLite() {
     }
@@ -113,6 +115,15 @@ public final class RootFastLite {
     /** 在 IO 线程调用：写配置 + 拉起/复用 root 守护。 */
     public static synchronized boolean syncBlocking(Context app) {
         if (app == null) {
+            return false;
+        }
+        String mode = AuthMode.get(app);
+        boolean rootFast = AuthMode.ROOT_FAST.equals(mode)
+                || (AuthMode.AUTO.equals(mode)
+                    && (PrivShell.mode() == PrivShell.Mode.ROOT || PrivShell.rootLike()));
+        if (!rootFast) {
+            // Shizuku/普通环境绝不能拉起 RootFlash 守护（uid=2000 写不了 /data/system，会反复拉起泄成大量 jin_fast）
+            cleanupStaleDaemonOnNonRoot();
             return false;
         }
         try {
@@ -233,6 +244,24 @@ public final class RootFastLite {
         }
     }
 
+    /** 非 Root 通道下一次性清掉升级前遗留的 jin_fast 进程与状态文件。 */
+    private static void cleanupStaleDaemonOnNonRoot() {
+        if (sStaleDaemonCleaned) {
+            return;
+        }
+        PrivShell.Mode m = PrivShell.mode();
+        if (m != PrivShell.Mode.ROOT && m != PrivShell.Mode.SHIZUKU) {
+            return;
+        }
+        sStaleDaemonCleaned = true;
+        try {
+            PrivShell.exec("P=$(/system/bin/pidof jin_fast 2>/dev/null); "
+                    + "if [ -n \"$P\" ]; then kill -9 $P 2>/dev/null; fi; "
+                    + "rm -f " + STATUS + " 2>/dev/null", 5);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void ensureDaemon(Context app, int attempt) {
         try {
             final String vc = String.valueOf(serviceVersion(app));
@@ -242,28 +271,35 @@ public final class RootFastLite {
                 sLastDaemonOkAt = android.os.SystemClock.elapsedRealtime();
                 return;
             }
-            if (state == 2) {
-                // 进程在，但版本或心跳不对：收掉后重启
+            if (state == 2 || state == 3) {
+                // 进程在但版本/心跳不对，或出现重复守护：全部收掉后只重启一个
                 stopDaemon();
             }
             String apk = app.getPackageCodePath();
+            // 再次确认当前执行身份是 uid 0：Shizuku shell 绝不能拉起 RootFlash 守护。
             // setsid + nohup + &：脱离 App 会话，凚被划掉/杀进程后守护仍在
-            String cmd = "mkdir -p " + DIR
+            String cmd = "if [ \"$(id -u 2>/dev/null)\" != \"0\" ]; then exit 7; fi; "
+                    + "mkdir -p " + DIR
                     + "; echo " + vc + " > " + VERSION
                     + "; CLASSPATH=" + apk
                     + " setsid nohup app_process /system/bin --nice-name=jin_fast"
                     + " com.jin.freeze.lite.RootFastDaemon >/dev/null 2>&1 &";
-            PrivShell.exec(cmd, 8);
-            if (attempt < 2) {
+            PrivShell.Result r = PrivShell.exec(cmd, 8);
+            if (r != null && r.code == 7) {
+                return;
+            }
+            // 只启动一次，等待守护写完首份 status；不再因 800ms 内没就绪就递归重复拉起。
+            long deadline = android.os.SystemClock.elapsedRealtime() + 6000L;
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
                 try {
-                    Thread.sleep(800L);
+                    Thread.sleep(400L);
                 } catch (InterruptedException ignored) {
                 }
-                if (daemonState(vc) != 1) {
-                    ensureDaemon(app, attempt + 1);
-                } else {
+                state = daemonState(vc);
+                if (state == 1) {
                     sDaemonStopped = false;
                     sLastDaemonOkAt = android.os.SystemClock.elapsedRealtime();
+                    return;
                 }
             }
         } catch (Throwable ignored) {
@@ -271,13 +307,14 @@ public final class RootFastLite {
     }
 
     /**
-     * 一次 root 调用同时查存活、版本、心跳；返回 1=健康，2=活着但版本/心跳不对，0=没运行。
+     * 一次 root 调用同时查存活、版本、心跳；返回 1=健康，2=活着但版本/心跳不对，3=重复进程，0=没运行。
      * 原来分 pgrep / cat version / stat status 三次 su，现在合并成单次 shell。
      */
     private static int daemonState(String expectedVersion) {
         try {
             PrivShell.Result r = PrivShell.exec(
-                    "if pgrep -f 'jin_fas[t]' >/dev/null 2>&1; then echo YES; else echo NO; fi"
+                    "set -- $(/system/bin/pidof jin_fast 2>/dev/null); "
+                            + "if [ $# -gt 0 ]; then echo YES $#; else echo NO 0; fi"
                             + "; cat " + VERSION + " 2>/dev/null; echo"
                             + "; stat -c %Y " + STATUS + " 2>/dev/null", 6);
             if (r == null || r.out == null) {
@@ -293,8 +330,19 @@ public final class RootFastLite {
                     lines[n++] = t;
                 }
             }
-            if (n == 0 || !"YES".equals(lines[0])) {
+            if (n == 0 || !lines[0].startsWith("YES")) {
                 return 0;
+            }
+            int count = 1;
+            try {
+                String[] head = lines[0].split("\\s+");
+                if (head.length > 1) {
+                    count = Integer.parseInt(head[1]);
+                }
+            } catch (Throwable ignored) {
+            }
+            if (count > 1) {
+                return 3;
             }
             String ver = n > 1 ? lines[1] : "";
             long ts = 0L;
@@ -318,7 +366,9 @@ public final class RootFastLite {
         Process p = null;
         try {
             p = new ProcessBuilder("su", "-c",
-                    "pkill -f 'jin_fas[t]'; rm -f " + STATUS).redirectErrorStream(true).start();
+                    "P=$(/system/bin/pidof jin_fast 2>/dev/null); "
+                            + "if [ -n \"$P\" ]; then kill -9 $P 2>/dev/null; fi; "
+                            + "rm -f " + STATUS).redirectErrorStream(true).start();
             p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
         } catch (Throwable ignored) {
         } finally {
