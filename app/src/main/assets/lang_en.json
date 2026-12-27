@@ -2725,5 +2725,12 @@
  "冻结延迟时间：": "Freeze delay: ",
  "选择语言": "Select language",
  "简体中文": "Simplified Chinese",
- "捐赠开发者": "Donate"
+ "捐赠开发者": "Donate",
+ "列表应用中文名显示": "Chinese app name display",
+ "3个字": "3 characters",
+ "4个字": "4 characters",
+ "凚默认显示效果": "Jin's default display",
+ "自适应字号，完整显示应用名称": "Auto-fit font size to show the full app name",
+ "中文名称最多显示 3 个字": "Show at most 3 Chinese characters",
+ "中文名称最多显示 4 个字": "Show at most 4 Chinese characters"
 }

@@ -112,6 +112,23 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
         scheduleJob(app);
     }
 
+    /** 只读检查更新重新压制在 App 进程侧是否已就绪：开关开启且动态接收器、保底巡检均已生效。 */
+    public static boolean isRuntimeReady(Context c) {
+        if (c == null) {
+            return false;
+        }
+        Context app = c.getApplicationContext();
+        if (!isEnabled(app) || sRegisteredReceiver == null) {
+            return false;
+        }
+        try {
+            JobScheduler js = (JobScheduler) app.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            return js != null && js.getPendingJob(JOB_ID) != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static void registerReceiverIfNeeded(Context app) {
         if (app == null || sRegisteredReceiver != null) {
             return;

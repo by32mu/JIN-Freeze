@@ -369,6 +369,8 @@ public class FreezeListActivity extends BaseActivity {
     private static final String KEY_QUICK_PANEL_HEIGHT = "quick_panel_height";
     /** 长按底栏打开快面板的总开关：设置里「个性设置」中，默认关闭。 */
     private static final String KEY_QUICK_PANEL_ENABLED = "quick_panel_enabled";
+    /** 列表应用中文名显示：0=默认，-1=全部(自适应字号)，3/4=最多显示 N 个字。 */
+    static final String KEY_APP_NAME_CJK_LIMIT = "grid_app_name_cjk_limit";
     /**
      * 全屏风格存值（实现绑定值不变，只改对外名称与默认项）：
      *   0 = 经典（四图标顶栏 + 悬浮冻结按钮）
@@ -13306,20 +13308,51 @@ public class FreezeListActivity extends BaseActivity {
         return it == null ? "" : it.label;
     }
 
-    /** nameFitSp 的拟合缓存：key = 可用宽度(px) + "|" + 名字，value = 拟合后的字号(sp)。 */
+    int appNameCjkLimit() {
+        int v = prefs().getInt(lk(KEY_APP_NAME_CJK_LIMIT), 0);
+        return (v == -1 || v == 3 || v == 4) ? v : 0;
+    }
+
+    private String displayLabel(Item it) {
+        String label = protectedLabel(it);
+        int limit = appNameCjkLimit();
+        if (limit <= 0 || label == null || label.isEmpty()) {
+            return label;
+        }
+        int cjk = 0;
+        int truncateAt = -1;
+        for (int i = 0; i < label.length(); ) {
+            int cp = label.codePointAt(i);
+            if (cp >= 0x2E80) {
+                cjk++;
+                if (cjk > limit) {
+                    truncateAt = i;
+                    break;
+                }
+            }
+            i += Character.charCount(cp);
+        }
+        if (truncateAt < 0) {
+            return label;
+        }
+        return label.substring(0, truncateAt) + "…";
+    }
+
+    /** nameFitSp 的拟合缓存：key = 可用宽度(px) + 模式 + "|" + 名字，value = 拟合后的字号(sp)。 */
     private final java.util.HashMap<String, Float> nameFitCache =
             new java.util.HashMap<String, Float>(128);
     private android.text.TextPaint nameFitPaint;
 
     /**
-     * 名称字号拟合：中文应用名保持 11sp 不缩放（超出照常省略）；纯英文/数字名从 11sp 起宽度放不下时
-     * 逐级 −0.5sp，最小 8sp。用独立的测量 Paint 算宽度（不碰单元格 TextView），结果按「宽度 + 名字」缓存。
+     * 名称字号拟合：默认模式中文保持 11sp、英文从 11sp 起缩到最小 8sp；
+     * 「全部」模式中英文都自适应缩小（最小 5sp）以完整显示；3/4 字模式按截断后文本自适应（中文最小 7sp）。
      */
     private float nameFitSp(String label, int avail) {
         if (label == null || label.isEmpty()) {
             return 11f;
         }
-        String key = avail + "|" + label;
+        int cjkLimit = appNameCjkLimit();
+        String key = avail + "|" + cjkLimit + "|" + label;
         Float cached = nameFitCache.get(key);
         if (cached != null) {
             return cached;
@@ -13332,12 +13365,13 @@ public class FreezeListActivity extends BaseActivity {
                 break;
             }
         }
-        if (!cjk) {
+        if (cjkLimit < 0 || !cjk || cjkLimit > 0) {
             if (nameFitPaint == null) {
                 nameFitPaint = new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
             }
             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-            while (sp > 8f) {
+            float minSp = cjkLimit < 0 ? 5f : (cjk ? 7f : 8f);
+            while (sp > minSp) {
                 nameFitPaint.setTextSize(android.util.TypedValue.applyDimension(
                         android.util.TypedValue.COMPLEX_UNIT_SP, sp, dm));
                 if (nameFitPaint.measureText(label) <= avail) {
@@ -13407,7 +13441,7 @@ public class FreezeListActivity extends BaseActivity {
 
     private void bindCellNameFit(Cell cell, Item it) {
         if (cell.name != null) {
-            String label = protectedLabel(it);
+            String label = displayLabel(it);
             boolean hasSnow = cell.snow != null && cell.snow.getVisibility() == View.VISIBLE;
             int avail = Math.max(Ui.dp(this, 24),
                     computedCellPx() - Ui.dp(this, 8)
@@ -21585,9 +21619,49 @@ public class FreezeListActivity extends BaseActivity {
     private void addListDisplayRows(LinearLayout iconBody, LinearLayout colsEntry) {
         LinearLayout tabBarRow = buildTabBarDisplayRow();
         LinearLayout appNameRow = buildAppNameDisplayRow();
+        LinearLayout appNameCjkRow = buildAppNameCjkDisplayRow();
         // 2026-12-21 用户要求：列表分组栏 / 列表应用名 排在「每行图标个数」下面、「图标大小」上面
         int iconInsert = iconBody.indexOfChild(colsEntry) + 1;
-        attachListDisplayRows(iconBody, iconInsert, tabBarRow, appNameRow);
+        attachListDisplayRows(iconBody, iconInsert, tabBarRow, appNameRow, appNameCjkRow);
+    }
+
+    private String appNameCjkText(int v) {
+        return v == -1 ? "全部" : v == 3 ? "3个字" : v == 4 ? "4个字" : "默认";
+    }
+
+    private void setAppNameCjkLimitPref(int v) {
+        prefs().edit().putInt(lk(KEY_APP_NAME_CJK_LIMIT), v).apply();
+        if (prefs().getBoolean(KEY_GLOBAL_THEME, true)) {
+            prefs().edit().putInt(otherKey(KEY_APP_NAME_CJK_LIMIT), v).apply();
+        }
+    }
+
+    private LinearLayout buildAppNameCjkDisplayRow() {
+        final int cur = appNameCjkLimit();
+        final TextView[] stateRef = new TextView[1];
+        LinearLayout row = subLinkRow("列表应用中文名显示", appNameCjkText(cur), stateRef);
+        final TextView state = stateRef[0];
+        row.setOnClickListener(v -> showRadioChoiceDialog("列表应用中文名显示",
+                new String[]{"默认", "全部", "3个字", "4个字"},
+                new String[]{"凚默认显示效果", "自适应字号，完整显示应用名称",
+                        "中文名称最多显示 3 个字", "中文名称最多显示 4 个字"},
+                cur == -1 ? 1 : cur == 3 ? 2 : cur == 4 ? 3 : 0, (d, which) -> {
+                    d.dismiss();
+                    int limit = which == 1 ? -1 : which == 2 ? 3 : which == 3 ? 4 : 0;
+                    if (limit == appNameCjkLimit()) {
+                        return;
+                    }
+                    setAppNameCjkLimitPref(limit);
+                    nameFitCache.clear();
+                    state.setText(appNameCjkText(limit));
+                    rebindCells();
+                    if (gridAdapter != null) {
+                        gridAdapter.rebindAllCached();
+                    }
+                }));
+        addSubRowArrow(row);
+        okRowSpacing98Arrow(row);
+        return row;
     }
 
     private LinearLayout buildTabBarDisplayRow() {
@@ -21643,9 +21717,10 @@ public class FreezeListActivity extends BaseActivity {
     }
 
     private void attachListDisplayRows(LinearLayout iconBody, int iconInsert,
-            LinearLayout tabBarRow, LinearLayout appNameRow) {
+            LinearLayout tabBarRow, LinearLayout appNameRow, LinearLayout appNameCjkRow) {
         iconBody.addView(tabBarRow, iconInsert);
         iconBody.addView(appNameRow, iconInsert + 1);
+        iconBody.addView(appNameCjkRow, iconInsert + 2);
     }
 
     private LinearLayout[] buildStoreSettingsSections(LinearLayout box) {
@@ -22800,6 +22875,61 @@ public class FreezeListActivity extends BaseActivity {
         d.show();
         Ui.roundAlertDialog(d);
         applySettingsAlignment(d);
+        alignStatusDialogTitle(d, col);
+    }
+
+    /** 服务状态弹窗：把大标题首字左缘对齐正文第一行小字（系统 AlertDialog 标题自带更大缩进）。 */
+    private void alignStatusDialogTitle(android.app.Dialog d, LinearLayout col) {
+        if (d == null || d.getWindow() == null || col == null || col.getChildCount() == 0) {
+            return;
+        }
+        View decor = d.getWindow().getDecorView();
+        if (decor == null) {
+            return;
+        }
+        int titleId = getResources().getIdentifier("alertTitle", "id", "android");
+        View titleView = titleId != 0 ? decor.findViewById(titleId) : null;
+        View first = col.getChildAt(0);
+        if (!(titleView instanceof TextView) || !(first instanceof TextView)) {
+            return;
+        }
+        final TextView titleTv = (TextView) titleView;
+        final TextView firstTv = (TextView) first;
+        Runnable align = () -> {
+            if (titleTv.getLayout() == null || firstTv.getLayout() == null) {
+                return;
+            }
+            int[] tl = new int[2];
+            int[] fl = new int[2];
+            titleTv.getLocationOnScreen(tl);
+            firstTv.getLocationOnScreen(fl);
+            float titleTextLeft = tl[0] + titleTv.getTotalPaddingLeft()
+                    + titleTv.getLayout().getLineLeft(0);
+            float firstTextLeft = fl[0] + firstTv.getTotalPaddingLeft()
+                    + firstTv.getLayout().getLineLeft(0);
+            float dx = firstTextLeft - titleTextLeft;
+            if (dx < -0.5f) {
+                int need = Math.round(-dx);
+                int padLeft = titleTv.getPaddingLeft();
+                if (padLeft > 0) {
+                    int cut = Math.min(padLeft, need);
+                    titleTv.setPadding(padLeft - cut, titleTv.getPaddingTop(),
+                            titleTv.getPaddingRight(), titleTv.getPaddingBottom());
+                    need -= cut;
+                }
+                if (need > 0 && titleTv.getParent() instanceof android.view.ViewGroup) {
+                    android.view.ViewGroup parent = (android.view.ViewGroup) titleTv.getParent();
+                    int pPad = parent.getPaddingLeft();
+                    int cut = Math.min(pPad, need);
+                    if (cut > 0) {
+                        parent.setPadding(pPad - cut, parent.getPaddingTop(),
+                                parent.getPaddingRight(), parent.getPaddingBottom());
+                    }
+                }
+            }
+        };
+        decor.post(align);
+        decor.postDelayed(align, 160);
     }
 
     private LinearLayout newCheckColumn() {
@@ -22888,6 +23018,8 @@ public class FreezeListActivity extends BaseActivity {
                 getColor(R.color.text_primary), 12);
         addDialogSectionText(col, "免解中转、更新重新压制：打开开关后能用显示已支持，打开仍不能用才显示未注入",
                 getColor(R.color.text_secondary), 11);
+        // 更新重新压制在 Shizuku 通道由 App 进程 PackageUpdateReceiver 负责，服务 status 里的 refreeze 不参与判断
+        kv.put("refreeze", com.jin.freeze.core.PackageUpdateReceiver.isRuntimeReady(this) ? "1" : "0");
         addSelfCheckRows(col, kv);
         showStatusCheckDialog("Shizuku特权 · 功能状态", col);
     }
@@ -22918,7 +23050,7 @@ public class FreezeListActivity extends BaseActivity {
             addCheckRow(col, refreezeOk ? CHECK_OK : CHECK_WARN, "更新重新压制",
                     refreezeOk ? "已支持" : "未注入",
                     refreezeOk ? (prefOn ? "" : "开关关闭，开启后即可使用")
-                            : "开关已打开，但服务未回报更新重新压制生效");
+                            : "开关已打开，但更新重新压制的监听未生效");
         }
     }
 
@@ -24998,14 +25130,16 @@ public class FreezeListActivity extends BaseActivity {
                 int topPx = baseY + shadow + (statusBarHidden ? 0 : statusBarHeightPx());
                 maxH = Math.max(Ui.dp(this, 170), maxBottom - topPx);
             } else {
-                maxH = expandDialogHeightPx();
+                maxH = quickPanelExpandHeightPx();
             }
-            int savedH = clampInt(Ui.dp(this, savedDp), Ui.dp(this, 250),
-                    Math.max(Ui.dp(this, 250), maxH));
+            int minSavedH = Math.min(Ui.dp(this, 250),
+                    Math.max(Ui.dp(this, 170), maxH));
+            int savedH = clampInt(Ui.dp(this, savedDp), minSavedH,
+                    Math.max(minSavedH, maxH));
             int maxY = maxBottom - savedH - shadow - statusBarHeightPx();
             int targetY = panelMode
                     ? Math.max(-shadow, Math.min(baseY, maxY))
-                    : Math.max(expandedTopLimitY(shadow), Math.min(baseY, maxY));
+                    : Math.max(quickPanelExpandedTopLimitY(shadow), Math.min(baseY, maxY));
             applyQuickPanelFrame(dialog, savedH, targetY, shadow);
             applyQuickPanelSurfaceAlpha(root);
             applyQuickPanelCompactUi(root, top, sv, qpToggleRow, savedH);
@@ -25116,7 +25250,19 @@ public class FreezeListActivity extends BaseActivity {
                             int topPx = baseY + shadow + (statusBarHidden ? 0 : statusBarHeightPx());
                             maxH = Math.max(Ui.dp(FreezeListActivity.this, 170), maxBottom - topPx);
                         } else {
-                            maxH = expandDialogHeightPx();
+                            maxH = quickPanelExpandHeightPx();
+                        }
+                        if (maxH < minH) {
+                            minH = Math.max(Ui.dp(FreezeListActivity.this, 170), maxH);
+                        }
+                        int[] rootLoc = new int[2];
+                        root.getLocationOnScreen(rootLoc);
+                        int realAvail = maxBottom - rootLoc[1];
+                        if (realAvail > 0) {
+                            maxH = Math.min(maxH, realAvail);
+                            if (maxH < minH) {
+                                minH = Math.max(Ui.dp(FreezeListActivity.this, 170), maxH);
+                            }
                         }
                         maxH = Math.max(minH, maxH);
                         v.getParent().requestDisallowInterceptTouchEvent(true);
@@ -25128,7 +25274,7 @@ public class FreezeListActivity extends BaseActivity {
                         int maxY = maxBottom - newH - shadow - statusBarHeightPx();
                         int targetY = panelMode
                                 ? Math.max(-shadow, Math.min(baseY, maxY))
-                                : Math.max(expandedTopLimitY(shadow), Math.min(baseY, maxY));
+                                : Math.max(quickPanelExpandedTopLimitY(shadow), Math.min(baseY, maxY));
                         pendingH = newH;
                         pendingY = targetY;
                         if (!hasPending) {
@@ -25144,7 +25290,8 @@ public class FreezeListActivity extends BaseActivity {
                     case android.view.MotionEvent.ACTION_CANCEL: {
                         flushPending();
                         qpDragHandle.animate().alpha(qpHandleIdleAlpha).setDuration(160L).start();
-                        int dp = Math.max(250, Math.round(curH / getResources().getDisplayMetrics().density));
+                        int dp = Math.max(Math.round(minH / getResources().getDisplayMetrics().density),
+                                Math.round(curH / getResources().getDisplayMetrics().density));
                         prefs().edit().putInt(lk(KEY_QUICK_PANEL_HEIGHT), dp).apply();
                         return true;
                     }
@@ -30700,6 +30847,90 @@ listBox.addView(empty);
         int[] loc = new int[2];
         header.getLocationOnScreen(loc);
         return loc[1] + header.getHeight();
+    }
+
+    /** 快面板全屏可见顶栏下沿：半屏式全屏隐藏了 page_header，改用分组栏下沿。 */
+    private int quickPanelHeaderBottomPx() {
+        int bottom = headerBottomPx();
+        if (!panelMode && halfPanelFullStyle()) {
+            View top = findViewById(R.id.top_area);
+            if (top != null && top.getVisibility() == View.VISIBLE && top.getHeight() > 0) {
+                int[] loc = new int[2];
+                top.getLocationOnScreen(loc);
+                bottom = Math.max(bottom, loc[1] + top.getHeight());
+            }
+        }
+        return bottom;
+    }
+
+    int quickPanelCollapsedDefaultY(int shadowPad) {
+        int base = Ui.dp(this, 8) - shadowPad;
+        if (panelMode) {
+            return base;
+        }
+        int headerBottom = quickPanelHeaderBottomPx();
+        if (headerBottom <= 0) {
+            return base;
+        }
+        return Math.max(base,
+                headerBottom + Ui.dp(this, 8) - shadowPad - statusBarHeightPx());
+    }
+
+    int quickPanelExpandedTopLimitY(int shadowPad) {
+        int headerBottom = quickPanelHeaderBottomPx();
+        if (panelMode || headerBottom <= 0) {
+            return -shadowPad;
+        }
+        return Math.max(-shadowPad,
+                headerBottom + Ui.dp(this, 8) - shadowPad - statusBarHeightPx());
+    }
+
+    int quickPanelExpandHeightPx() {
+        int max = expandDialogHeightPx();
+        if (panelMode) {
+            return max;
+        }
+        int headerBottom = quickPanelHeaderBottomPx();
+        int barTop = bottomBarTopPx();
+        if (headerBottom > 0 && barTop > 0) {
+            int available = (barTop - Ui.dp(this, 8))
+                    - (headerBottom + Ui.dp(this, 8));
+            max = Math.min(max, Math.max(Ui.dp(this, 170), available));
+        }
+        return max;
+    }
+
+    /** 显示后按真实屏幕位置兜底夹一次卡片高度，避免系统窗口 inset 导致底部压到底栏以下。 */
+    private void clampQuickPanelBottom(android.app.Dialog dialog, FrameLayout root,
+            LinearLayout top, android.widget.ScrollView sv, LinearLayout qpToggleRow) {
+        if (dialog == null || !dialog.isShowing() || root == null
+                || root.getParent() == null || root.getHeight() <= 0) {
+            return;
+        }
+        int limit = bottomBarTopPx();
+        if (limit <= 0) {
+            return;
+        }
+        int maxBottom = limit - Ui.dp(this, 8);
+        int[] loc = new int[2];
+        root.getLocationOnScreen(loc);
+        int overflow = loc[1] + root.getHeight() - maxBottom;
+        if (overflow <= 0) {
+            return;
+        }
+        int newH = Math.max(Ui.dp(this, 170), root.getHeight() - overflow);
+        ViewGroup.LayoutParams raw = root.getLayoutParams();
+        if (!(raw instanceof FrameLayout.LayoutParams)) {
+            return;
+        }
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+        if (lp.height == newH) {
+            return;
+        }
+        lp.height = newH;
+        root.setLayoutParams(lp);
+        applyQuickPanelSurfaceAlpha(root);
+        applyQuickPanelCompactUi(root, top, sv, qpToggleRow, newH);
     }
 
     /** 全屏未展开态窗口 y 的默认值：内容顶部停在顶栏（横幅）下沿之外，留 8dp 间距。 */
@@ -36305,6 +36536,8 @@ dialog.show();
 // 显示位置完全按设置页那套规则：半屏贴半屏上沿、全屏用设置页的记忆偏移
 applyQuickPanelGeometry(dialog, root);
 restoreQuickPanelSavedHeight(dialog, root, top, sv, qpToggleRow);
+root.post(() -> clampQuickPanelBottom(dialog, root, top, sv, qpToggleRow));
+root.postDelayed(() -> clampQuickPanelBottom(dialog, root, top, sv, qpToggleRow), 120);
 
 final android.view.Window qw = dialog.getWindow();
 // 快面板不支持拖动布局：位置由「默认位置 + 记忆偏移」固定决定
@@ -39217,7 +39450,7 @@ refactorStep595(before, later, nowBtn, d);
                         {"Q群@守护向日葵", null},
                         {"Q群@暹罗猫的记忆", null}});
         addThanksSection(card, "测试专员",
-                new String[][]{{"酷安@知岁的里昂", null}});
+                new String[][]{{"酷安@知岁的里昂", null}, {"未知@未备注", null}});
     }
 
 
@@ -41420,13 +41653,13 @@ refactorStep595(before, later, nowBtn, d);
         int maxY = maxBottom - maxH - shadowPad - statusBarHeightPx();
         int fixedTopY = panelMode
                 ? Math.max(-shadowPad, Math.min(lpY, maxY))
-                : Math.max(expandedTopLimitY(shadowPad), Math.min(lpY, maxY));
+                : Math.max(quickPanelExpandedTopLimitY(shadowPad), Math.min(lpY, maxY));
         quickPanelFixedTopY = fixedTopY;
         quickPanelBaseY = lpY;
         int curMaxY = maxBottom - height - shadowPad - statusBarHeightPx();
         int curY = panelMode
                 ? Math.max(-shadowPad, Math.min(lpY, curMaxY))
-                : Math.max(expandedTopLimitY(shadowPad), Math.min(lpY, curMaxY));
+                : Math.max(quickPanelExpandedTopLimitY(shadowPad), Math.min(lpY, curMaxY));
         android.view.WindowManager.LayoutParams lp = w.getAttributes();
         lp.width = width + shadowPad * 2;
         autoOpt653_1(fixedTopY, lp, lpX, maxH, shadowPad);
@@ -42535,7 +42768,7 @@ refactorStep595(before, later, nowBtn, d);
     private void autoOpt686_1(final float density, final android.app.Dialog dialog, final View root, final int screenH, final int screenW, final int shadowPad, final int width, final Object[] __autoOut_autoOpt686_1) {
         int insetDp = Math.round((screenW - width) / density);
         int defaultX = (screenW - width) / 2 - shadowPad;
-        int defaultY = collapsedDefaultY(shadowPad);
+        int defaultY = quickPanelCollapsedDefaultY(shadowPad);
         int height = openDialogHeightPx();
 
         int lpX;
@@ -46372,7 +46605,7 @@ refactorStep595(before, later, nowBtn, d);
         } else {
             cell.icon.setImageResource(android.R.drawable.sym_def_app_icon);
         }
-        cell.name.setText(protectedLabel(it));
+        cell.name.setText(displayLabel(it));
         // 应用名直接落在壁纸上：颜色在 render 时按壁纸明暗算好，这里直接用
         cell.name.setTextColor(cellNameColor);
         cell.root.setContentDescription(protectedLabel(it));
@@ -47159,9 +47392,10 @@ refactorStep595(before, later, nowBtn, d);
             int topPx = lpY + shadowPad + (statusBarHidden ? 0 : statusBarHeightPx());
             maxH = Math.max(Ui.dp(this, 170), maxBottom - topPx);
         } else {
-            maxH = expandDialogHeightPx();
+            maxH = quickPanelExpandHeightPx();
         }
-        int minH = Ui.dp(this, 250);
+        int minH = Math.min(Ui.dp(this, 250),
+                Math.max(Ui.dp(this, 170), maxH));
         maxH = Math.max(minH, maxH);
         __autoOut_autoOpt726_3[0] = maxBottom;
         __autoOut_autoOpt726_3[1] = maxH;
@@ -49141,7 +49375,9 @@ if ("running_cpu".equals(id) || "running_mem".equals(id)) {
         switch (e.getActionMasked()) {
             case android.view.MotionEvent.ACTION_DOWN:
                 resetRecentSwipe();
-                if (e.getY() > rv.getHeight() - rv.getPaddingBottom()) {
+                int baseDp = panelMode ? 4 : (fullStyle() != 0 ? 4 : 58);
+                int basePad = Ui.dp(FreezeListActivity.this, baseDp);
+                if (e.getY() > rv.getHeight() - basePad) {
                     return true;
                 }
                 autoOpt674_0(e, rv);
