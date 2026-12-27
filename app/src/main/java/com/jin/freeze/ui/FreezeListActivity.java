@@ -5881,7 +5881,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         List<Tab> visible = new ArrayList<>();
         for (Tab t : tabs) {
-            if (t.visible) {
+            if (tabAvailable(t) || t.id.equals(currentTabId)) {
                 visible.add(t);
             }
         }
@@ -5992,7 +5992,7 @@ public class FreezeListActivity extends BaseActivity {
     private boolean hasTabNeighbor(int dir) {
         List<Tab> visible = new ArrayList<>();
         for (Tab t : tabs) {
-            if (t.visible) {
+            if (tabAvailable(t) || t.id.equals(currentTabId)) {
                 visible.add(t);
             }
         }
@@ -6033,7 +6033,7 @@ public class FreezeListActivity extends BaseActivity {
     private void switchTabBySwipe(int dir) {
         List<Tab> visible = new ArrayList<>();
         for (Tab t : tabs) {
-            if (t.visible) {
+            if (tabAvailable(t) || t.id.equals(currentTabId)) {
                 visible.add(t);
             }
         }
@@ -20462,7 +20462,10 @@ public class FreezeListActivity extends BaseActivity {
                     okSetValue(v, to, null);
                     if (!to) {
                         hiddenTabsTempShown = false;
-                        if (tabBar != null) {
+                        Tab curTab = findTab(currentTabId);
+                        if (curTab != null && !tabAvailable(curTab) && visibleTabCount() > 0) {
+                            selectTab(firstVisibleTabId());
+                        } else if (tabBar != null) {
                             renderTabBar();
                         }
                     }
