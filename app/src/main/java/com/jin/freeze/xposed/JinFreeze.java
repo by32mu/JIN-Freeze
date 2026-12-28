@@ -370,7 +370,12 @@ final class JinFreeze {
         // 白名单（不执行即停）与未勾选分组的应用继续走原来的强冻结通道
         String tomb = JinHookConfig.tombMode();
         if (!tomb.isEmpty() && JinHookConfig.tombTarget(pkg, userId)) {
-            return ProcessFreezer.freeze(pkg, userId, tomb) ? 1 : 0;
+            if (ProcessFreezer.freeze(pkg, userId, tomb)) {
+                return 1;
+            }
+            // ColorOS 划卡/后台切换会先 o-stop 杀进程，兜底再冻时已经 no_pid；
+            // 进程已经停止时不再记成冻结失败，也不写入即停状态。
+            return ProcessFreezer.hasProcess(pkg, userId) ? 0 : 2;
         }
         // 冻结方式跟随每应用偏好：暂停的走 suspend，冻结的走 disable-user，没设置过跟随全局
         if (!JinHookConfig.freezeStylePause(pkg, userId)) {

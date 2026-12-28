@@ -862,6 +862,18 @@ final class ProcessFreezer {
 
     // ---------------- 进程查找 ----------------
 
+    static boolean hasProcess(String pkg, int userId) {
+        try {
+            int uid = uidOf(pkg, userId);
+            if (uid <= 0) {
+                return false;
+            }
+            return !pidsOf(pkg, userId, uid, true).isEmpty();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
     /** 包名 + 用户号 → uid；查不到返回 -1。 */
     static int uidOf(String pkg, int userId) {
         try {

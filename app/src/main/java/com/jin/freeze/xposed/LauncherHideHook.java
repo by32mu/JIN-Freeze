@@ -1,5 +1,6 @@
 package com.jin.freeze.xposed;
 
+
 import android.content.pm.LauncherActivityInfo;
 import android.content.pm.ShortcutInfo;
 
@@ -35,13 +36,16 @@ final class LauncherHideHook {
     /** suspension 查询缓存：pkg@uid -> (是否暂停, 时间)。 */
     private static final Map<String, Object[]> STATE = new HashMap<>();
 
+    /** 正在查某包默认启动 Activity：期间放行内层 PMS 查询，避免 QueryShield 递归去重。 */
+    private static final ThreadLocal<Boolean> PICKING_DEFAULT = new ThreadLocal<>();
+
     /** 开关翻转探测：上次看到的值，变了就刷新桌面。 */
     private static volatile boolean lastShow = true;
 
     private LauncherHideHook() {
     }
 
-    static synchronized void install(ClassLoader classLoader, HookKit kit) {
+    public static synchronized void install(ClassLoader classLoader, HookKit kit) {
         if (installed) {
             return;
         }
@@ -145,7 +149,11 @@ final class LauncherHideHook {
      *   都查不到就保留第一个条目（冻结管家 QueryPatch 同款口径）。
      * 传入的 List 必须可变（getList() 返回内部引用 / PMS 内部列表）。
      */
-    static void filterManagedItems(List<?> items, int userId) {
+    public static void filterManagedItems(List<?> items, int userId) {
+        // 查默认入口时的内层 PMS 查询必须保持原样，不能让去重递归影响结果
+        if (isPickingDefault()) {
+            return;
+        }
         boolean show = JinHookConfig.launcherShowEnabled();
         // 收集名单内应用的条目下标：pkg -> [index…]
         // 口径（2026-12-07 修正）：名单内就去重，不要求已暂停——凚冻结模式走
@@ -190,6 +198,15 @@ final class LauncherHideHook {
                 }
             }
             if (keep < 0) {
+                // 保底优先留可用入口，别留下清单里已禁用的换图标变体（否则系统按不可用过滤后会变空）
+                for (int idx : idxs) {
+                    if (isEntryUsable(items.get(idx))) {
+                        keep = idx;
+                        break;
+                    }
+                }
+            }
+            if (keep < 0) {
                 keep = idxs.get(0);
             }
             for (int idx : idxs) {
@@ -225,7 +242,7 @@ final class LauncherHideHook {
     }
 
     /** 在凚名单里（不看冻结方式）：入口去重对这个交集无条件生效。 */
-    static boolean isManaged(String pkg, int userId) {
+    public static boolean isManaged(String pkg, int userId) {
         if (pkg == null || pkg.isEmpty()) {
             return false;
         }
@@ -238,12 +255,12 @@ final class LauncherHideHook {
     }
 
     /** 在凚名单里 + 已暂停（suspend）：整包隐藏只处理这个交集。 */
-    static boolean isManagedFrozen(String pkg, int userId) {
+    public static boolean isManagedFrozen(String pkg, int userId) {
         return isManaged(pkg, userId) && isSuspended(pkg, userId);
     }
 
-    /** 条目对应的 Activity 类名：LauncherActivityInfo.getName / ActivityInfo.name。 */
-    static String itemActivity(Object item) {
+    /** 条目对应的 Activity 类名：LauncherActivityInfo.getName / ResolveInfo.activityInfo.name。 */
+    public static String itemActivity(Object item) {
         if (item == null) {
             return null;
         }
@@ -251,9 +268,70 @@ final class LauncherHideHook {
             if (item instanceof LauncherActivityInfo) {
                 return ((LauncherActivityInfo) item).getName();
             }
-            Method m = item.getClass().getMethod("getActivityInfo");
-            Object ai = m.invoke(item);
-            return ai == null ? null : (String) ai.getClass().getField("name").get(ai);
+            Object ai = null;
+            try {
+                ai = item.getClass().getField("activityInfo").get(item);
+            } catch (Throwable ignored) {
+            }
+            if (ai == null) {
+                try {
+                    ai = item.getClass().getMethod("getActivityInfo").invoke(item);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (ai == null) {
+                return null;
+            }
+            Object name = ai.getClass().getField("name").get(ai);
+            return name instanceof String ? (String) name : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 当前线程是否正在查默认启动入口（此时 QueryShield 不处理内层查询）。 */
+    public static boolean isPickingDefault() {
+        return Boolean.TRUE.equals(PICKING_DEFAULT.get());
+    }
+
+    /**
+     * 条目是否是可实际启动的入口：组件启用、应用启用、非未导出。
+     * LauncherActivityInfo 只由系统返回可用项，直接放行；字段读不到也不误杀。
+     */
+    public static boolean isEntryUsable(Object item) {
+        if (item == null) {
+            return false;
+        }
+        if (item instanceof LauncherActivityInfo) {
+            return true;
+        }
+        try {
+            Object ai = null;
+            try {
+                ai = item.getClass().getField("activityInfo").get(item);
+            } catch (Throwable ignored) {
+            }
+            if (ai == null) {
+                return true;
+            }
+            if (Boolean.FALSE.equals(readField(ai, "enabled"))) {
+                return false;
+            }
+            if (Boolean.FALSE.equals(readField(ai, "exported"))) {
+                return false;
+            }
+            Object app = readField(ai, "applicationInfo");
+            if (app != null && Boolean.FALSE.equals(readField(app, "enabled"))) {
+                return false;
+            }
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+
+    private static Object readField(Object target, String name) {
+        try {
+            return target.getClass().getField(name).get(target);
         } catch (Throwable t) {
             return null;
         }
@@ -261,10 +339,15 @@ final class LauncherHideHook {
 
     /**
      * 该包的默认启动 Activity 类名：先查 MAIN+INFO，再退 MAIN+LAUNCHER（冻结管家同款）。
-     * system_server 内直接走 IPackageManager.queryIntentActivities(Intent,String,int,int)；
-     * 查不到（比如应用已被暂停且 PM 过滤掉了）返回 null，调用方保底保留第一个条目。
+     * system_server 内直接走 IPackageManager.queryIntentActivities(Intent,String,flags,int)；
+     * Android 16 起 flags 是 long，同时兼容旧的 int 签名。
+     * 只返回可用（启用且导出）的入口；查不到返回 null，调用方保底优先留可用条目。
      */
-    static String defaultLauncherActivity(String pkg, int userId) {
+    public static String defaultLauncherActivity(String pkg, int userId) {
+        if (PICKING_DEFAULT.get() != null) {
+            return null;
+        }
+        PICKING_DEFAULT.set(Boolean.TRUE);
         try {
             Object ipm = Class.forName("android.app.ActivityThread")
                     .getMethod("getPackageManager").invoke(null);
@@ -283,27 +366,40 @@ final class LauncherHideHook {
                     }
                     Class<?>[] ps = m.getParameterTypes();
                     if (ps.length != 4 || ps[0] != android.content.Intent.class
-                            || ps[1] != String.class || ps[2] != int.class
-                            || ps[3] != int.class) {
+                            || ps[1] != String.class || ps[3] != int.class) {
                         continue;
                     }
-                    Object r = m.invoke(ipm, intent, null, 0, userId);
-                    List<?> list = unwrapSlice(r);
-                    if (list == null || list.isEmpty()) {
-                        break;
+                    boolean longFlags = ps[2] == long.class;
+                    if (!longFlags && ps[2] != int.class) {
+                        continue;
                     }
-                    Object ri = list.get(0);
-                    Object ai = ri.getClass().getField("activityInfo").get(ri);
-                    return (String) ai.getClass().getField("name").get(ai);
+                    try {
+                        Object r = longFlags
+                                ? m.invoke(ipm, intent, null, 0L, userId)
+                                : m.invoke(ipm, intent, null, 0, userId);
+                        List<?> list = unwrapSlice(r);
+                        if (list == null || list.isEmpty()) {
+                            continue;
+                        }
+                        for (Object ri : list) {
+                            String name = itemActivity(ri);
+                            if (name != null && !name.isEmpty() && isEntryUsable(ri)) {
+                                return name;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
         } catch (Throwable ignored) {
+        } finally {
+            PICKING_DEFAULT.remove();
         }
         return null;
     }
 
     /** ParceledListSlice → 内部 List；本来就是 List 就原样返回。 */
-    static List<?> unwrapSlice(Object r) throws Throwable {
+    public static List<?> unwrapSlice(Object r) throws Throwable {
         if (r == null) {
             return null;
         }
@@ -318,7 +414,7 @@ final class LauncherHideHook {
     }
 
     /** 从条目里取包名：LauncherActivityInfo / ShortcutInfo / ResolvedActivityInfo。 */
-    static String itemPkg(Object item) {
+    public static String itemPkg(Object item) {
         if (item == null) {
             return null;
         }
@@ -346,7 +442,7 @@ final class LauncherHideHook {
     }
 
     /** hook 方法参数里的 userId：这些查询的最后一个 int 都是 userId，没有就按 0。 */
-    static int argsUserId(Object[] args) {
+    public static int argsUserId(Object[] args) {
         if (args == null) {
             return 0;
         }
@@ -359,7 +455,7 @@ final class LauncherHideHook {
     }
 
     /** 是否已暂停（pm suspend）：本进程 binder 自调用，结果缓存 2 秒；查不到按未暂停放行。 */
-    static boolean isSuspended(String pkg, int userId) {
+    public static boolean isSuspended(String pkg, int userId) {
         String cacheKey = pkg + "@" + userId;
         long now = android.os.SystemClock.elapsedRealtime();
         synchronized (STATE) {

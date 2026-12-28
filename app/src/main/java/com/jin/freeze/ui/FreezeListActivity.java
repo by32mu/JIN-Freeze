@@ -40966,7 +40966,7 @@ refactorStep595(before, later, nowBtn, d);
 
     private void autoOpt668_2(final LinearLayout row) {
         JinApp.IO.execute(() -> {
-            boolean root = SwipeFreeze.hasRoot();
+            boolean root = PrivShell.mode(true) == PrivShell.Mode.ROOT;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) {
                     return;
@@ -40977,11 +40977,9 @@ refactorStep595(before, later, nowBtn, d);
                     updateTombChildrenVisibility();
                     return;
                 }
-                SwipeFreeze.setTombMode(this, "");
-                SwipeFreeze.syncAsync(this);
-                tombModeLabel = "";
+                // root 探测超时（例如重启后 root 授权弹窗还没点）只临时置灰入口，
+                // 不能把用户已经选好的即停方式清空；否则重启后一打开凚就会把即停悄悄关掉。
                 okSetValue(row, tombLiteValue(), null);
-                updateTombChildrenVisibility();
                 row.setEnabled(false);
                 row.setAlpha(0.45f);
             });

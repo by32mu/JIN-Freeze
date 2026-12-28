@@ -246,6 +246,10 @@ final class QueryShield {
     /** 一次列表查询的完整处理：先按方向一藏，再按方向二显（两者由开关互斥）。 */
     private static Object onQuery(Object result, Object[] args, Method method,
                                  HookKit.Proceed proceed) {
+        // 凚自己在查默认启动入口时放行内层查询，避免递归去重
+        if (LauncherHideHook.isPickingDefault()) {
+            return result;
+        }
         filter(result, args);
         return restoreDisabled(result, args, method, proceed);
     }
@@ -720,7 +724,8 @@ final class QueryShield {
     private static Object pickLauncherEntry(String pkg, int userId, List<Object> group) {
         for (Object item : group) {
             String name = itemActivityName(item);
-            if (name != null && name.endsWith(".default")) {
+            if (name != null && name.endsWith(".default")
+                    && LauncherHideHook.isEntryUsable(item)) {
                 return item;
             }
         }
@@ -730,6 +735,11 @@ final class QueryShield {
                 if (def.equals(itemActivityName(item))) {
                     return item;
                 }
+            }
+        }
+        for (Object item : group) {
+            if (LauncherHideHook.isEntryUsable(item)) {
+                return item;
             }
         }
         return group.get(0);

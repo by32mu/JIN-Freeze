@@ -1,5 +1,7 @@
 package com.jin.freeze.xposed;
 
+import com.jin.freeze.core.OplusCompat;
+
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -43,11 +45,13 @@ final class DoLHook {
      */
     private static final int RESOLVE_RETRY = 8;
     private static final long RESOLVE_GAP_MS = 30L;
+    /** 同一线程上多个 executeRequest 重载嵌套时只处理一次，避免重复解冻。 */
+    private static final ThreadLocal<Boolean> IN_EXECUTE_REQUEST = new ThreadLocal<>();
 
     private DoLHook() {
     }
 
-    static void install(ClassLoader classLoader, HookKit kit) {
+    public static void install(ClassLoader classLoader, HookKit kit) {
         // 能力标记：本版模块支持「凚自身发起的启动直接走 DoL 放行」。
         // system_server 重启后才会写入新标记；应用据此决定是否走秒开快路径，避免旧 Hook 未加载时误触发暂停确认框。
         try {
@@ -64,21 +68,72 @@ final class DoLHook {
             kit.log("DoL：找不到 " + ACTIVITY_STARTER);
             return;
         }
+        // Oplus/ColorOS 会在 ActivityStarter 里增加 executeRequest 重载，
+        // 只挂参数最多的那个可能挂到实际启动不走的重载；该品牌机型改为挂全部含 Request 的重载。
+        // 其他机型继续沿用原来的单入口挂法，保持原行为不变。
+        if (OplusCompat.isOplus()) {
+            int hooked = hookAllExecuteRequest(starter, kit);
+            if (hooked > 0) {
+                kit.log("DoL Hook: executeRequest x" + hooked);
+                hookPrestart(classLoader, kit);
+                hookOplusPrestart(classLoader, kit);
+                hookOplusEarlyStart(classLoader, kit);
+                return;
+            }
+            kit.log("DoL：Oplus 未找到含 Request 的 executeRequest，退回默认入口");
+        }
         Method target = findMostArgs(starter, "executeRequest");
         if (target == null) {
             kit.log("DoL：找不到 executeRequest");
             return;
         }
-        kit.hook(target, (thisObj, args, proceed) -> {
+        hookExecuteRequest(target, kit);
+        hookPrestart(classLoader, kit);
+        if (OplusCompat.isOplus()) {
+            hookOplusPrestart(classLoader, kit);
+            hookOplusEarlyStart(classLoader, kit);
+        }
+        kit.log("DoL Hook: executeRequest");
+    }
+
+    private static int hookAllExecuteRequest(Class<?> starter, HookKit kit) {
+        int count = 0;
+        for (Method method : starter.getDeclaredMethods()) {
+            if (!"executeRequest".equals(method.getName()) || method.getParameterCount() == 0) {
+                continue;
+            }
+            boolean hasRequest = false;
+            for (Class<?> type : method.getParameterTypes()) {
+                if (type != null && "com.android.server.wm.ActivityStarter$Request".equals(type.getName())) {
+                    hasRequest = true;
+                    break;
+                }
+            }
+            if (!hasRequest) {
+                continue;
+            }
+            if (hookExecuteRequest(method, kit)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean hookExecuteRequest(Method target, HookKit kit) {
+        return kit.hook(target, (thisObj, args, proceed) -> {
+            if (Boolean.TRUE.equals(IN_EXECUTE_REQUEST.get())) {
+                return proceed.run();
+            }
+            IN_EXECUTE_REQUEST.set(Boolean.TRUE);
             try {
                 handle(thisObj, args, kit);
             } catch (Throwable t) {
                 kit.log("DoL 异常: " + t);
+            } finally {
+                IN_EXECUTE_REQUEST.remove();
             }
             return proceed.run();
         });
-        hookPrestart(classLoader, kit);
-        kit.log("DoL Hook: executeRequest");
     }
 
     /**
@@ -122,6 +177,339 @@ final class DoLHook {
         }
     }
 
+    private static final ThreadLocal<Boolean> IN_OPLUS_PRESTART = new ThreadLocal<>();
+
+    /**
+     * ColorOS/Oplus 在 ActivityStarter.executeRequest 之前先走 OplusPreStartController，
+     * 检测到暂停态直接跳 SuspendedAppActivity 二次确认页。这里在它检查前先解暂停，
+     * 让置灰图标和列表打开都直接进入原启动流程。
+     */
+    private static void hookOplusPrestart(ClassLoader classLoader, HookKit kit) {
+        try {
+            String className = null;
+            Class<?> cls = null;
+            for (String candidate : new String[]{
+                    "com.android.server.wm.OplusPreStartController",
+                    "com.android.server.wm.OplusPreStartingController",
+                    "com.android.server.wm.OplusPreStartControllerExt",
+                    "com.android.server.wm.OplusPreStartManager",
+                    "com.android.server.wm.OplusPreStartingManager",
+                    "com.oplus.server.wm.OplusPreStartController",
+                    "com.oplus.server.wm.OplusPreStartingController",
+                    "com.android.server.am.OplusPreStartController",
+                    "com.oplus.server.am.OplusPreStartController",
+                    "com.android.server.OplusPreStartController",
+                    "com.oplus.os.OplusPreStartController"
+            }) {
+                Class<?> found = findClass(candidate, classLoader);
+                if (found != null) {
+                    cls = found;
+                    className = candidate;
+                    break;
+                }
+            }
+            if (cls == null) {
+                kit.log("DoL Oplus 预启动：找不到 OplusPreStartController");
+                return;
+            }
+            int count = 0;
+            for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
+                for (Method m : c.getDeclaredMethods()) {
+                    if (!"preStartActivity".equals(m.getName()) || m.getParameterCount() == 0) {
+                        continue;
+                    }
+                    boolean ok = kit.hook(m, (thisObj, args, proceed) -> {
+                        if (Boolean.TRUE.equals(IN_OPLUS_PRESTART.get())) {
+                            return proceed.run();
+                        }
+                        IN_OPLUS_PRESTART.set(Boolean.TRUE);
+                        try {
+                            oplusPrestartBefore(args, kit);
+                        } catch (Throwable t) {
+                            kit.log("DoL Oplus 预启动异常: " + t);
+                        } finally {
+                            IN_OPLUS_PRESTART.remove();
+                        }
+                        return proceed.run();
+                    });
+                    if (ok) {
+                        count++;
+                        kit.log("DoL Oplus 预启动 Hook: " + c.getName() + "." + m.getName());
+                    }
+                }
+            }
+            if (count == 0) {
+                kit.log("DoL Oplus 预启动：未找到 preStartActivity 方法（" + className + "）");
+            }
+        } catch (Throwable t) {
+            kit.log("DoL Oplus 预启动 Hook 失败: " + t);
+        }
+    }
+
+    private static final ThreadLocal<Boolean> IN_OPLUS_EARLY = new ThreadLocal<>();
+
+    /**
+     * ColorOS 的二次确认不一定等到 ActivityStarter.executeRequest 才做：实测执行到
+     * OplusPreStartController 时，部分入口仍会先按旧 suspend 态弹确认。这里直接挂
+     * ActivityTaskManagerService 所有带 Intent 的 startActivity* 入口，在 system_server
+     * 做任何暂停判断之前先把凚名单内应用真正解暂停，保证后面的 Oplus 预启动确认、
+     * executeRequest 以及桌面启动流程看到的都是非暂停态。
+     * 仅 Oplus 机型启用，其它 ROM 不挂。
+     */
+    private static void hookOplusEarlyStart(ClassLoader classLoader, HookKit kit) {
+        try {
+            Class<?> atms = findClass("com.android.server.wm.ActivityTaskManagerService", classLoader);
+            if (atms == null) {
+                kit.log("DoL Oplus 早拦截：找不到 ActivityTaskManagerService");
+                return;
+            }
+            int count = 0;
+            for (Method m : atms.getDeclaredMethods()) {
+                if (!m.getName().startsWith("startActivity")) {
+                    continue;
+                }
+                boolean hasIntent = false;
+                for (Class<?> p : m.getParameterTypes()) {
+                    if (p == Intent.class) {
+                        hasIntent = true;
+                        break;
+                    }
+                }
+                if (!hasIntent) {
+                    continue;
+                }
+                int argc = m.getParameterCount();
+                boolean ok = kit.hook(m, (thisObj, args, proceed) -> {
+                    boolean owner = !Boolean.TRUE.equals(IN_OPLUS_EARLY.get());
+                    if (owner) {
+                        IN_OPLUS_EARLY.set(Boolean.TRUE);
+                        try {
+                            oplusEarlyBefore(args);
+                        } catch (Throwable t) {
+                            android.util.Log.w("JinDoL", "Oplus 早拦截异常: " + t);
+                        }
+                    }
+                    try {
+                        return proceed.run();
+                    } finally {
+                        if (owner) {
+                            IN_OPLUS_EARLY.remove();
+                        }
+                    }
+                });
+                if (ok) {
+                    count++;
+                    kit.log("DoL Oplus 早拦截 Hook: " + m.getName() + "/" + argc);
+                }
+            }
+            if (count == 0) {
+                kit.log("DoL Oplus 早拦截：ActivityTaskManagerService 没有可挂的 startActivity");
+            }
+        } catch (Throwable t) {
+            kit.log("DoL Oplus 早拦截 Hook 失败: " + t);
+        }
+    }
+
+    private static void oplusEarlyBefore(Object[] args) {
+        if (args == null || args.length == 0) {
+            return;
+        }
+        Intent intent = findIntentArg(args);
+        if (intent == null) {
+            return;
+        }
+        Object request = findRequestOnly(args);
+        ActivityInfo ai = null;
+        int reqUser = -1;
+        if (request != null) {
+            try {
+                Object v = getField(request, "activityInfo");
+                if (v instanceof ActivityInfo) {
+                    ai = (ActivityInfo) v;
+                }
+                Object u = getField(request, "userId");
+                if (u instanceof Integer) {
+                    reqUser = (Integer) u;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        String pkg = null;
+        ComponentName cn = intent.getComponent();
+        if (cn != null) {
+            pkg = cn.getPackageName();
+        }
+        if (isEmptyPkg(pkg)) {
+            pkg = intent.getPackage();
+        }
+        if (isEmptyPkg(pkg) && ai != null) {
+            pkg = ai.packageName;
+        }
+        if (isEmptyPkg(pkg) && (intent.getData() != null || intent.getAction() == Intent.ACTION_VIEW)) {
+            ActivityInfo resolved = JinFreeze.resolveIntent(intent, 0);
+            if (resolved != null) {
+                pkg = resolved.packageName;
+                ai = resolved;
+            }
+        }
+        if (isEmptyPkg(pkg)) {
+            return;
+        }
+        List<Integer> users = JinHookConfig.listedUsers(pkg);
+        if (users.isEmpty()) {
+            return;
+        }
+        int targetUser = users.contains(0) ? 0 : users.get(0);
+        if (reqUser >= 0 && users.contains(reqUser)) {
+            targetUser = reqUser;
+        } else {
+            for (Object arg : args) {
+                if (arg instanceof Integer && users.contains(arg)) {
+                    targetUser = (Integer) arg;
+                    break;
+                }
+            }
+        }
+        boolean launcherStart = Intent.ACTION_MAIN.equals(intent.getAction())
+                || intent.hasCategory(Intent.CATEGORY_LAUNCHER);
+        boolean jinSelfOpen = intent.getBooleanExtra(
+                com.jin.freeze.core.LaunchTarget.EXTRA_JIN_OPEN, false);
+        boolean shortcutStart = intent.getBooleanExtra(
+                com.jin.freeze.core.LaunchTarget.EXTRA_SHORTCUT_LAUNCH, false);
+        // 与 DoL 同口径：桌面点置灰图标、凚列表/快捷方式打开、静默打开和网页免解链
+        // 先真解暂停；其它来源保持原逻辑交给 executeRequest。
+        boolean allow = launcherStart || jinSelfOpen || shortcutStart
+                || JinHookConfig.silentOpenEnabled()
+                || JinHookConfig.linkThawEnabled();
+        if (!allow) {
+            return;
+        }
+        boolean suspended = JinFreeze.isSuspendedNow(pkg, targetUser);
+        boolean disabled = !JinFreeze.isEnabledNow(pkg, targetUser);
+        android.util.Log.i("JinDoL", "early " + pkg + " u=" + targetUser
+                + " susp=" + suspended + " dis=" + disabled
+                + " main=" + launcherStart + " jin=" + jinSelfOpen);
+        if (!suspended && !disabled) {
+            return;
+        }
+        if (ai != null) {
+            makeLaunchable(ai);
+        }
+        long t0 = SystemClock.uptimeMillis();
+        if (disabled) {
+            JinFreeze.enableForLaunch(pkg, targetUser);
+        }
+        java.util.concurrent.Future<?> unfreeze = JinFreeze.unfreezeNowAsync(pkg, targetUser);
+        try {
+            unfreeze.get(UNSUSPEND_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Throwable ignored) {
+        }
+        boolean s2 = JinFreeze.isSuspendedNow(pkg, targetUser);
+        boolean d2 = !JinFreeze.isEnabledNow(pkg, targetUser);
+        if (s2 || d2) {
+            try {
+                unfreeze.get(200, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (Throwable ignored) {
+            }
+            s2 = JinFreeze.isSuspendedNow(pkg, targetUser);
+            d2 = !JinFreeze.isEnabledNow(pkg, targetUser);
+        }
+        android.util.Log.i("JinDoL", "early-done " + pkg + " u=" + targetUser
+                + " susp=" + s2 + " dis=" + d2 + " ms=" + (SystemClock.uptimeMillis() - t0));
+    }
+
+    private static Intent findIntentArg(Object[] args) {
+        if (args == null) {
+            return null;
+        }
+        for (Object arg : args) {
+            if (arg instanceof Intent) {
+                return (Intent) arg;
+            }
+        }
+        for (Object arg : args) {
+            if (arg != null && "com.android.server.wm.ActivityStarter$Request".equals(
+                    arg.getClass().getName())) {
+                try {
+                    Object v = getField(arg, "intent");
+                    if (v instanceof Intent) {
+                        return (Intent) v;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Object findRequestOnly(Object[] args) {
+        if (args == null) {
+            return null;
+        }
+        for (Object arg : args) {
+            if (arg != null && "com.android.server.wm.ActivityStarter$Request".equals(
+                    arg.getClass().getName())) {
+                return arg;
+            }
+        }
+        return null;
+    }
+
+    private static void oplusPrestartBefore(Object[] args, HookKit kit) {
+        if (args == null || args.length == 0) {
+            return;
+        }
+        Intent intent = findIntentArg(args);
+        if (intent == null) {
+            return;
+        }
+        String pkg = null;
+        ComponentName cn = intent.getComponent();
+        if (cn != null) {
+            pkg = cn.getPackageName();
+        }
+        if (isEmptyPkg(pkg)) {
+            pkg = intent.getPackage();
+        }
+        if (isEmptyPkg(pkg)) {
+            return;
+        }
+        List<Integer> users = JinHookConfig.listedUsers(pkg);
+        if (users.isEmpty()) {
+            return;
+        }
+        int targetUser = users.contains(0) ? 0 : users.get(0);
+        boolean launcherStart = Intent.ACTION_MAIN.equals(intent.getAction())
+                || intent.hasCategory(Intent.CATEGORY_LAUNCHER);
+        boolean jinSelfOpen = intent.getBooleanExtra(
+                com.jin.freeze.core.LaunchTarget.EXTRA_JIN_OPEN, false);
+        boolean shortcutStart = intent.getBooleanExtra(
+                com.jin.freeze.core.LaunchTarget.EXTRA_SHORTCUT_LAUNCH, false);
+        // 与 DoL 同口径：桌面点置灰图标（默认也会真解暂停）、凚列表/快捷方式打开、
+        // 静默打开和网页免解链都先解暂停；其它来源保持原逻辑交给 executeRequest。
+        boolean allow = launcherStart || jinSelfOpen || shortcutStart
+                || JinHookConfig.silentOpenEnabled()
+                || JinHookConfig.linkThawEnabled();
+        if (!allow) {
+            return;
+        }
+        boolean suspended = JinFreeze.isSuspendedNow(pkg, targetUser);
+        boolean disabled = !JinFreeze.isEnabledNow(pkg, targetUser);
+        if (!suspended && !disabled) {
+            return;
+        }
+        java.util.concurrent.Future<?> unfreeze = JinFreeze.unfreezeNowAsync(pkg, targetUser);
+        try {
+            unfreeze.get(UNSUSPEND_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Throwable ignored) {
+        }
+        android.util.Log.i("JinDoL", "prestart " + pkg + " u=" + targetUser
+                + " susp=" + suspended + " dis=" + disabled);
+        kit.log("DoL Oplus 预启动解暂停: " + pkg + " user=" + targetUser
+                + " launcher=" + launcherStart + " jinOpen=" + jinSelfOpen
+                + " suspended=" + suspended + " disabled=" + disabled);
+    }
+
     private static void prestartEnable(Object[] args, HookKit kit) {
         if (args == null || args.length == 0 || !(args[0] instanceof String)) {
             return;
@@ -149,10 +537,13 @@ final class DoLHook {
     }
 
     private static void handle(Object starterObj, Object[] args, HookKit kit) throws Exception {
-        if (args == null || args.length == 0 || args[0] == null) {
+        if (args == null || args.length == 0) {
             return;
         }
-        Object request = args[0];
+        Object request = findRequestArg(args);
+        if (request == null) {
+            return;
+        }
         Intent intent = (Intent) getField(request, "intent");
         if (intent == null) {
             return;
@@ -348,6 +739,20 @@ final class DoLHook {
         }
         scheduleRefreeze(pkg, targetUser, appJump, shortcutStart, jinSelfOpen);
         thawSubs(pkg, targetUser, kit);
+    }
+
+    /** 从 executeRequest 参数里找到 ActivityStarter.Request（兼容 Oplus 重载的参数顺序）。 */
+    private static Object findRequestArg(Object[] args) {
+        if (args == null) {
+            return null;
+        }
+        for (Object arg : args) {
+            if (arg != null
+                    && "com.android.server.wm.ActivityStarter$Request".equals(arg.getClass().getName())) {
+                return arg;
+            }
+        }
+        return args.length > 0 ? args[0] : null;
     }
 
     /**
