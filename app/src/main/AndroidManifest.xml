@@ -201,7 +201,7 @@
         </activity-alias>
 
         <!-- 分享进来的安装包信息页：图标/名称/包名 + 版本、大小、来源、路径，
-             底部「静默安装」（root/Shizuku 通道）与「系统安装」（系统安装器） -->
+             底部「Root 安装 / Shizuku 安装」（按当前权限通道显示）与「系统安装」（系统安装器） -->
         <activity
             android:name=".ui.ApkInstallActivity"
             android:exported="false"

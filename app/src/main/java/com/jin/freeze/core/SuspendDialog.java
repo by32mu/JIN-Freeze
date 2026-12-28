@@ -1,6 +1,7 @@
 package com.jin.freeze.core;
 
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.IBinder;
@@ -258,10 +259,25 @@ public final class SuspendDialog {
             int state = enabled ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                     : (root ? PackageManager.COMPONENT_ENABLED_STATE_DISABLED
                     : PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER);
-            String caller = root ? c.getPackageName() : CALLER;
+            // 与 Hail 的 HShizuku.setAppDisabled 一致：callingPackage 传凚自身包名；
+            // 启用时带 DONT_KILL_APP，避免 enable 触发的 PMS 包变更 kill 晚到把刚拉起的应用杀回去。
+            String caller = c.getPackageName();
+            int flags = enabled ? PackageManager.DONT_KILL_APP : 0;
             Method m = pm.getClass().getMethod("setApplicationEnabledSetting",
                     String.class, int.class, int.class, int.class, String.class);
-            m.invoke(pm, pkg, state, 0, userId, caller);
+            m.invoke(pm, pkg, state, flags, userId, caller);
+            // 对齐 Hail：调用后回读本进程 PackageManager 的启用状态，确认已生效才返回成功。
+            // 读到的仍是旧状态时返回 false，由调用方回退现有 pm enable 路径。
+            if (userId == Process.myUserHandle().hashCode()) {
+                try {
+                    ApplicationInfo ai = c.getPackageManager().getApplicationInfo(
+                            pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES);
+                    return ai != null && ai.enabled == enabled;
+                } catch (Throwable t) {
+                    Log.w("JinPm", "verify enabled state failed: " + t);
+                    return false;
+                }
+            }
             return true;
         } catch (Throwable t) {
             Throwable cause = t instanceof InvocationTargetException && t.getCause() != null

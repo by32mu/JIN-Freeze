@@ -305,6 +305,13 @@ public class AppFreezeActivity extends BaseActivity {
         batchBtn = findViewById(R.id.batch);
         batchBar = findViewById(R.id.batch_bar);
         pickStrip = findViewById(R.id.pick_strip);
+        if (pickStrip != null) {
+            pickStrip.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if ((r - l) != (or - ol) && pickMode) {
+                    pickStrip.post(this::refreshPickStrip);
+                }
+            });
+        }
         freezeBtn = findViewById(R.id.btn_freeze);
         unfreezeBtn = findViewById(R.id.btn_unfreeze);
 
@@ -1908,13 +1915,19 @@ public class AppFreezeActivity extends BaseActivity {
         wrap.addView(box, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        Cell cell = new Cell();
+        final Cell cell = new Cell();
         cell.root = box;
         cell.icon = icon;
         cell.name = name;
         cell.nameRow = nameRow;
         cell.snow = snow;
         cells.put(instanceKey(a.pkg, a.userId), cell);
+        applyCellNameWidth(cell);
+        cell.root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if ((r - l) != (or - ol)) {
+                applyCellNameWidth(cell);
+            }
+        });
         bindCell(a, cell);
 
         box.setContentDescription(protectedLabel(a));
@@ -2675,6 +2688,29 @@ public class AppFreezeActivity extends BaseActivity {
         }
     }
 
+    private int windowContentWidthPx() {
+        View content = findViewById(android.R.id.content);
+        if (content != null && content.getWidth() > 0) {
+            return content.getWidth();
+        }
+        return getResources().getDisplayMetrics().widthPixels;
+    }
+
+    /** 名称宽度上限：宫格按格子实际宽度算（平板分屏/横竖屏后跟随），列表行保持原比例但用当前窗口宽度。 */
+    private void applyCellNameWidth(Cell cell) {
+        if (cell == null || cell.name == null) {
+            return;
+        }
+        int cellSpan = cell.nameRow != null && cell.root.getWidth() > 0
+                ? cell.root.getWidth() + Ui.dp(this, 8)
+                : windowContentWidthPx() / COLUMNS;
+        int maxW = Math.max(Ui.dp(this, 24),
+                cellSpan - Ui.dp(this, 28) - Ui.dp(this, 10));
+        if (cell.name.getMaxWidth() != maxW) {
+            cell.name.setMaxWidth(maxW);
+        }
+    }
+
     private void pinToHome(App a) {
         // 实例键：分身和主应用各占一个快捷方式 ID
         ShortcutPin.pin(this, instanceKey(a.pkg, a.userId), a.label, a.icon);
@@ -2696,10 +2732,7 @@ public class AppFreezeActivity extends BaseActivity {
         if (cell.name != null) {
             cell.name.setCompoundDrawables(null, null, null, null);
             // 名称过长时省略，避免撑出格子
-            int maxW = Math.max(Ui.dp(this, 24),
-                    getResources().getDisplayMetrics().widthPixels / COLUMNS
-                            - Ui.dp(this, 28) - Ui.dp(this, 10));
-            cell.name.setMaxWidth(maxW);
+            applyCellNameWidth(cell);
         }
         boolean sel = (batchMode || pickMode) && selected.contains(instanceKey(a.pkg, a.userId));
         cell.root.setBackground(appCardBg(sel));
@@ -2883,7 +2916,15 @@ public class AppFreezeActivity extends BaseActivity {
         int padEnd = Ui.dp(this, 27);
         int sz = Ui.dp(this, 30);
         int gap = Ui.dp(this, 6);
-        int avail = getResources().getDisplayMetrics().widthPixels - padStart - padEnd;
+        int hostW = pickStrip.getWidth();
+        if (hostW <= 0 && pickStrip.getParent() instanceof View
+                && ((View) pickStrip.getParent()).getWidth() > 0) {
+            hostW = ((View) pickStrip.getParent()).getWidth();
+        }
+        if (hostW <= 0) {
+            hostW = windowContentWidthPx();
+        }
+        int avail = Math.max(1, hostW - padStart - padEnd);
         int perRow = Math.max(1, (avail + gap) / (sz + gap));
         // 满行用等宽弹簧撑开：第一个贴左边缘、最后一个贴右边缘，与下方大图标两侧对齐
         int fullGap = perRow > 1 ? Math.max(gap, (avail - perRow * sz) / (perRow - 1)) : gap;
@@ -3054,10 +3095,23 @@ public class AppFreezeActivity extends BaseActivity {
         }
         working = true;
         IO.execute(() -> {
-            PrivShell.Result r = execPm(a.pkg, a.userId, false);
-            boolean ok = applied(a, false, r);
+            PrivShell.Result r = null;
+            boolean ok;
+            // 仅 Shizuku、主用户且非暂停态：按 Hail 方式走 binder 直接启用并回读校验；
+            // 失败或暂停态仍走原来的完整 pm 解冻路径，Root / Dhizuku 不受影响。
+            if (a.userId == 0 && !a.suspended
+                    && !SuspendSupport.cached(this).contains(a.pkg)
+                    && SuspendSupport.enableFastShizuku(this, a.pkg, a.userId)) {
+                ok = true;
+                SuspendSupport.forget(this, a.pkg);
+            } else {
+                r = execPm(a.pkg, a.userId, false);
+                ok = applied(a, false, r);
+            }
             // 撤销暂停失败时单独给一句，不落到通用的「启用未生效」
-            final String failReason = !ok && a.userId == 0
+            final boolean okFinal = ok;
+            final PrivShell.Result rFinal = r;
+            final String failReason = !okFinal && a.userId == 0
                     && SuspendSupport.cached(this).contains(a.pkg)
                     && Boolean.TRUE.equals(SuspendSupport.suspendedOne(a.pkg))
                     ? "本机不允许取消暂停，无法打开" : null;
@@ -3066,10 +3120,10 @@ public class AppFreezeActivity extends BaseActivity {
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
-                if (!ok) {
+                if (!okFinal) {
                     Ui.smallDialog(this, "解冻失败，无法打开",
                             a.label + "：" + (failReason != null
-                                    ? failReason : Ui.pmReason(r, false)), "知道了");
+                                    ? failReason : Ui.pmReason(rFinal, false)), "知道了");
                     requestPrivAfterFail();
                     refreshFrozen();
                     return;

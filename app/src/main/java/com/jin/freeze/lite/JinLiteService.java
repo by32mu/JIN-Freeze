@@ -2712,8 +2712,18 @@ public class JinLiteService extends IJinLite.Stub {
         io.execute(() -> {
             // 压制保护：充电中整批跳过；其余条件逐个跳过（只判断本次，不补冻）
             final boolean chargingSkip = protectCharging && isChargingNow();
-            final Set<String> fgSkip = (protectForeground && !allowForeground)
+            // 前台保护按开关；划卡路径也要避开当前实际前台：
+            // 冻结应用被点击打开时，旧任务移除回调可能晚到 200ms，若不复查前台，
+            // 会把刚从凚里打开的应用再次冻回去（表现为打开 1~2 秒后又冻结）。
+            final boolean checkForeground = protectForeground || allowForeground;
+            final Set<String> fgSkip = checkForeground
                     ? foregroundSkipKeysNow() : Collections.emptySet();
+            if (allowForeground) {
+                String top = currentTopPackage();
+                if (top != null && !top.isEmpty()) {
+                    fgSkip.add(keyOf(top, 0));
+                }
+            }
             final Set<String> visSkip = (protectVisible && !allowForeground)
                     ? visibleWindowKeysNow() : Collections.emptySet();
             final Map<String, String> extraProtect = anyExtraProtect()

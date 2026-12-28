@@ -528,6 +528,24 @@ public final class SuspendSupport {
     }
 
     /**
+     * 仅 Shizuku 通道：按 Hail 的 HShizuku.setAppDisabled 方式 binder 直接启用并回读校验。
+     * 返回 false 表示未成功或不是 Shizuku 通道，调用方自行回退原有 pm enable 路径。
+     */
+    public static boolean enableFastShizuku(Context c, String pkg, int userId) {
+        if (c == null || pkg == null) {
+            return false;
+        }
+        if (c != null && appCtx == null) {
+            prefs(c);
+        }
+        if (PrivShell.mode() != PrivShell.Mode.SHIZUKU) {
+            return false;
+        }
+        Context ctx = appCtx != null ? appCtx : c;
+        return SuspendDialog.setEnabled(ctx, pkg, true, userId);
+    }
+
+    /**
      * 快捷方式热路径快速启用：Shizuku 模式直接走 binder（与 Hail 的 setAppDisabled(false) 同路），
      * 不再新起一个 pm 进程；root / Dhizuku / 其它情况回退现有 pm enable。
      */

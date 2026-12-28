@@ -36,7 +36,7 @@ import java.util.zip.ZipFile;
 /**
  * 分享进来的安装包信息页：内容照搞机助手的安装页（更新信息 / 文件信息 / 编译信息三组），
  * 但卡片尺寸沿用凚自己的居中弹窗，不铺满整屏。
- * 底部两个动作：左「静默安装」走凚已有的 root/Shizuku 通道，右「系统安装」交给系统安装器。
+ * 底部两个动作：左「Root 安装 / Shizuku 安装」按当前权限通道显示，右「系统安装」交给系统安装器。
  * 模块（zip）不接，只做应用安装。
  */
 public class ApkInstallActivity extends JinPanelActivity {
@@ -56,8 +56,10 @@ public class ApkInstallActivity extends JinPanelActivity {
     private final List<File> splits = new ArrayList<>();
     /** 系统安装用的回调接收器，装完/取消后注销。 */
     private android.content.BroadcastReceiver pendingReceiver;
-    /** 待装包的包名：静默安装成功后用它核对 lastUpdateTime 是否真的变了。 */
+    /** 待装包的包名：权限通道安装成功后用它核对 lastUpdateTime 是否真的变了。 */
     private String pkg = "";
+    /** 当前实际通道名：Root / Shizuku，用于按钮与提示文案。 */
+    private String installChannelName = "";
 
     @Override
     protected void buildPanel(LinearLayout body) {
@@ -179,9 +181,11 @@ public class ApkInstallActivity extends JinPanelActivity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
-        // 只有真的拿到 root / Shizuku 通道才给静默安装；Dhizuku 和未授权时整颗隐藏
-        if (PrivShell.available()) {
-            TextView silent = ghostButton("静默安装");
+        // 只有真的拿到 Root / Shizuku 通道才给权限通道安装；按钮按当前实际通道显示；Dhizuku 和未授权时整颗隐藏
+        PrivShell.Mode mode = PrivShell.mode();
+        if (mode != PrivShell.Mode.NONE) {
+            installChannelName = mode == PrivShell.Mode.ROOT ? "Root" : "Shizuku";
+            TextView silent = ghostButton(installChannelName + " 安装");
             silent.setOnClickListener(v -> silentInstall());
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -307,7 +311,7 @@ public class ApkInstallActivity extends JinPanelActivity {
         return ver.isEmpty() ? String.valueOf(api) : api + "（安卓 " + ver + "）";
     }
 
-    /** 静默安装：走 root / Shizuku 通道执行 pm install；拆分包走 pm install-multiple。 */
+    /** 权限通道安装：走 Root / Shizuku 通道执行 pm install；拆分包走 pm install-multiple。 */
     private void silentInstall() {
         List<File> files = allFiles();
         File stageDir = new File(new File(getExternalCacheDir(), "install"),
@@ -344,7 +348,8 @@ public class ApkInstallActivity extends JinPanelActivity {
         }
         cmd.append("; r=$?; rm -rf ").append(quote(tmpDir)).append("; exit $r");
         String shell = cmd.toString();
-        JinToast.show(this, "正在静默安装…");
+        String ch = TextUtils.isEmpty(installChannelName) ? "权限通道" : installChannelName;
+        JinToast.show(this, "正在 " + ch + " 安装…");
         long before = updateTime(pkg);
         String pkgName = pkg;
         new Thread(() -> {
@@ -360,7 +365,7 @@ public class ApkInstallActivity extends JinPanelActivity {
                     runOnUiThread(() -> getWindow().getDecorView().postDelayed(
                             this::finish, 1200));
                 } else {
-                    JinToast.show(this, "静默安装失败：" + tail(out));
+                    JinToast.show(this, ch + " 安装失败：" + tail(out));
                 }
             });
         }, "jin-silent-install").start();

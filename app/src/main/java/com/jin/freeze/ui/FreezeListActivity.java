@@ -1953,6 +1953,7 @@ public class FreezeListActivity extends BaseActivity {
                 setSysHintVisible();
             });
         }
+        applyListFontScale(settingsFontPct());
     }
 
     private void installFabLayoutObserver() {
@@ -8167,6 +8168,7 @@ public class FreezeListActivity extends BaseActivity {
             }
         }
         scrollTabIntoView(onView);
+        Ui.applyFontScale(tabBar, settingsFontPct() / 100f);
         reapplyFullscreenSurfaces();
     }
 
@@ -12940,7 +12942,7 @@ public class FreezeListActivity extends BaseActivity {
             }
             // 从最近图标打开：记下当前分组与滚动锚点，返回后原样恢复
             captureScrollAnchor();
-            if (it.frozen) {
+            if (needsUnfreezeBeforeOpen(it)) {
                 unfreezeAndOpen(it, false);
             } else {
                 launch(it, false);
@@ -14675,11 +14677,25 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 运行：已冻结的先解冻再打开。 */
     private void runApp(Item it) {
-        if (it.frozen) {
+        if (needsUnfreezeBeforeOpen(it)) {
             unfreezeAndOpen(it);
         } else {
             launch(it);
         }
+    }
+
+    /**
+     * Shizuku 通道下点击前按实时启用状态复核一次，避免列表缓存把仍停用的应用
+     * 当成普通应用直接 launch（会落到「该应用没有可启动的界面」）。
+     */
+    private boolean needsUnfreezeBeforeOpen(Item it) {
+        if (it.frozen) {
+            return true;
+        }
+        if (it.hidden || it.userId != 0 || !PrivShell.prefersShizuku()) {
+            return false;
+        }
+        return !LaunchTarget.enabled(this, packagePart(it.pkg));
     }
 
     private void toggleFreeze(Item it) {
@@ -21483,7 +21499,7 @@ public class FreezeListActivity extends BaseActivity {
         SeekBar fontBar = createSeekBarWithMax(SETTINGS_FONT_MAX - SETTINGS_FONT_MIN);
         int fontStart = settingsFontPct();
         fontBar.setProgress(fontStart - SETTINGS_FONT_MIN);
-        fontLabel.setText("设置页字体：" + fontStart + "%");
+        fontLabel.setText("界面字体：" + fontStart + "%");
         autoOpt719_0(fontBar, fontLabel);
         return new View[]{fontLabel, fontBar};
     }
@@ -23370,58 +23386,81 @@ public class FreezeListActivity extends BaseActivity {
 
     private LinearLayout buildSliderNumberCard(String unit, int min, int max, int current,
             EditText[] inputOut, TextView[] backOut, TextView[] okOut) {
-    // 紧凑自绘卡片：和系统默认 Alert 相比更圆、更窄，和改名弹窗同一套
-    int padH = Ui.dp(this, 16);
-    LinearLayout card = createVerticalBox();
-    card.setPadding(padH, Ui.dp(this, 12), padH, Ui.dp(this, 4));
+        // 与长按首页大标题的改名框同一套紧凑卡片：圆角描边输入框 + 44dp 按钮
+        int padH = Ui.dp(this, 18);
+        LinearLayout card = createVerticalBox();
+        card.setPadding(padH, Ui.dp(this, 16), padH, Ui.dp(this, 6));
 
-    TextView title = new TextView(this);
-    title.setText("输入数值" + (unit.isEmpty() ? "" : "（" + unit + "）"));
-    title.setTextSize(14);
-    title.setTypeface(null, android.graphics.Typeface.BOLD);
-    title.setTextColor(getColor(R.color.text_primary));
-    card.addView(title, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView title = new TextView(this);
+        title.setText("输入数值" + (unit.isEmpty() ? "" : "（" + unit + "）"));
+        title.setTextSize(17);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setTextColor(getColor(R.color.text_primary));
+        card.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-    TextView range = new TextView(this);
-    range.setText("可输入范围：" + min + " ~ " + max + unit);
-    range.setTextSize(11);
-    range.setTextColor(getColor(R.color.text_secondary));
-    range.setPadding(0, Ui.dp(this, 2), 0, 0);
-    card.addView(range, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView range = new TextView(this);
+        range.setText("可输入范围：" + min + " ~ " + max + unit);
+        range.setTextSize(11);
+        range.setTextColor(getColor(R.color.text_secondary));
+        range.setPadding(0, Ui.dp(this, 3), 0, 0);
+        card.addView(range, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-    EditText input = new EditText(this);
-    input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
-            | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
-    input.setText(String.valueOf(current));
-    input.setTextSize(14);
-    input.setTextColor(getColor(R.color.text_primary));
-    input.setSingleLine(true);
-    input.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
-    input.setSelection(input.getText().length());
-    card.addView(input, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        EditText input = new EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        input.setText(String.valueOf(current));
+        input.setTextSize(13);
+        input.setTextColor(getColor(R.color.text_primary));
+        input.setHintTextColor(getColor(R.color.text_secondary));
+        input.setSingleLine(true);
+        // 与改名框一致：去掉系统默认下划线，改成圆角描边输入框
+        android.graphics.drawable.GradientDrawable inputBg = new android.graphics.drawable.GradientDrawable();
+        inputBg.setCornerRadius(Ui.dp(this, 10));
+        inputBg.setColor(getColor(R.color.page_bg));
+        inputBg.setStroke(Math.max(1, Ui.dp(this, 1)), getColor(R.color.divider_bar));
+        input.setBackground(inputBg);
+        int inputPadH = Ui.dp(this, 12);
+        input.setPadding(inputPadH, Ui.dp(this, 10), inputPadH, Ui.dp(this, 10));
+        input.setSelection(input.getText().length());
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        inputLp.topMargin = Ui.dp(this, 10);
+        inputLp.bottomMargin = Ui.dp(this, 4);
+        card.addView(input, inputLp);
 
-    LinearLayout btnRow = createHorizontalBox();
-    btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-    TextView back = new TextView(this);
-    back.setText("返回");
-    back.setTextSize(13);
-    back.setTextColor(getColor(R.color.text_secondary));
-    back.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
-    TextView ok = new TextView(this);
-    ok.setText("确定");
-    ok.setTextSize(13);
-    ok.setTypeface(null, android.graphics.Typeface.BOLD);
-    ok.setTextColor(getColor(R.color.blue));
-    ok.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
-    btnRow.addView(back, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-    btnRow.addView(ok, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-    card.addView(btnRow, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout btnRow = createHorizontalBox();
+        btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        TextView back = new TextView(this);
+        back.setText("返回");
+        back.setTextSize(13);
+        back.setGravity(Gravity.CENTER);
+        back.setMinHeight(Ui.dp(this, 44));
+        back.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
+        back.setTextColor(getColor(R.color.blue));
+        android.util.TypedValue backTv = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, backTv, true);
+        back.setBackgroundResource(backTv.resourceId);
+
+        TextView ok = new TextView(this);
+        ok.setText("确定");
+        ok.setTextSize(13);
+        ok.setTypeface(null, android.graphics.Typeface.BOLD);
+        ok.setGravity(Gravity.CENTER);
+        ok.setMinHeight(Ui.dp(this, 44));
+        ok.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
+        ok.setTextColor(getColor(R.color.blue));
+        android.util.TypedValue okTv = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, okTv, true);
+        ok.setBackgroundResource(okTv.resourceId);
+
+        btnRow.addView(back, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        btnRow.addView(ok, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(btnRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         inputOut[0] = input;
         backOut[0] = back;
         okOut[0] = ok;
@@ -30211,32 +30250,36 @@ listBox.addView(empty);
         if (quickPanelRootView != null) {
             applySettingsFontScale(quickPanelRootView, pct);
         }
+        // 列表页的搜索框、分组栏、空列表/状态提示一起跟随
+        applyListFontScale(pct);
+        // 已经打开的二级弹窗也同步刷新
+        if (Ui.settingsHost != null) {
+            android.view.Window sw = Ui.settingsHost.getWindow();
+            if (sw != null && sw.getDecorView() != null) {
+                Ui.applyFontScale(sw.getDecorView(), pct / 100f);
+            }
+        }
     }
 
     /**
-     * 把设置页字体按百分比缩放：首次遇到某个 TextView 时记下原始字号，
+     * 把设置页字体按百分比缩放：统一走 Ui.applyFontScale，首次遇到某个 TextView 时记下原始字号，
      * 之后重复调用都从原始字号重算，滑块来回拖不会叠加放大或缩小。
      */
     private void applySettingsFontScale(View root, int pct) {
-        if (root == null) {
-            return;
-        }
+        Ui.applyFontScale(root, pct / 100f);
+    }
+
+    /** 列表页普通文字（搜索框、分组栏、提示/空态文字）跟随界面字体缩放。 */
+    void applyListFontScale(int pct) {
         float scale = pct / 100f;
-        if (root instanceof TextView) {
-            TextView tv = (TextView) root;
-            Object tag = tv.getTag(TAG_BASE_TEXT_SIZE);
-            float base;
-            if (tag instanceof Float) {
-                base = (Float) tag;
-            } else {
-                base = tv.getTextSize();
-                tv.setTag(TAG_BASE_TEXT_SIZE, base);
-            }
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, base * scale);
-        } else if (root instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) root;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                applySettingsFontScale(group.getChildAt(i), pct);
+        int[] ids = new int[]{
+                R.id.top_area, R.id.count, R.id.plan_badge,
+                R.id.empty_hint, R.id.panel_empty, R.id.sys_hint_row
+        };
+        for (int id : ids) {
+            View v = findViewById(id);
+            if (v != null) {
+                Ui.applyFontScale(v, scale);
             }
         }
     }
@@ -34808,7 +34851,7 @@ listBox.addView(empty);
     /** 系统侧解析启动组件（cmd package resolve-activity --brief），输出形如「包名/类名」。 */
     private String resolveLauncherComponent(String pkg, int userId) {
         PrivShell.Result r = PrivShell.exec("cmd package resolve-activity --brief --user " + userId
-                + " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " + pkg, 10);
+                + " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p " + pkg, 10);
         if (r == null || r.timeout || r.out == null) {
             return null;
         }
@@ -34834,6 +34877,39 @@ listBox.addView(empty);
         PrivShell.Result r = PrivShell.exec("am start --user " + userId
                 + " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p " + pkg, 15);
         return r != null && !r.timeout && r.out != null && !r.out.contains("Error");
+    }
+
+    /** Shizuku 解冻后走系统侧解析 + am start，避免本进程 PM 缓存滞后导致误报无启动界面。 */
+    private void launchFrozenViaShell(final Item it, final String pkg) {
+        final int uid = it.userId;
+        com.jin.freeze.JinApp.OPEN.execute(() -> {
+            String comp = null;
+            for (int n = 0; n < 12 && comp == null; n++) {
+                comp = resolveLauncherComponent(pkg, uid);
+                if (comp == null) {
+                    android.os.SystemClock.sleep(120);
+                }
+            }
+            boolean done = false;
+            if (comp != null) {
+                PrivShell.Result r = PrivShell.exec("am start --user " + uid + " -n " + comp
+                        + " --ez com.jin.freeze.extra.JIN_OPEN true", 15);
+                done = r != null && !r.timeout && r.out != null && !r.out.contains("Error");
+            }
+            if (!done) {
+                PrivShell.Result r = PrivShell.exec("am start --user " + uid
+                        + " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p " + pkg
+                        + " --ez com.jin.freeze.extra.JIN_OPEN true", 15);
+                done = r != null && !r.timeout && r.out != null && !r.out.contains("Error");
+            }
+            if (!done) {
+                main.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        toast("该应用没有可启动的界面");
+                    }
+                });
+            }
+        });
     }
 
     /**
@@ -34894,6 +34970,11 @@ listBox.addView(empty);
 
     /** recordRecent=false 用于从最近图标行打开：不改变最近行的顺序，图标位置保持不动。 */
     private void launch(Item it, boolean recordRecent) {
+        launch(it, recordRecent, false);
+    }
+
+    /** waitEntry=true：解冻后入口暂时为空时按 Hail 的等待方式最多重试 5 次（每次 100ms）。 */
+    private void launch(Item it, boolean recordRecent, boolean waitEntry) {
         refactorStep594(it, recordRecent);
         String name = packagePart(it.pkg);
         // 分身不能用主用户的 getLaunchIntentForPackage：主应用被冻结（disabled）时
@@ -34911,6 +34992,14 @@ listBox.addView(empty);
         // 固定用 MAIN+LAUNCHER 解析：getLaunchIntentForPackage 会先取 MAIN+INFO，
         // 美团等把 INFO 入口声明成 excludeFromRecents，从列表打开会把任务从最近任务排除。
         Intent i = LaunchTarget.appLaunchIntent(this, name);
+        if (i == null && waitEntry && it.userId == 0
+                && PrivShell.prefersShizuku()) {
+            // Shizuku 下刚 enable 后本进程 PackageManager 缓存可能仍把应用当停用，
+            // 不能只在本进程 query/startActivity；改走系统侧 resolve + am start，
+            // 并在后台解析等待 PMS 刷新，避免直接提示「该应用没有可启动的界面」。
+            launchFrozenViaShell(it, name);
+            return;
+        }
         if (i == null) {
             toast("该应用没有可启动的界面");
             return;
@@ -39448,9 +39537,10 @@ refactorStep595(before, later, nowBtn, d);
                         {"酷安@时迁刻星眸", null},
                         {"Q群@陳阿三", null},
                         {"Q群@守护向日葵", null},
-                        {"Q群@暹罗猫的记忆", null}});
+                        {"Q群@暹罗猫的记忆", null},
+                        {"未知@未备注", null}});
         addThanksSection(card, "测试专员",
-                new String[][]{{"酷安@知岁的里昂", null}, {"未知@未备注", null}});
+                new String[][]{{"酷安@知岁的里昂", null}});
     }
 
 
@@ -40805,7 +40895,7 @@ refactorStep595(before, later, nowBtn, d);
                 onMoveClick(cur);
                 return;
             }
-            if (cur.frozen) {
+            if (needsUnfreezeBeforeOpen(cur)) {
                 unfreezeAndOpen(cur);
             } else {
                 launch(cur);
@@ -46493,7 +46583,7 @@ refactorStep595(before, later, nowBtn, d);
                 }
                 int pct = SETTINGS_FONT_MIN + p;
                 prefs().edit().putInt(KEY_SETTINGS_FONT, pct).apply();
-                fontLabel.setText("设置页字体：" + pct + "%");
+                fontLabel.setText("界面字体：" + pct + "%");
                 // 正在拖动这一条时只存值、不重排（2026-12-13 22:20 用户反馈拖动时字体抖动）：
                 // 拖动中每一帧都改字号会让整页重新测量、行高跟着变，视觉上就是文字和行在跳。
                 // 松手（onStopTrackingTouch）再统一铺一次。
@@ -50096,6 +50186,12 @@ if ("running_cpu".equals(id) || "running_mem".equals(id)) {
                 FreezeListActivity.this, packagePart(it.pkg), it.userId)) {
             r = null;
             ok = true;
+        } else if (SuspendSupport.enableFastShizuku(FreezeListActivity.this,
+                packagePart(it.pkg), it.userId)) {
+            // Hail 方式：Shizuku 通道优先 binder 直调 setApplicationEnabledSetting 并回读校验，
+            // 成功就不再 spawn pm 子进程；失败再走原有 pm enable 路径兜底。
+            r = null;
+            ok = true;
         } else {
             r = PrivShell.exec("pm enable --user " + it.userId + " "
                     + packagePart(it.pkg), 20);
@@ -50139,7 +50235,7 @@ if ("running_cpu".equals(id) || "running_mem".equals(id)) {
                 SuspendSupport.forget(this, packagePart(it.pkg));
             }
             // 先拉起应用，界面重绑/刷新放到拉起之后，别挡在打开的路径上
-            launch(it, recordRecent);
+            launch(it, recordRecent, true);
             final List<String> subs = subKeys;
             main.postDelayed(() -> {
                 if (isFinishing() || isDestroyed()) {

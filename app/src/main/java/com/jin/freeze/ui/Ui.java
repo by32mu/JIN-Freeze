@@ -816,7 +816,7 @@ public final class Ui {
     }
 
     /** 设置页弹窗：二级弹窗打开时先隐藏它，二级弹窗关掉后再恢复显示。 */
-    private static Dialog settingsHost;
+    static Dialog settingsHost;
     private static int settingsChildCount;
     /** 已登记过自动隐藏的弹窗 decor，避免同一弹窗被重复圆角化时重复计数。 */
     private static final java.util.WeakHashMap<View, Boolean> autoHideTracked =
@@ -947,6 +947,54 @@ public final class Ui {
         return null;
     }
 
+    /** 字体缩放基准字号（px），统一挂在 TextView 的 tag 上，重复应用不会叠加缩放。 */
+    public static final int TAG_BASE_TEXT_SIZE = 0x0A1B2C69;
+
+    public static int uiFontPct(Context c) {
+        if (c == null) {
+            return 100;
+        }
+        try {
+            int pct = c.getSharedPreferences(
+                    com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, Context.MODE_PRIVATE)
+                    .getInt("settings_font_pct", 100);
+            return Math.max(80, Math.min(200, pct));
+        } catch (Throwable ignored) {
+            return 100;
+        }
+    }
+
+    /** 按比例缩放整棵 View 树里的文字；只改字号，行高由 wrap_content/minHeight 自适应。 */
+    public static void applyFontScale(View root, float scale) {
+        if (root == null) {
+            return;
+        }
+        if (root instanceof TextView) {
+            TextView tv = (TextView) root;
+            Object tag = tv.getTag(TAG_BASE_TEXT_SIZE);
+            float base;
+            if (tag instanceof Float) {
+                base = (Float) tag;
+            } else {
+                base = tv.getTextSize();
+                tv.setTag(TAG_BASE_TEXT_SIZE, base);
+            }
+            tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, base * scale);
+        } else if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                applyFontScale(group.getChildAt(i), scale);
+            }
+        }
+    }
+
+    public static void applyUiFontScale(View root) {
+        if (root == null || root.getContext() == null) {
+            return;
+        }
+        applyFontScale(root, uiFontPct(root.getContext()) / 100f);
+    }
+
     /** 直接指定宽度（px）的版本，给需要收窄的小弹窗用。 */
     public static void roundDialogWidth(Dialog dialog, View root, int widthPx, int heightPx) {
         Window w = dialog.getWindow();
@@ -973,6 +1021,7 @@ public final class Ui {
                 outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
             }
         });
+        applyUiFontScale(root);
         root.setClipToOutline(true);
         w.setLayout(widthPx, heightPx);
         autoHideSettings(dialog);
@@ -1883,6 +1932,7 @@ public final class Ui {
             at.setTextSize(15);
             at.setTypeface(at.getTypeface(), android.graphics.Typeface.BOLD);
         }
+        applyUiFontScale(panel);
         // 系统 AlertDialog 的按钮色不跟随我们的主题：夜间会变成深底深字，统一改成蓝色
         final View tintPanel = panel;
         tintAlertButtons(tintPanel);
