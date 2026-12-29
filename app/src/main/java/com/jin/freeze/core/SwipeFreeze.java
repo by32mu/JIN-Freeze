@@ -80,6 +80,8 @@ public final class SwipeFreeze {
     public static final String KEY_KEEP_ICON = com.jin.freeze.core.PrefKeys.KEEP_LAUNCHER_ICON;
     /** 在桌面显示：关闭后冻结中的列表应用从桌面查询里滤掉（LSPosed hook 桌面）。 */
     public static final String KEY_LAUNCHER_SHOW = "launcher_show_enabled";
+    /** 禁止系统唤起冻结通知：冻结期间拦截凚名单内应用的通知（LSPosed hook 通知服务）。 */
+    public static final String KEY_BLOCK_FROZEN_NOTIFY = "block_frozen_notify_enabled";
     /** 即停Lite：进程级冻结方式（v1/v2/kill/api），空 = 未开启；只作用于列表里未冻结的应用。 */
     public static final String KEY_TOMB_MODE = "tomb_mode";
     /** 极客专属开关切换普通模式时的记忆（JSON：键 -> 原值），切回极客恢复后清空。 */
@@ -274,6 +276,9 @@ public final class SwipeFreeze {
             if (launcherShowEnabled(context)) {
                 backup.put(KEY_LAUNCHER_SHOW, true);
             }
+            if (blockFrozenNotifyEnabled(context)) {
+                backup.put(KEY_BLOCK_FROZEN_NOTIFY, true);
+            }
             if (silentOpenEnabled(context)) {
                 backup.put(KEY_SILENT_OPEN, true);
             }
@@ -304,6 +309,7 @@ public final class SwipeFreeze {
                 .putBoolean(KEY_BG_ENABLED, false)
                 .putString(KEY_TOMB_MODE, "")
                 .putBoolean(KEY_LAUNCHER_SHOW, false)
+                .putBoolean(KEY_BLOCK_FROZEN_NOTIFY, false)
                 .putBoolean(KEY_SILENT_OPEN, false)
                 .putBoolean(KEY_LINK_THAW, false)
                 .putBoolean(KEY_JUMP_THAW, false)
@@ -338,6 +344,9 @@ public final class SwipeFreeze {
             }
             if (backup.has(KEY_LAUNCHER_SHOW)) {
                 ed.putBoolean(KEY_LAUNCHER_SHOW, backup.getBoolean(KEY_LAUNCHER_SHOW));
+            }
+            if (backup.has(KEY_BLOCK_FROZEN_NOTIFY)) {
+                ed.putBoolean(KEY_BLOCK_FROZEN_NOTIFY, backup.getBoolean(KEY_BLOCK_FROZEN_NOTIFY));
             }
             if (backup.has(KEY_SILENT_OPEN)) {
                 ed.putBoolean(KEY_SILENT_OPEN, backup.getBoolean(KEY_SILENT_OPEN));
@@ -521,6 +530,15 @@ public final class SwipeFreeze {
 
     public static void setLauncherShowEnabled(Context context, boolean on) {
         prefs(context).edit().putBoolean(KEY_LAUNCHER_SHOW, on).apply();
+    }
+
+    /** 禁止系统唤起冻结通知：默认关，打开后冻结期间丢弃名单内应用的通知。 */
+    public static boolean blockFrozenNotifyEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_BLOCK_FROZEN_NOTIFY, false);
+    }
+
+    public static void setBlockFrozenNotifyEnabled(Context context, boolean on) {
+        prefs(context).edit().putBoolean(KEY_BLOCK_FROZEN_NOTIFY, on).apply();
     }
 
     /** 即停Lite：进程级冻结方式，空字符串 = 未开启。 */
@@ -803,6 +821,8 @@ public final class SwipeFreeze {
             root.put("protect_autofill", FreezeProtect.autofillEnabled(context));
             // 在桌面显示：hook 侧据此把冻结中的列表应用从桌面查询里滤掉
             root.put("launcher_show", launcherShowEnabled(context));
+            // 禁止系统唤起冻结通知：冻结期间拦截凚名单内应用的通知
+            root.put("block_frozen_notify", blockFrozenNotifyEnabled(context));
             // 用户标记隐藏的实例键：划卡/锁屏遇到它们改走「隐藏」，不再做冻结。
             // 白名单里的隐藏项不写：白名单允许隐藏，但不允许冻结/重新隐藏（与列表一致）
             Set<String> hiddenKeys = new TreeSet<>(HideSupport.hiddenIntentKeys(context));

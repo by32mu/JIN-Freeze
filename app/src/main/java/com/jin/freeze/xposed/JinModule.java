@@ -38,6 +38,8 @@ public final class JinModule extends XposedModule {
             runFeature(kit, "wakeup", "跳转唤醒", () -> WakeupThawHook.install(cl, kit));
             // 在桌面显示：hook 桌面查询，把冻结中的列表应用从结果里滤掉（开关在配置里）
             runFeature(kit, "launcher", "桌面入口过滤", () -> LauncherHideHook.install(cl, kit));
+            // 禁止系统唤起冻结通知：冻结期间拦截名单内应用的通知与系统推送代发
+            runFeature(kit, "notify", "冻结通知拦截", () -> NotifyBlockHook.install(cl, kit));
             // PMS 查询层同口径过滤（冻结管家 QueryPatch 同款手法）：
             // MIUI 桌面的工作区恢复 / 补图标不走 LauncherAppsService，直接查 PMS
             runFeature(kit, "query", "入口补全（QueryShield）", () -> QueryShield.install(cl, kit));

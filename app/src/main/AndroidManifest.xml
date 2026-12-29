@@ -115,7 +115,7 @@
              选中后匹配凚的冻结列表，解冻并转发原 Intent。 -->
         <activity
             android:name=".ui.RelayActivity"
-            android:label="凚·免解中转"
+            android:label="凚·分享免解冻结应用"
             android:enabled="false"
             android:exported="true"
             android:excludeFromRecents="true"

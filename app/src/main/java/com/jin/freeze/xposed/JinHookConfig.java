@@ -92,6 +92,8 @@ public final class JinHookConfig {
         final int protectExtraMask;
         /** 在桌面显示：false = 冻结中的列表应用从桌面查询里滤掉（默认，与冻结管家口径一致）。 */
         final boolean launcherShow;
+        /** 禁止系统唤起冻结通知：冻结期间拦截凚名单内应用的通知。 */
+        final boolean blockFrozenNotify;
         /** 主副应用关联：主键 → 副键。启动主应用时副应用一起解冻。 */
         final Map<String, List<String>> pairs;
         /** 计划任务（定时冻结/定时解冻）：由 ScheduleHook 读取并排系统闹钟。 */
@@ -184,6 +186,7 @@ public final class JinHookConfig {
                  boolean protectCharging, boolean protectNotify, boolean protectForeground,
                  int protectExtraMask,
                  boolean launcherShow,
+                  boolean blockFrozenNotify,
                  Map<String, List<String>> pairs,
                  boolean shortcutThaw, int shortcutRefreeze,
                  List<PlanSched> plans,
@@ -229,6 +232,7 @@ public final class JinHookConfig {
             this.protectForeground = protectForeground;
             this.protectExtraMask = protectExtraMask;
             this.launcherShow = launcherShow;
+            this.blockFrozenNotify = blockFrozenNotify;
             this.pairs = pairs;
         }
     }
@@ -462,6 +466,12 @@ public final class JinHookConfig {
     public static boolean launcherShowEnabled() {
         Snapshot snap = snapshot();
         return snap != null && snap.launcherShow;
+    }
+
+    /** 禁止系统唤起冻结通知：冻结期间拦截凚名单内应用的通知。 */
+    public static boolean blockFrozenNotifyEnabled() {
+        Snapshot snap = snapshot();
+        return snap != null && snap.blockFrozenNotify;
     }
 
     /**
@@ -853,6 +863,7 @@ public final class JinHookConfig {
                 root.optBoolean("protect_foreground", false),
                 protectExtraMask,
                 root.optBoolean("launcher_show", false),
+                root.optBoolean("block_frozen_notify", false),
                 Collections.unmodifiableMap(pairs), shortcutThaw, shortcutRefreeze,
                 plans, relayEnabled, Collections.unmodifiableSet(relayExceptions),
                 refreezeOnUpdate, Collections.unmodifiableMap(refreezeSnapshot));

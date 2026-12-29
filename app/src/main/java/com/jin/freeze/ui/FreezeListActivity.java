@@ -8626,6 +8626,13 @@ public class FreezeListActivity extends BaseActivity {
                 + "\n·提示:当前仅在HyperOS4通过验证，仅支持自带桌面，其他机型打开不生效，请上传诊断包反馈。";
     }
 
+    private String lspBlockFrozenNotifyHint() {
+        return lspFeatureHint("禁止系统唤起冻结通知",
+                "冻结期间，拦截凚列表内已冻结或暂停应用的通知，包括系统推送代发；"
+                        + "按冻结/暂停状态实时判断，解冻后恢复正常通知。")
+                + "\n·提示:仅走LSPosed特权，不新增常驻服务或轮询。";
+    }
+
     private String lspLockHint() {
         return lspFeatureHint(lspChannelName("锁屏"),
                 "锁屏计时，亮屏重计，到点后压制；已标记隐藏的应用改为隐藏。");
@@ -8675,7 +8682,7 @@ public class FreezeListActivity extends BaseActivity {
 
     private String relayToggleHint() {
         if (relayHintShizuku()) {
-            return relayFeatureHint("免解中转",
+            return relayFeatureHint("分享免解冻结应用",
                     "在系统「打开方式 / 分享」里选择凚，自动解冻匹配的冻结应用并转发；"
                             + "用毕退回后台按下方「回冻延时」自动回冻。");
         }
@@ -8684,7 +8691,7 @@ public class FreezeListActivity extends BaseActivity {
 
     /** RootFlash特权 / LSPosed特权里的免解中转：实际走 RootFlash，提示明确说明。 */
     private String relayToggleHintRootFlash() {
-        return "「免解中转」\n"
+        return "「分享免解冻结应用」\n"
                 + "·作用:在系统「打开方式 / 分享」里选择凚，自动解冻匹配的冻结应用并转发；"
                 + "用毕退回后台按下方「回冻延时」自动回冻。\n"
                 + "·提示:该功能走RootFlash通道，靠Root守护进程执行；";
@@ -8722,7 +8729,7 @@ public class FreezeListActivity extends BaseActivity {
 
     private LinearLayout makeRelayToggleRow(boolean lspCopy) {
         boolean enabled = RelayConfig.isEnabled(this);
-        LinearLayout row = okRow(R.drawable.ic_qp_link, "免解中转",
+        LinearLayout row = okRow(R.drawable.ic_qp_link, "分享免解冻结应用",
                 "开启后可在系统「打开方式 / 分享」里选择凚，自动解冻匹配的冻结应用并转发",
                 enabled ? "已开启" : "已关闭", null,
                 v -> {
@@ -8734,7 +8741,7 @@ public class FreezeListActivity extends BaseActivity {
                             okSetValue(r, on ? "已开启" : "已关闭", null);
                         }
                         updateRelayRefreezeRowsVisibility();
-                        toast(on ? "已开启免解中转" : "已关闭免解中转");
+                        toast(on ? "已开启分享免解冻结应用" : "已关闭分享免解冻结应用");
                     };
                     if (on) {
                         showEnableHint("relay_toggle_" + (relayHintShizuku() ? "sz" : "rf"),
@@ -13430,7 +13437,7 @@ public class FreezeListActivity extends BaseActivity {
             //   凚暂停（suspended=true）→ 双竖杠
             boolean sysOff = it.sysOff;
             boolean showRow = sysOff || paused
-                    || (it.frozen && !it.suspended && splitStyle == 0);
+                    || (it.frozen && !it.suspended);
             cell.snow.setImageResource(sysOff ? R.drawable.ic_no_disable_badge
                     : paused ? R.drawable.ic_state_pause : R.drawable.ic_state_freeze);
             cell.snow.setVisibility(showRow ? View.VISIBLE : View.GONE);
@@ -19291,6 +19298,44 @@ public class FreezeListActivity extends BaseActivity {
         });
     }
 
+    /** 创建设置页「禁止系统唤起冻结通知」开关行并按 root 授权刷新可用态。 */
+    private void addBlockFrozenNotifyRow(LinearLayout lspBody) {
+        final boolean init = SwipeFreeze.blockFrozenNotifyEnabled(this);
+        final LinearLayout box = okRow(R.drawable.ic_notify_off,
+                "禁止系统唤起冻结通知",
+                "冻结应用期间拦截系统推送/应用通知",
+                init ? "已开启" : "已关闭",
+                init ? getColor(R.color.blue) : null, v -> {
+                    boolean to = !SwipeFreeze.blockFrozenNotifyEnabled(this);
+                    Runnable apply = () -> {
+                        SwipeFreeze.setBlockFrozenNotifyEnabled(this, to);
+                        SwipeFreeze.syncAsync(this);
+                        okSetValue(v, to ? "已开启" : "已关闭", null);
+                    };
+                    if (to) {
+                        showEnableHint("lsp_block_notify", lspBlockFrozenNotifyHint(), apply, null);
+                    } else {
+                        apply.run();
+                    }
+                });
+        box.setEnabled(false);
+        box.setAlpha(0.45f);
+        lspBody.addView(box);
+        JinApp.IO.execute(() -> {
+            boolean root = SwipeFreeze.hasRoot();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                box.setEnabled(root);
+                box.setAlpha(root ? 1f : 0.45f);
+                if (!root) {
+                    okSetValue(box, false, null);
+                }
+            });
+        });
+    }
+
     /** 创建设置页「网页免解与无感跳转」开关行与自动回冻滑块并刷新授权可用态。 */
     private LinearLayout addAutoJumpRows(LinearLayout lspBody) {
         Object[] __autoOut_autoOpt684_2 = new Object[2];
@@ -23032,7 +23077,7 @@ public class FreezeListActivity extends BaseActivity {
         }
         addDialogSectionText(col, "Shizuku 常驻服务已连接，以下为各项功能注入/监听自检结果",
                 getColor(R.color.text_primary), 12);
-        addDialogSectionText(col, "免解中转、更新重新压制：打开开关后能用显示已支持，打开仍不能用才显示未注入",
+        addDialogSectionText(col, "分享免解冻结应用、更新重新压制：打开开关后能用显示已支持，打开仍不能用才显示未注入",
                 getColor(R.color.text_secondary), 11);
         // 更新重新压制在 Shizuku 通道由 App 进程 PackageUpdateReceiver 负责，服务 status 里的 refreeze 不参与判断
         kv.put("refreeze", com.jin.freeze.core.PackageUpdateReceiver.isRuntimeReady(this) ? "1" : "0");
@@ -23053,9 +23098,9 @@ public class FreezeListActivity extends BaseActivity {
             boolean prefOn = RelayConfig.isEnabled(this);
             // 关闭开关不代表未注入；只有开着但服务没回报生效才算未注入
             boolean relayOk = !prefOn || on;
-            addCheckRow(col, relayOk ? CHECK_OK : CHECK_WARN, "免解中转", relayOk ? "已支持" : "未注入",
+            addCheckRow(col, relayOk ? CHECK_OK : CHECK_WARN, "分享免解冻结应用", relayOk ? "已支持" : "未注入",
                     (relayOk ? (prefOn ? "" : "开关关闭，开启后即可使用；")
-                            : "开关已打开，但服务未回报免解中转生效；")
+                            : "开关已打开，但服务未回报分享免解冻结应用生效；")
                             + "托管解冻 " + thawed + " 个，回冻延时 " + relayDelayText(delay));
         }
         String refreeze = kv.get("refreeze");
@@ -28192,7 +28237,7 @@ listBox.addView(empty);
                 + "· 桌面图标常显：冻结后图标不消失、可直接打开；重启后消失，解冻再冻结可恢复；\n"
                 + "· 静默打开置灰图标：暂停后点桌面置灰图标直接打开，回后台不再暂停；\n"
                 + "· 网页免解与无感跳转：网页、口令、应用间跳转及凚创建的快捷方式/磁贴可唤醒冻结应用；\n"
-                + "· 免解中转：发送/分享选择中转可免解跳转列表冻结应用；\n"
+                + "· 分享免解冻结应用：发送/分享选择中转可免解跳转列表冻结应用；\n"
                 + "【小工具】\n"
                 + "· 快面板：自由添加项目，一眼掌握数据状态；\n"
                 + "· 正在运行：查看各应用运存与 CPU 占用；\n"
@@ -38621,6 +38666,7 @@ refactorStep595(before, later, nowBtn, d);
         final TextView lspStatus = lsp.status;
         addLauncherShowRow(lspBody);
         addSilentOpenRow(lspBody);
+        addBlockFrozenNotifyRow(lspBody);
         final LinearLayout autoJumpBox = addAutoJumpRows(lspBody);
         refreshLspStatusAsync(lspStatusDot, lspStatus);
         return autoJumpBox;

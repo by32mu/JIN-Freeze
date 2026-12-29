@@ -40,7 +40,7 @@ public class RelayActivity extends JinPanelActivity {
     @Override
     protected void buildPanel(LinearLayout body) {
         useCenteredCard();
-        setPanelTitle("凚·免解中转");
+        setPanelTitle("凚·分享免解冻结应用");
         setCardWidthPx(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42));
         View card = panelCardView();
         View back = card instanceof ViewGroup
@@ -50,7 +50,7 @@ public class RelayActivity extends JinPanelActivity {
         }
 
         if (!RelayConfig.isEnabled(this)) {
-            body.addView(hintText("免解中转未开启，请到「设置 → 特权功能 → 免解中转」打开开关。"));
+            body.addView(hintText("分享免解冻结应用未开启，请到「设置 → 特权功能 → 分享免解冻结应用」打开开关。"));
             return;
         }
         final Intent incoming = getIntent();
@@ -110,7 +110,7 @@ public class RelayActivity extends JinPanelActivity {
     private void launchTarget(RelayEngine.Target t) {
         if (launching) return;
         if (!RelayConfig.isEnabled(this)) {
-            Toast.makeText(this, "免解中转已关闭，请先到「设置 → 特权功能 → 免解中转」打开。",
+            Toast.makeText(this, "分享免解冻结应用已关闭，请先到「设置 → 特权功能 → 分享免解冻结应用」打开。",
                     Toast.LENGTH_SHORT).show();
             return;
         }
