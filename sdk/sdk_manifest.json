@@ -1,21 +1,27 @@
 {
   "format": 1,
-  "sequence": 41,
-  "version": "2026-12-30-r2",
+  "sequence": 42,
+  "version": "2026-12-30-r3",
   "rules": {
     "url": "https://raw.githubusercontent.com/by32mu/JIN-Freeze/main/sdk/sdk_rules.json",
     "cdn_url": "https://cdn.jsdelivr.net/gh/by32mu/JIN-Freeze@main/sdk/sdk_rules.json",
     "size": 1570394,
     "sha256": "15e7fbee9b7e8d9af3440bddf06dd0b8b99e7e198a5d20f7ff55968c38580da5",
-    "gz_url": "https://raw.githubusercontent.com/by32mu/JIN-Freeze/main/sdk/2026-12-30-r2/sdk_rules.json.gz",
-    "gz_cdn_url": "https://cdn.jsdelivr.net/gh/by32mu/JIN-Freeze@main/sdk/2026-12-30-r2/sdk_rules.json.gz",
+    "gz_url": "https://raw.githubusercontent.com/by32mu/JIN-Freeze/main/sdk/2026-12-30-r3/sdk_rules.json.gz",
+    "gz_cdn_url": "https://cdn.jsdelivr.net/gh/by32mu/JIN-Freeze@main/sdk/2026-12-30-r3/sdk_rules.json.gz",
     "gz_size": 326727,
     "gz_sha256": "b82614874096a6a719148202126417f2aa36673458a4d4936e651664cc8040a3"
   },
   "descriptions": {
-    "url": "https://raw.githubusercontent.com/by32mu/JIN-Freeze/main/sdk/2026-12-30-r2/component_descriptions.db.gz",
-    "cdn_url": "https://cdn.jsdelivr.net/gh/by32mu/JIN-Freeze@main/sdk/2026-12-30-r2/component_descriptions.db.gz",
+    "url": "https://raw.githubusercontent.com/by32mu/JIN-Freeze/main/sdk/2026-12-30-r3/component_descriptions.db.gz",
+    "cdn_url": "https://cdn.jsdelivr.net/gh/by32mu/JIN-Freeze@main/sdk/2026-12-30-r3/component_descriptions.db.gz",
     "size": 6258148,
     "sha256": "b7d7653707392958d544fe7b8401e931ec54fd0262bea70497c1d227eac5a728"
+  },
+  "advice": {
+    "url": "https://raw.githubusercontent.com/by32mu/JIN-Freeze/main/sdk/2026-12-30-r3/component_advice.json.gz",
+    "cdn_url": "https://cdn.jsdelivr.net/gh/by32mu/JIN-Freeze@main/sdk/2026-12-30-r3/component_advice.json.gz",
+    "size": 133038,
+    "sha256": "b3c58b4662b47728b86509bae02b284cd0e898e7d2abd79e6b072cfb9e297f00"
   }
 }
