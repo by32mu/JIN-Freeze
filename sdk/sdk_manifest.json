@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "sequence": 40,
+  "version": "2026-12-30-r1",
+  "rules": {
+    "url": "https://raw.githubusercontent.com/by32mu/JIN-Freeze/main/sdk/sdk_rules.json",
+    "size": 1570394,
+    "sha256": "15e7fbee9b7e8d9af3440bddf06dd0b8b99e7e198a5d20f7ff55968c38580da5"
+  },
+  "descriptions": {
+    "url": "https://raw.githubusercontent.com/by32mu/JIN-Freeze/main/sdk/component_descriptions.db.gz",
+    "size": 6325369,
+    "sha256": "6b9ad877242928e787126ea7b6608a806358a9d44dfe49a4b8216b22519621db"
+  }
+}
