@@ -10,6 +10,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.jin.freeze.R;
+import com.jin.freeze.core.PermissionBackup;
 import com.jin.freeze.core.PrivShell;
 
 import java.util.HashMap;
@@ -26,8 +27,9 @@ import java.util.concurrent.Executors;
  * Root 优先，其次已授权的 Shizuku（shell/root 身份）；纯免 root 与 Dhizuku
  * 不提供 shell 写入能力，页面只给提示，不摆一排点了没反应的开关。
  *
- * <p>持久化口径：所有改动直接写系统 appops / deviceidle 配置，立即生效且重启保留；
- * 不另存本地开关副本，每次进入都从系统回读，避免本地状态和系统实际状态打架。
+ * <p>持久化口径：所有改动直接写系统 appops / deviceidle 配置，立即生效；同时把用户
+ * 主动改过的目标值留一份本地恢复副本（{@link PermissionBackup}），重新打开凚拿到
+ * Root / Shizuku 后补偿一次，用于系统重启后恢复原设定。页面展示仍从系统实时回读。
  */
 public class PermissionManageActivity extends JinPanelActivity {
 
@@ -105,6 +107,8 @@ public class PermissionManageActivity extends JinPanelActivity {
             return;
         }
 
+        // 之前设置过且系统重启后被还原：拿到权限先按本地目标值补写一次，再回读展示。
+        PermissionBackup.restoreIfNeeded(this);
         final String label = PrivShell.label();
         final boolean wl = readWhitelisted();
         final Map<String, String> now = readOps();
@@ -118,7 +122,7 @@ public class PermissionManageActivity extends JinPanelActivity {
             modes.clear();
             modes.putAll(now);
             status.setVisibility(View.VISIBLE);
-            status.setText("当前权限；" + channel + "\n写入后由系统保存，重启保留，每次进入都重新回读。");
+            status.setText("当前权限；" + channel + "\n重启后，打开凚且获得Shizuku，即可恢复原设置。");
             renderRows();
         });
     }
@@ -260,6 +264,7 @@ public class PermissionManageActivity extends JinPanelActivity {
                 busy = false;
                 if (ok) {
                     whitelisted = now;
+                    PermissionBackup.saveWhitelist(this, pkg, now);
                     status.setText("当前通道：" + channel + " · 已写入系统设置，重启保留。");
                     renderRows();
                     JinToast.show(this, target ? "已加入电池优化白名单" : "已移出白名单");
@@ -290,6 +295,7 @@ public class PermissionManageActivity extends JinPanelActivity {
                 modes.clear();
                 modes.putAll(now);
                 if (ok) {
+                    PermissionBackup.saveOp(this, pkg, op, target);
                     status.setText("当前通道：" + channel + " · 已写入系统设置，重启保留。");
                     renderRows();
                     JinToast.show(this, "已写入，重启后仍保留");

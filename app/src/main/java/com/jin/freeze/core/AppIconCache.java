@@ -696,7 +696,7 @@ public final class AppIconCache {
                 if (name == null || p == null) {
                     continue;
                 }
-                if (name.toLowerCase().endsWith(".png")) {
+                if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".png")) {
                     name = name.substring(0, name.length() - 4);
                 }
                 if (!map.containsKey(p)) {

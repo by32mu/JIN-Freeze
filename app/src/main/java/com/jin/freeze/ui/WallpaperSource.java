@@ -242,12 +242,6 @@ final class WallpaperSource {
         quickSrcBitmap[m] = null;
     }
 
-    /** 全部放掉。 */
-    static synchronized void drop() {
-        for (int m = 0; m < MODES; m++) {
-            drop(m);
-        }
-    }
 
     private static Bitmap decodeFile(Context c, Uri uri) {
         try {

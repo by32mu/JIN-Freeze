@@ -55,9 +55,6 @@ public final class StatsStore {
         public String trigger = "";
         public String channel = "";
 
-        public String pkg() {
-            return packagePart(key);
-        }
     }
 
     /** 单个应用在统计周期内的冻结收益。 */
@@ -72,14 +69,7 @@ public final class StatsStore {
         public int tempThawCount;
         public String tag = "继续冻结";
 
-        public long avgFreezeMs() {
-            int n = freezeCount + refreezeCount;
-            return n <= 0 ? 0L : frozenMs / n;
-        }
 
-        public boolean temporaryFrequently() {
-            return tempThawCount >= 2 && tempThawCount * 2 >= unfreezeCount;
-        }
     }
 
     /** 一个时间窗口（近 7 天或今日）的汇总。 */
@@ -369,7 +359,6 @@ public final class StatsStore {
         Map<String, AppStat> byKey = new LinkedHashMap<>();
         Map<String, Long> frozenSince = new HashMap<>();
         Map<String, Long> unfrozenSince = new HashMap<>();
-        Map<String, Boolean> countedWindow = new HashMap<>();
 
         for (Event e : events) {
             if (e.t > now) {

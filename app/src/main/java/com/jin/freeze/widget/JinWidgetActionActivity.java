@@ -17,6 +17,7 @@ import android.widget.TextView;
 
 import com.jin.freeze.R;
 import com.jin.freeze.ui.QuickLaunchActivity;
+import com.jin.freeze.ui.Ui;
 
 import java.util.List;
 
@@ -64,7 +65,7 @@ public class JinWidgetActionActivity extends Activity {
         title.setText(R.string.widget_action_title);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        title.setTextColor(getColor(R.color.text_primary));
+        title.setTextColor(Ui.color(this, R.color.text_primary));
         root.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -98,7 +99,7 @@ public class JinWidgetActionActivity extends Activity {
         TextView cancel = new TextView(this);
         cancel.setText(R.string.widget_config_cancel);
         cancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        cancel.setTextColor(getColor(R.color.text_secondary));
+        cancel.setTextColor(Ui.color(this, R.color.text_secondary));
         cancel.setGravity(Gravity.CENTER);
         cancel.setMinHeight(Math.round(44 * d));
         cancel.setBackgroundResource(selectableBg());
@@ -147,7 +148,7 @@ public class JinWidgetActionActivity extends Activity {
         TextView label = new TextView(this);
         label.setText(textRes);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        label.setTextColor(getColor(R.color.text_primary));
+        label.setTextColor(Ui.color(this, R.color.text_primary));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = Math.round(12 * d);

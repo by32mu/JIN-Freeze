@@ -124,21 +124,32 @@ public final class DonghuaLaunch {
                         if (vto.isAlive()) {
                             vto.removeOnDrawListener(self);
                         }
-                        if (scrim != null && scrim.getAlpha() < 1f) {
-                            scrim.animate()
-                                    .alpha(1f)
-                                    .setDuration(DonghuaConfig.SPLASH_FADE_MS)
-                                    .setInterpolator(new DecelerateInterpolator())
-                                    .start();
+                        final long revealDelay = panelRevealDelayMs();
+                        Runnable reveal = new Runnable() {
+                            @Override
+                            public void run() {
+                                if (scrim != null && scrim.getAlpha() < 1f) {
+                                    scrim.animate()
+                                            .alpha(1f)
+                                            .setDuration(DonghuaConfig.SPLASH_FADE_MS)
+                                            .setInterpolator(new DecelerateInterpolator())
+                                            .start();
+                                }
+                                if (statusScrim != null && statusScrim.getAlpha() < 1f) {
+                                    statusScrim.animate()
+                                            .alpha(1f)
+                                            .setDuration(DonghuaConfig.SPLASH_FADE_MS)
+                                            .setInterpolator(new DecelerateInterpolator())
+                                            .start();
+                                }
+                                notifyPanelFirstDraw();
+                            }
+                        };
+                        if (revealDelay > 0L) {
+                            target.postDelayed(reveal, revealDelay);
+                        } else {
+                            reveal.run();
                         }
-                        if (statusScrim != null && statusScrim.getAlpha() < 1f) {
-                            statusScrim.animate()
-                                    .alpha(1f)
-                                    .setDuration(DonghuaConfig.SPLASH_FADE_MS)
-                                    .setInterpolator(new DecelerateInterpolator())
-                                    .start();
-                        }
-                        notifyPanelFirstDraw();
                     }
                 });
             }
@@ -151,6 +162,11 @@ public final class DonghuaLaunch {
     /** 承载欢迎 Splash 的页面（LaunchActivity 直接承载，或旧的独立 SplashActivity）。 */
     public interface SplashHost {
         void onPanelFirstDraw();
+
+        /** 面板首帧已画出后，是否需要等欢迎页补足最短展示时间再开始淡出。 */
+        default long panelRevealDelayMs() {
+            return 0L;
+        }
     }
 
     /** 由欢迎 Splash 启动面板前登记。 */
@@ -163,6 +179,11 @@ public final class DonghuaLaunch {
         if (ref != null && ref.get() == splash) {
             sSplashCallback = null;
         }
+    }
+
+    private static long panelRevealDelayMs() {
+        SplashHost splash = sSplashCallback == null ? null : sSplashCallback.get();
+        return splash == null ? 0L : Math.max(0L, splash.panelRevealDelayMs());
     }
 
     /** 面板首帧已绘制：通知欢迎 Splash 开始 230ms 淡出。 */

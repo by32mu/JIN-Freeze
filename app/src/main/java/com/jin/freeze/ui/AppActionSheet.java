@@ -41,7 +41,6 @@ public final class AppActionSheet {
         /** 仅从名单移除：不解冻、不卸载，应用本身保持原样。 */
         void removeFromList();
 
-        void removeAndUnfreeze();
 
         /** 是否显示「更改分组页」：选择应用页不需要这个入口。 */
         default boolean tagMoveEnabled() {
@@ -73,6 +72,21 @@ public final class AppActionSheet {
             return false;
         }
 
+        /** 即停开启时，右上角「添加到桌面」右侧显示应用管理图标（仅冻结列表）。 */
+        default boolean manageInHeader() {
+            return false;
+        }
+
+        /** 是否显示「关联」（列表长按：直接选择副应用，仅冻结列表）。 */
+        default boolean pairActionEnabled() {
+            return false;
+        }
+
+        /** 点击「关联」：以当前应用为主应用，直接进入选择副应用流程。 */
+        default void pairAction() {
+            // 默认空实现：只有冻结列表需要 override
+        }
+
         /** 当前应用是否已在冻结白名单里：决定显示「添加白名单」还是「移出白名单」。 */
         default boolean whitelisted() {
             return false;
@@ -93,29 +107,27 @@ public final class AppActionSheet {
             return false;
         }
 
+        /** 当前生效的是即止（强停兼容模式）时文案显示「即止」，否则显示「即停」。 */
+        default boolean instantStopCompat() {
+            return false;
+        }
+
         /** 加入或移出即停豁免名单（按当前状态取反）。 */
         default void toggleTombExempt() {
             // 默认空实现：未开启即停Lite的页面不用 override
         }
 
-        /** 是否显示「快捷移除图标」：只有半屏面板需要。 */
-        default boolean quickRemoveEnabled() {
-            return false;
-        }
 
-        /** 当前是否已打开快捷移除：决定显示「快捷移除图标」还是「退出快捷移除」。 */
-        default boolean quickRemoveOn() {
-            return false;
-        }
 
-        /** 打开 / 关闭快捷移除（按当前状态取反）。 */
-        default void toggleQuickRemove() {
-            // 默认空实现
-        }
 
-        /** 进入移动图标模式（点一下选中、再点目标位置放置）。 */
+        /** 进入移动图标模式（长按图标拖动换位）。 */
         default void startMoveMode() {
             // 默认空实现：不支持排序的页面不用 override
+        }
+
+        /** 是否显示「启动」：冻结列表普通模式也保留；选择应用页按原极客模式口径。 */
+        default boolean runEnabled() {
+            return geekModeEnabled();
         }
 
         /** 是否显示「重命名」：只有冻结列表支持给应用改显示名。 */
@@ -152,6 +164,11 @@ public final class AppActionSheet {
             // 默认空实现：不支持重命名的页面不用 override
         }
 
+        /** 移除列表并解冻 / 移除并取消暂停（普通模式一级菜单用）。 */
+        default void removeAndUnfreeze() {
+            // 默认空实现：不支持从列表移除的页面不用 override
+        }
+
         /** 从本次长按进入多选态（ActionSheet 自己 dismiss，调用方负责进入 selectMode）。 */
         default void startMultiSelect() {
             // 默认空实现：不支持多选的页面不用 override
@@ -182,6 +199,11 @@ public final class AppActionSheet {
 
         /** 是否显示「创快捷方式 / 组件」这类进阶入口：普通模式下隐藏。 */
         default boolean shortcutAndComponentsEnabled() {
+            return true;
+        }
+
+        /** 当前是否极客模式：普通模式只保留压制/解禁/隐藏等基础项，进阶入口与操作全部收起。 */
+        default boolean geekModeEnabled() {
             return true;
         }
 
@@ -225,15 +247,25 @@ public final class AppActionSheet {
             // 默认空实现
         }
 
+        /** 是否显示卸载入口：仅主用户、非凚自身；仅 Dhizuku 时系统预装应用不显示。 */
+        default boolean uninstallEnabled() {
+            return false;
+        }
+
+        /** 「临时卸载」或「永久卸载」；不显示时返回 null。 */
+        default String uninstallLabel() {
+            return null;
+        }
+
+        default void uninstallApp() {
+            // 默认空实现
+        }
+
         /** 选择应用页：不要「应用管理」入口，把提取安装包 / 暂停 / 系统信息直接放主菜单。 */
         default boolean flatAppManage() {
             return false;
         }
 
-        /** 平铺模式下是否还要「系统信息」（跳系统应用信息页）：选择应用页要给，其余平铺入口可关。 */
-        default boolean flatAppInfoEnabled() {
-            return true;
-        }
 
         /** 是否显示「暂停 / 取消暂停」这一项（选择应用页用）。 */
         default boolean pauseActionEnabled() {
@@ -288,13 +320,72 @@ public final class AppActionSheet {
         }
     }
 
-    public static void show(Context c, String label, Drawable icon, boolean frozen, Actions actions) {
-        show(c, label, icon, frozen, WallpaperSource.MODE_PANEL, 100, actions);
-    }
 
-    public static void show(Context c, String label, Drawable icon, boolean frozen,
-                            String note, Actions actions) {
-        show(c, label, icon, frozen, note, WallpaperSource.MODE_PANEL, 100, actions);
+
+    private static void styleSheetContent(Context c, LinearLayout content,
+                                          android.widget.FrameLayout outer,
+                                          android.graphics.Bitmap wallpaper, boolean onWallpaper,
+                                          int wpDim, int bgAlpha) {
+            Drawable cardBg;
+            if (onWallpaper) {
+                cardBg = Ui.wallpaperWithScrim(wallpaper, wpDim);
+            } else {
+                cardBg = androidx.core.content.ContextCompat.getDrawable(c, R.drawable.bg_dialog).mutate();
+            }
+            cardBg.setAlpha(bgAlpha);
+            // 边缘光：和设置页那圈 1dp 细边保持一致（半屏时两者同屏出现，缺了很明显）
+            cardBg = Ui.withPanelEdge(c, cardBg, Ui.promptRadius(c));
+            content.setBackground(cardBg);
+            // 液态皮肤：选项卡片垫上流动色光再盖玻璃（只盖玻璃 = 透明但没渲染）
+            if (Skin.flowing(c)) {
+                int family = Skin.glassFamily(c);
+                if (family >= 0) {
+                    // 玻璃家族（默认/光影/冰霜/深海/羊年）：与设置页、快面板同一套画法——
+                    // 页面同色渐变 + 1dp 边缘光描边。不能走自绘玻璃层：这台机器弹窗里
+                    // 自绘填充不上屏，卡片会变成一块平白底、没有轮廓（2026-12-10 用户反馈
+                    // 「半屏弹窗要有设置页的边缘光」）。
+                    boolean night = Skin.night(c);
+                    if (family == Skin.GOAT) {
+                        // 长按图标弹窗羊年水印只保留「2027」，不画小字和羊形徽章
+                        GoatPanelDrawable gp = new GoatPanelDrawable(c, night, Ui.promptRadius(c),
+                                false, false, true);
+                        gp.setAlpha(bgAlpha);
+                        content.setBackground(gp);
+                    } else {
+                        GradientDrawable g = new GradientDrawable();
+                        g.setShape(GradientDrawable.RECTANGLE);
+                        g.setCornerRadius(Ui.promptRadius(c));
+                        int top = GlassPalettes.bgTop(family, night);
+                        int bottom = GlassPalettes.bgBottom(family, night);
+                        if (top == bottom) {
+                            g.setColor(top);
+                        } else {
+                            g.setColors(new int[]{top, bottom});
+                            g.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
+                        }
+                        g.setStroke(Math.max(1, Math.round(
+                                        c.getResources().getDisplayMetrics().density)),
+                                GlassPalettes.paneStroke(family, night));
+                        g.setAlpha(bgAlpha);
+                        content.setBackground(g);
+                    }
+                } else {
+                    content.setBackground(Ui.withPanelEdge(c, Ui.liquidLayerBg(c, Skin.night(c),
+                            Ui.liquidGlassPct(c, Skin.night(c)), Ui.promptRadius(c)),
+                            Ui.promptRadius(c)));
+                }
+            }
+            final int radius = Ui.promptRadius(c);
+            content.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
+                }
+            });
+            content.setClipToOutline(true);
+            content.setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 6));
+            outer.addView(content, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     /** 同上，但指定卡片下沿离屏幕底边的距离（全屏宿主传 {@link #PAD_BOTTOM_FULL_DP}）。 */
@@ -303,29 +394,8 @@ public final class AppActionSheet {
         show(c, label, icon, frozen, note, WallpaperSource.MODE_PANEL, 100, bottomDp, actions);
     }
 
-    public static void show(Context c, String label, Drawable icon, boolean frozen,
-                            int bgAlphaPct, Actions actions) {
-        show(c, label, icon, frozen, WallpaperSource.MODE_PANEL, bgAlphaPct, actions);
-    }
 
-    /**
-     * @param wallpaperMode 宿主形态：半屏取半屏那张壁纸+模糊度，全屏取全屏那张，两套缓存互不串用
-     * @param bgAlphaPct    选项框背景透明度：直接沿用宿主页当前那条背景滑块的值
-     *                      （半屏用 panel_surface，全屏用 full_surface），不另算一份。
-     */
-    public static void show(Context c, String label, Drawable icon, boolean frozen,
-                            int wallpaperMode, int bgAlphaPct, Actions actions) {
-        show(c, label, icon, frozen, null, wallpaperMode, bgAlphaPct, actions);
-    }
 
-    /**
-     * @param note 标题下的一行小字：只写「这个应用为什么转不动」
-     *             （系统停用 / 只能暂停）。没有限制就传 null，不占高度。
-     */
-    public static void show(Context c, String label, Drawable icon, boolean frozen, String note,
-                            int wallpaperMode, int bgAlphaPct, Actions actions) {
-        show(c, label, icon, frozen, note, wallpaperMode, bgAlphaPct, PAD_BOTTOM_PANEL_DP, actions);
-    }
 
     /**
      * @param bottomDp 卡片下沿离屏幕底边的距离。全屏宿主传 {@link #PAD_BOTTOM_FULL_DP}：
@@ -362,58 +432,7 @@ public final class AppActionSheet {
         final MenuStack rowBox = new MenuStack(c);
         final LinearLayout tileBox = new LinearLayout(c);
         tileBox.setOrientation(LinearLayout.VERTICAL);
-        Drawable cardBg;
-        if (onWallpaper) {
-            cardBg = Ui.wallpaperWithScrim(wallpaper, wpDim);
-        } else {
-            cardBg = androidx.core.content.ContextCompat.getDrawable(c, R.drawable.bg_dialog).mutate();
-        }
-        cardBg.setAlpha(bgAlpha);
-        // 边缘光：和设置页那圈 1dp 细边保持一致（半屏时两者同屏出现，缺了很明显）
-        cardBg = Ui.withPanelEdge(c, cardBg, Ui.promptRadius(c));
-        content.setBackground(cardBg);
-        // 液态皮肤：选项卡片垫上流动色光再盖玻璃（只盖玻璃 = 透明但没渲染）
-        if (Skin.flowing(c)) {
-            int family = Skin.glassFamily(c);
-            if (family >= 0) {
-                // 玻璃家族（默认/光影/冰霜/深海）：与设置页、快面板同一套画法——
-                // 页面同色渐变 + 1dp 边缘光描边。不能走自绘玻璃层：这台机器弹窗里
-                // 自绘填充不上屏，卡片会变成一块平白底、没有轮廓（2026-12-10 用户反馈
-                // 「半屏弹窗要有设置页的边缘光」）。
-                boolean night = Skin.night(c);
-                GradientDrawable g = new GradientDrawable();
-                g.setShape(GradientDrawable.RECTANGLE);
-                g.setCornerRadius(Ui.promptRadius(c));
-                int top = GlassPalettes.bgTop(family, night);
-                int bottom = GlassPalettes.bgBottom(family, night);
-                if (top == bottom) {
-                    g.setColor(top);
-                } else {
-                    g.setColors(new int[]{top, bottom});
-                    g.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
-                }
-                g.setStroke(Math.max(1, Math.round(
-                                c.getResources().getDisplayMetrics().density)),
-                        GlassPalettes.paneStroke(family, night));
-                g.setAlpha(bgAlpha);
-                content.setBackground(g);
-            } else {
-                content.setBackground(Ui.withPanelEdge(c, Ui.liquidLayerBg(c, Skin.night(c),
-                        Ui.liquidGlassPct(c, Skin.night(c)), Ui.promptRadius(c)),
-                        Ui.promptRadius(c)));
-            }
-        }
-        final int radius = Ui.promptRadius(c);
-        content.setOutlineProvider(new android.view.ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, android.graphics.Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
-            }
-        });
-        content.setClipToOutline(true);
-        content.setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 6));
-        outer.addView(content, new android.widget.FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        styleSheetContent(c, content, outer, wallpaper, onWallpaper, wpDim, bgAlpha);
 
         LinearLayout header = new LinearLayout(c);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -450,10 +469,10 @@ public final class AppActionSheet {
         // 15:22 用户要「恢复上一次修改的距离」，仍用 8dp。
         nameLp.leftMargin = Ui.dp(c, 8);
         header.addView(nameBox, nameLp);
-        // 右上角：重命名 / 添加到桌面（只留图标）/ 宫格列表切换。
+        // 右上角：重命名 / 添加到桌面（只留图标）/ 应用管理（即停开启时，排在添加到桌面右侧）/ 宫格列表切换。
         // 重命名、添加到桌面从「应用管理」二级面板提上来，只在这两个动作可用的页面显示
         // （冻结/暂停列表 renameEnabled、pinHomeEnabled 为 true；选择应用页均为 false）。
-        // 三个按钮同一套尺寸，右端仍对齐下方最后一列方块（见 alignToggleToLastColumn）。
+        // 按钮同一套尺寸，右端仍对齐下方最后一列方块（见 alignToggleToLastColumn）。
         if (actions.renameEnabled()) {
             ImageButton rename = headerIconButton(c, R.drawable.ic_action_edit,
                     "重命名", iconFg);
@@ -478,6 +497,18 @@ public final class AppActionSheet {
                 actions.pinHome();
             });
         }
+        if (actions.manageInHeader()) {
+            ImageButton manage = headerIconButton(c, R.drawable.ic_app_manage,
+                    "应用管理", iconFg);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    Ui.dp(c, 28), Ui.dp(c, 28));
+            mlp.leftMargin = Ui.dp(c, 2);
+            header.addView(manage, mlp);
+            manage.setOnClickListener(v -> {
+                sheet.dismiss();
+                actions.openAppManage();
+            });
+        }
         // 宫格 / 列表切换。点一下就地换排布，菜单保持打开
         final ImageButton toggle = gridToggle(c, iconFg);
         LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
@@ -496,9 +527,12 @@ public final class AppActionSheet {
                     ? R.drawable.ic_view_list : R.drawable.ic_qp_grid_compact);
         });
 
-        // 顺序（按用户要求）：运行 → 冻结 → 暂停 → 添加白名单 → 隐藏
-        //                → 多选 → 更改分组页 → 移动图标 → 从列表移除 → 应用管理（第二排最后一格）
-        addItem(c, rowBox, sheet, R.drawable.ic_action_run, "启动", actions::run, fg, iconFg);
+        // 顺序（按用户要求）：冻结 → 暂停 → 添加白名单 → 隐藏
+        //                → 多选 → 关联 → 更改分组页 → 移动图标 → 从列表移除 → 应用管理（第二排最后一格）
+        // 选择应用页保留「启动」；列表长按去掉启动，在「更改分组」前放「关联」
+        if (actions.runEnabled()) {
+            addItem(c, rowBox, sheet, R.drawable.ic_action_run, "启动", actions::run, fg, iconFg);
+        }
         boolean hidden = actions.hidden();
         boolean suspended = actions.suspended();
         // 文案跟着这个应用实际走的方式：暂停通道用「暂停 / 取消暂停」，停用通道用「冻结 / 解冻」
@@ -519,7 +553,7 @@ public final class AppActionSheet {
         }
         addItem(c, rowBox, sheet, freezeIcon, freezeText, actions::toggleFreeze, fg, iconFg);
         final boolean flat = actions.flatAppManage();
-        if (flat && actions.pauseActionEnabled()) {
+        if (flat && actions.geekModeEnabled() && actions.pauseActionEnabled()) {
             // 选择应用页：暂停 / 取消暂停放在冻结之后、隐藏之前，与列表长按的顺序一致
             boolean paused = actions.suspended();
             addItem(c, rowBox, sheet,
@@ -529,7 +563,7 @@ public final class AppActionSheet {
         }
         // 「暂停」这一项：冻结/暂停方式互换，紧跟冻结/解冻；文案由调用方按该应用当前冻结方式给出，
         // 只改这一个应用，不动全局默认（一键冻结/底部冻结仍走设置里选的方式）
-        String swapLabel = actions.freezeStyleSwapLabel();
+        String swapLabel = actions.geekModeEnabled() ? actions.freezeStyleSwapLabel() : null;
         if (swapLabel != null) {
             addItem(c, rowBox, sheet,
                     "暂停".equals(swapLabel) ? R.drawable.ic_action_pause : R.drawable.ic_sc_fab_freeze,
@@ -562,26 +596,32 @@ public final class AppActionSheet {
             // 列表模式点一下就地折叠展开，宫格模式点进去开二级面板。
             // 「应用管理」本身放到所有一级项之后（用户要求：第二排最后一格），见本段末尾
         }
-        // 多选入口：紧跟「应用管理」下方
+        // 关联：在「多选」前面、紧跟隐藏项，点击直接选当前应用的副应用
+        if (actions.pairActionEnabled()) {
+            addItem(c, rowBox, sheet, R.drawable.ic_pair_link, "关联",
+                    actions::pairAction, fg, iconFg);
+        }
+        // 多选入口：与关联对调，排在关联后面、更改分组前面
         if (actions.multiSelectEnabled()) {
             addItem(c, rowBox, sheet, R.drawable.ic_multi_select, "多选",
                     actions::startMultiSelect, fg, iconFg);
         }
         // 更改分组页：紧跟「多选」下方
         if (actions.tagMoveEnabled()) {
-            addItem(c, rowBox, sheet, R.drawable.ic_action_tag, "更改分组", actions::moveTab, fg, iconFg);
+            addItem(c, rowBox, sheet, R.drawable.ic_group_settings, "更改分组", actions::moveTab, fg, iconFg);
         }
         // 移动图标：紧跟在「更改分组页」下方
         if (actions.moveIconEnabled()) {
             addItem(c, rowBox, sheet, R.drawable.ic_move_arrows, "移动图标",
                     actions::startMoveMode, fg, iconFg);
         }
-        // 即停Lite：未豁免时给「不执行即停机制」，已豁免时给「执行即停机制」，只显示适用的一项
-        if (actions.tombExemptEnabled()) {
+        // 即停/即止：未豁免时给「不执行即停/即止机制」，已豁免时给「执行即停/即止机制」，只显示适用的一项
+        if (actions.geekModeEnabled() && actions.tombExemptEnabled()) {
             boolean exempt = actions.tombExempt();
+            String word = actions.instantStopCompat() ? "即止" : "即停";
             addItem(c, rowBox, sheet,
                     exempt ? R.drawable.ic_tomb_action_on : R.drawable.ic_tomb_action_off,
-                    exempt ? "执行即停机制" : "不执行即停机制",
+                    (exempt ? "执行" : "不执行") + word + "机制",
                     actions::toggleTombExempt, fg, iconFg);
         }
         // 「批量移除应用」已按需求从半屏长按弹窗去掉（2026-12-10），
@@ -589,11 +629,30 @@ public final class AppActionSheet {
         if (actions.listRemoveEnabled() && actions.inList()) {
             addItem(c, rowBox, sheet, R.drawable.ic_list_remove, "从列表移除",
                     actions::removeFromList, fg, iconFg);
-            // 「移除并解冻 / 移除并取消暂停」已按用户要求收进「应用管理」二级面板
-            // （入口在 FreezeListActivity.showAppManageSheet 里）
+            // 普通模式：应用管理二级面板收起，把「移除并解冻 / 移除并取消暂停」直接放回一级菜单。
+            // 极客模式仍收在应用管理二级面板里，不重复出现。
+            if (!actions.geekModeEnabled()) {
+                addItem(c, rowBox, sheet, R.drawable.ic_action_circle_unlock,
+                        actions.suspended() ? "移除并取消暂停" : "移除并解冻",
+                        actions::removeAndUnfreeze, fg, iconFg);
+            }
+        }
+        // 普通模式：应用管理二级面板收起，但把里面的「系统管理」直接放回一级菜单。
+        if (!actions.geekModeEnabled()) {
+            addItem(c, rowBox, sheet, R.drawable.ic_action_sys_manage, "系统管理",
+                    actions::appSettings, fg, iconFg);
+            if (actions.uninstallEnabled()) {
+                String ul = actions.uninstallLabel();
+                if (ul != null && !ul.isEmpty()) {
+                    addItem(c, rowBox, sheet, R.drawable.ic_action_delete, ul,
+                            actions::uninstallApp, fg, iconFg);
+                }
+            }
         }
         // 应用管理：固定排在所有一级项之后 = 一行五个里的第二排最后一格；选择应用页与列表一致也走二级面板
-        addManageEntry(c, rowBox, sheet, actions, fg, iconFg);
+        if (actions.geekModeEnabled()) {
+            addManageEntry(c, rowBox, sheet, actions, fg, iconFg);
+        }
         // 上面的 addItem 已经把行和条目都备好了，这里只决定先露哪一种
         applyMenuLayout(c, content, rowBox, tileBox, sheet, gridOn(c), fg, iconFg, cols);
         toggle.setImageResource(gridOn(c)
@@ -632,6 +691,9 @@ public final class AppActionSheet {
                 }
             } catch (Throwable ignored) {
             }
+            if (com.jin.freeze.core.FreezeListStore.freezeOnlyKeys(c).contains(pkg)) {
+                return "只能冻结，系统不允许暂停";
+            }
         }
         if (paused && com.jin.freeze.core.FreezeListStore.romLockedKeys(c).contains(pkg)) {
             return "只能暂停，系统不允许停用";
@@ -649,17 +711,11 @@ public final class AppActionSheet {
         /** 图标染色覆盖：非 0 时用它替代统一 iconFg（如「设为默认」星标要跟设置页同色）。 */
         final int iconTint;
 
-        public TextItem(String text, String trail, Runnable action) {
-            this(0, text, trail, false, action);
-        }
 
         public TextItem(int iconRes, String text, String trail, Runnable action) {
             this(iconRes, text, trail, false, action, 0);
         }
 
-        public TextItem(int iconRes, String text, String trail, boolean trailOff, Runnable action) {
-            this(iconRes, text, trail, trailOff, action, 0);
-        }
 
         /** iconTint 传具体颜色值（已 resolve），用于需要单独配色的图标。 */
         public TextItem(int iconRes, String text, String trail, boolean trailOff,
@@ -673,53 +729,10 @@ public final class AppActionSheet {
         }
     }
 
-    /**
-     * 纯文字选项单：宽度、圆角、壁纸与背景透明度沿用长按图标那张选项框，位置固定不可拖动，
-     * 宿主形态（半屏 / 全屏）各自取自己的壁纸与透明度。
-     */
-    public static void showTextMenu(Context c, String title, int wallpaperMode,
-                                    int bgAlphaPct, java.util.List<TextItem> items) {
-        showTextMenu(c, title, wallpaperMode, bgAlphaPct, items, true);
-    }
 
-    /** 指定列数的文字菜单（当前各处都是 4 列，与长按图标弹窗统一）。 */
-    public static void showTextMenu(Context c, String title, int wallpaperMode,
-                                    int bgAlphaPct, java.util.List<TextItem> items,
-                                    int cols) {
-        showTextMenu(c, title, wallpaperMode, bgAlphaPct, items, true, cols, null);
-    }
 
-    public static void showTextMenu(Context c, String title, int wallpaperMode,
-                                    int bgAlphaPct, java.util.List<TextItem> items,
-                                    boolean showLayoutToggle) {
-        showTextMenu(c, title, wallpaperMode, bgAlphaPct, items, showLayoutToggle, 4, null);
-    }
 
-    /**
-     * 带「上一页」的二级菜单（应用管理）：标题栏右上角给返回箭头，
-     * 系统返回手势/返回键也走同一个动作，不会一按就把整个浮层关掉。
-     *
-     * @param onBack 返回上一级要做什么（重弹上一层菜单）；null 表示普通菜单
-     */
-    public static void showTextMenu(Context c, String title, int wallpaperMode,
-                                    int bgAlphaPct, java.util.List<TextItem> items,
-                                    Runnable onBack) {
-        showTextMenu(c, title, wallpaperMode, bgAlphaPct, items, false, 4, onBack);
-    }
 
-    /**
-     * @param showLayoutToggle 标题栏是否给宫格/列表切换按钮；「应用管理」二级面板不需要
-     * @param cols 宫格列数；长按图标、长按分组页、选择应用页统一一行 5 个（行距/间距共用同一套公式）
-     * @param onBack 非空时标题栏加返回箭头，返回键也回上一级
-     * @param bottomDp 卡片下沿离屏幕底边的距离，口径同 {@link #show} 那一版
-     */
-    public static void showTextMenu(Context c, String title, int wallpaperMode,
-                                    int bgAlphaPct, java.util.List<TextItem> items,
-                                    boolean showLayoutToggle, int cols,
-                                    final Runnable onBack) {
-        showTextMenu(c, title, wallpaperMode, bgAlphaPct, items, showLayoutToggle, cols, onBack,
-                PAD_BOTTOM_PANEL_DP);
-    }
 
     /** 全屏宿主用这一版：卡片下沿与多选批量单、长按图标菜单同一条基线（底栏上沿 2dp）。 */
     public static void showTextMenu(Context c, String title, int wallpaperMode,
@@ -797,58 +810,7 @@ public final class AppActionSheet {
         final MenuStack rowBox = new MenuStack(c);
         final LinearLayout tileBox = new LinearLayout(c);
         tileBox.setOrientation(LinearLayout.VERTICAL);
-        Drawable cardBg;
-        if (onWallpaper) {
-            cardBg = Ui.wallpaperWithScrim(wallpaper, wpDim);
-        } else {
-            cardBg = androidx.core.content.ContextCompat.getDrawable(c, R.drawable.bg_dialog).mutate();
-        }
-        cardBg.setAlpha(bgAlpha);
-        // 边缘光：和设置页那圈 1dp 细边保持一致（半屏时两者同屏出现，缺了很明显）
-        cardBg = Ui.withPanelEdge(c, cardBg, Ui.promptRadius(c));
-        content.setBackground(cardBg);
-        // 液态皮肤：选项卡片垫上流动色光再盖玻璃（只盖玻璃 = 透明但没渲染）
-        if (Skin.flowing(c)) {
-            int family = Skin.glassFamily(c);
-            if (family >= 0) {
-                // 玻璃家族（默认/光影/冰霜/深海）：与设置页、快面板同一套画法——
-                // 页面同色渐变 + 1dp 边缘光描边。不能走自绘玻璃层：这台机器弹窗里
-                // 自绘填充不上屏，卡片会变成一块平白底、没有轮廓（2026-12-10 用户反馈
-                // 「半屏弹窗要有设置页的边缘光」）。
-                boolean night = Skin.night(c);
-                GradientDrawable g = new GradientDrawable();
-                g.setShape(GradientDrawable.RECTANGLE);
-                g.setCornerRadius(Ui.promptRadius(c));
-                int top = GlassPalettes.bgTop(family, night);
-                int bottom = GlassPalettes.bgBottom(family, night);
-                if (top == bottom) {
-                    g.setColor(top);
-                } else {
-                    g.setColors(new int[]{top, bottom});
-                    g.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
-                }
-                g.setStroke(Math.max(1, Math.round(
-                                c.getResources().getDisplayMetrics().density)),
-                        GlassPalettes.paneStroke(family, night));
-                g.setAlpha(bgAlpha);
-                content.setBackground(g);
-            } else {
-                content.setBackground(Ui.withPanelEdge(c, Ui.liquidLayerBg(c, Skin.night(c),
-                        Ui.liquidGlassPct(c, Skin.night(c)), Ui.promptRadius(c)),
-                        Ui.promptRadius(c)));
-            }
-        }
-        final int radius = Ui.promptRadius(c);
-        content.setOutlineProvider(new android.view.ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, android.graphics.Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
-            }
-        });
-        content.setClipToOutline(true);
-        content.setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 6));
-        outer.addView(content, new android.widget.FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        styleSheetContent(c, content, outer, wallpaper, onWallpaper, wpDim, bgAlpha);
 
         LinearLayout header = new LinearLayout(c);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -868,10 +830,11 @@ public final class AppActionSheet {
             back.setImageTintList(ColorStateList.valueOf(iconFg));
             back.setBackground(null);
             back.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            back.setPadding(Ui.dp(c, 5), Ui.dp(c, 5), Ui.dp(c, 5), Ui.dp(c, 5));
+            // 与设置-定时任务右上角返回标识同尺寸（26dp、4dp 内边距）
+            back.setPadding(Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4));
             back.setContentDescription("返回上一页");
             LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(
-                    Ui.dp(c, 24), Ui.dp(c, 24));
+                    Ui.dp(c, 26), Ui.dp(c, 26));
             backLp.leftMargin = Ui.dp(c, 6);
             header.addView(back, backLp);
             back.setOnClickListener(v -> {
@@ -921,9 +884,9 @@ public final class AppActionSheet {
         } else {
             // 不显示切换按钮，但排布仍跟随长按图标菜单当前形态（应用管理二级面板）
             if (onBack != null) {
-                // 用户 15:04「右上角的标识对齐下面第一排最后一个」：返回箭头 24dp，
+                // 用户 15:04「右上角的标识对齐下面第一排最后一个」：返回箭头 26dp（同设置-定时任务右上角返回），
                 // 按宫格同一套列宽把它中心压到最后一列方块中心线上。
-                alignButtonToLastColumn(c, header, cols, 24, Ui.dp(c, 12), Ui.dp(c, 8), content);
+                alignButtonToLastColumn(c, header, cols, 26, Ui.dp(c, 12), Ui.dp(c, 8), content);
             }
             content.addView(header);
             divider(c, content, 18, lineColor);
@@ -1001,7 +964,7 @@ public final class AppActionSheet {
     }
 
     /** 把 BottomSheet 的窗口、decor、底板全部清成透明，圆角只由内部卡片负责。 */
-    public static void makeSheetTransparent(BottomSheetDialog sheet) {        boolean liquid = Skin.flowing(sheet.getContext());
+    public static void makeSheetTransparent(BottomSheetDialog sheet) {
         final android.graphics.drawable.ColorDrawable clear =
                 new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT);
         if (sheet.getWindow() != null) {
@@ -1056,6 +1019,13 @@ public final class AppActionSheet {
         // 权限管理：后台权限 + 电池优化白名单，走 Root / Shizuku shell
         sub.addView(subRow(c, sheet, R.drawable.ic_perm_shield, "权限管理",
                 actions::permissionManage, fg, iconFg));
+        if (actions.uninstallEnabled()) {
+            String ul = actions.uninstallLabel();
+            if (ul != null && !ul.isEmpty()) {
+                sub.addView(subRow(c, sheet, R.drawable.ic_action_delete, ul,
+                        actions::uninstallApp, fg, iconFg));
+            }
+        }
         if (actions.extractApkEnabled()) {
             sub.addView(subRow(c, sheet, R.drawable.ic_android_robot, "提取安装包",
                     actions::extractApk, fg, iconFg));
@@ -1064,7 +1034,6 @@ public final class AppActionSheet {
         sub.addView(subRow(c, sheet, R.drawable.ic_action_sys_manage, "系统管理",
                 actions::appSettings, fg, iconFg));
 
-        final boolean grid = gridOn(c);
         LinearLayout row = rowView(c, R.drawable.ic_app_manage, "应用管理", fg, iconFg);
         row.setOnClickListener(v -> {
             // 列表 / 宫格都进二级面板（showTextMenu 本身就是列表样式，列表进去仍是列表）
@@ -1300,7 +1269,7 @@ public final class AppActionSheet {
         String tileTrail = trail;
         if ("已开启".equals(trail) || "未开启".equals(trail)) {
             boolean on = "已开启".equals(trail);
-            tileText = on ? "当前默认" : "设为默认";
+            tileText = on ? "当前默认" : "设为主屏";
             tileFg = on ? Ui.BLUE : fg;
             // Ui.BLUE / TEXT_PRIMARY 是主题占位标记（alpha 只有 0x01），Ui.text 内部会 resolve，
             // 但 ImageView 的 tint 不会——直接喂进去图标会变成全透明「不见了」

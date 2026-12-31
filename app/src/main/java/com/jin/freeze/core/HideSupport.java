@@ -1,4 +1,7 @@
 package com.jin.freeze.core;
+import com.jin.freeze.core.dhizuku.DhizukuGate;
+import com.jin.freeze.core.dhizuku.DhizukuHide;
+import com.jin.freeze.core.shizuku.ShizukuHide;
 
 import android.content.ComponentName;
 import android.content.Context;
@@ -10,7 +13,6 @@ import android.content.pm.ResolveInfo;
 import android.os.IBinder;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collection;
@@ -63,7 +65,7 @@ public final class HideSupport {
      */
     public static boolean available(Context c) {
         try {
-            if (shizukuRoot()) {
+            if (ShizukuHide.root()) {
                 return true;
             }
         } catch (Throwable ignored) {
@@ -80,18 +82,6 @@ public final class HideSupport {
         }
         try {
             return DhizukuGate.only(c);
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    /** Shizuku 是否已授权且以 root 身份运行（普通 adb/shell 模式返回 false）。 */
-    private static boolean shizukuRoot() {
-        try {
-            return rikka.shizuku.Shizuku.pingBinder()
-                    && rikka.shizuku.Shizuku.checkSelfPermission()
-                    == PackageManager.PERMISSION_GRANTED
-                    && rikka.shizuku.Shizuku.getUid() == 0;
         } catch (Throwable t) {
             return false;
         }
@@ -133,18 +123,26 @@ public final class HideSupport {
 
     // ---------------- 读真值 ----------------
 
-    /** 系统层是否真的隐藏（不含「为了打开而临时取消隐藏」的意图记录）。 */
-    public static boolean systemHiddenOne(Context c, String pkg, int userId) {
+    private static boolean systemHiddenResolved(Context c, String pkg, int userId,
+                                                ApplicationInfo aiOrNull) {
         if (pkg == null || pkg.isEmpty()) {
             return false;
         }
         if (userId != 0) {
             return ledger(c).contains(key(pkg, userId));
         }
+        ApplicationInfo ai = aiOrNull;
+        if (ai == null) {
+            try {
+                exemptHiddenApi();
+                ai = c.getPackageManager()
+                        .getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES);
+            } catch (Throwable t) {
+                return ledger(c).contains(pkg);
+            }
+        }
         try {
             exemptHiddenApi();
-            ApplicationInfo ai = c.getPackageManager()
-                    .getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES);
             Field f = ApplicationInfo.class.getField("privateFlags");
             return (f.getInt(ai) & PRIVATE_FLAG_HIDDEN) != 0;
         } catch (Throwable t) {
@@ -152,24 +150,14 @@ public final class HideSupport {
         }
     }
 
+    /** 系统层是否真的隐藏（不含「为了打开而临时取消隐藏」的意图记录）。 */
+    public static boolean systemHiddenOne(Context c, String pkg, int userId) {
+        return systemHiddenResolved(c, pkg, userId, null);
+    }
+
     /** 已知 ApplicationInfo 时复用同一份，避免首帧循环里对每个包重复 getApplicationInfo。 */
     public static boolean systemHiddenOne(Context c, String pkg, int userId, ApplicationInfo ai) {
-        if (pkg == null || pkg.isEmpty()) {
-            return false;
-        }
-        if (userId != 0) {
-            return ledger(c).contains(key(pkg, userId));
-        }
-        if (ai == null) {
-            return systemHiddenOne(c, pkg, userId);
-        }
-        try {
-            exemptHiddenApi();
-            Field f = ApplicationInfo.class.getField("privateFlags");
-            return (f.getInt(ai) & PRIVATE_FLAG_HIDDEN) != 0;
-        } catch (Throwable t) {
-            return ledger(c).contains(pkg);
-        }
+        return systemHiddenResolved(c, pkg, userId, ai);
     }
 
     private static Boolean flagsHidden(ApplicationInfo ai) {
@@ -279,11 +267,11 @@ public final class HideSupport {
         /** 诊断用：实际下发的命令或调用描述。 */
         public final String cmd;
 
-        Result(boolean ok, String message) {
+        public Result(boolean ok, String message) {
             this(ok, message, "", "");
         }
 
-        Result(boolean ok, String message, String channel, String cmd) {
+        public Result(boolean ok, String message, String channel, String cmd) {
             this.ok = ok;
             this.message = message == null ? "" : message;
             this.channel = channel == null ? "" : channel;
@@ -325,9 +313,9 @@ public final class HideSupport {
         if (mode == PrivShell.Mode.ROOT) {
             r = rootApply(c, pkg, userId, hidden);
         } else if (mode == PrivShell.Mode.SHIZUKU) {
-            r = shizukuApply(c, pkg, userId, hidden);
+            r = ShizukuHide.apply(c, pkg, userId, hidden);
         } else if (DhizukuGate.only(c)) {
-            r = dhizukuApply(c, pkg, userId, hidden);
+            r = DhizukuHide.apply(c, pkg, userId, hidden);
         } else {
             return new Result(false, "隐藏需要 root、Shizuku 或 Dhizuku 授权");
         }
@@ -362,72 +350,7 @@ public final class HideSupport {
         return new Result(true, "", "root", cmd);
     }
 
-    private static Result shizukuApply(Context c, String pkg, int userId, boolean hidden) {
-        String cmd = "IPackageManager.setApplicationHiddenSettingAsUser(" + pkg + ", "
-                + hidden + ", " + userId + ")";
-        try {
-            exemptHiddenApi();
-            IBinder service = rikka.shizuku.SystemServiceHelper.getSystemService("package");
-            if (service == null) {
-                return new Result(false, "取不到 package 服务", "shizuku", cmd);
-            }
-            Object pm = Class.forName(STUB)
-                    .getMethod("asInterface", IBinder.class)
-                    .invoke(null, new rikka.shizuku.ShizukuBinderWrapper(service));
-            Method target = null;
-            for (Method m : Class.forName(DESC).getMethods()) {
-                if ("setApplicationHiddenSettingAsUser".equals(m.getName())) {
-                    target = m;
-                    break;
-                }
-            }
-            if (target == null) {
-                return new Result(false, "当前系统没有 setApplicationHiddenSettingAsUser",
-                        "shizuku", cmd);
-            }
-            target.invoke(pm, pkg, hidden, userId);
-            return new Result(true, "", "shizuku", cmd);
-        } catch (Throwable t) {
-            Throwable cause = t.getCause() != null ? t.getCause() : t;
-            String msg = String.valueOf(cause.getMessage());
-            if (cause instanceof SecurityException || msg.contains("MANAGE_USERS")) {
-                return new Result(false, "Shizuku(shell) 缺少 MANAGE_USERS，隐藏需 root 通道或 Dhizuku",
-                        "shizuku", cmd);
-            }
-            return new Result(false, firstLine(msg), "shizuku", cmd);
-        }
-    }
 
-    private static Result dhizukuApply(Context c, String pkg, int userId, boolean hidden) {
-        String cmd = "DPM.setApplicationHidden(" + pkg + ", " + hidden + ")";
-        if (userId != 0) {
-            return new Result(false, "Dhizuku 通道只支持主用户，分身请用 root/Shizuku",
-                    "dhizuku", cmd);
-        }
-        try {
-            Object dpm = c.getSystemService(Context.DEVICE_POLICY_SERVICE);
-            if (dpm == null) {
-                return new Result(false, "Dhizuku 未授权", "dhizuku", cmd);
-            }
-            Method m = Class.forName("android.app.admin.DevicePolicyManager")
-                    .getMethod("setApplicationHidden", ComponentName.class, String.class, boolean.class);
-            Object changed = m.invoke(dpm, null, pkg, hidden);
-            if (!hidden) {
-                // 冻结（Dhizuku 暂停）后再隐藏时，取消隐藏只清隐藏位，
-                // FLAG_SUSPENDED 仍留在包上，打开会提示「已被工作政策禁用」，
-                // 所以取消隐藏必须顺带清一次暂停位；false 只表示状态没变化，不算失败。
-                DhizukuGate.unsuspend(c, pkg);
-                return new Result(true, "", "dhizuku", cmd);
-            }
-            if (Boolean.FALSE.equals(changed)) {
-                return new Result(false, "Dhizuku 拒绝执行（检查包访问权限）", "dhizuku", cmd);
-            }
-            return new Result(true, "", "dhizuku", cmd);
-        } catch (Throwable t) {
-            Throwable cause = t.getCause() != null ? t.getCause() : t;
-            return new Result(false, firstLine(String.valueOf(cause.getMessage())), "dhizuku", cmd);
-        }
-    }
 
     /** 用户标记为隐藏的实例键（账本）；划卡/锁屏/快捷方式据此跳过或改走隐藏。 */
     public static Set<String> hiddenIntentKeys(Context c) {
@@ -449,52 +372,6 @@ public final class HideSupport {
 
     // ---------------- 进程是否还在跑 ----------------
 
-    /** 通过 /proc 判断应用进程是否存活，用于「一键冻结只隐藏运行中」。 */
-    public static boolean isRunning(Context c, String pkg) {
-        if (pkg == null || pkg.isEmpty()) {
-            return false;
-        }
-        File[] pids = new File("/proc").listFiles();
-        if (pids == null) {
-            return false;
-        }
-        for (File pid : pids) {
-            if (!pid.isDirectory()) {
-                continue;
-            }
-            String name = pid.getName();
-            if (name.isEmpty() || name.charAt(0) < '0' || name.charAt(0) > '9') {
-                continue;
-            }
-            FileInputStream in = null;
-            try {
-                in = new FileInputStream(new File(pid, "cmdline"));
-                byte[] buf = new byte[256];
-                int n = in.read(buf);
-                if (n <= 0) {
-                    continue;
-                }
-                String cmd = new String(buf, 0, n).trim();
-                int zero = cmd.indexOf('\0');
-                if (zero >= 0) {
-                    cmd = cmd.substring(0, zero);
-                }
-                if (cmd.equals(pkg) || cmd.startsWith(pkg + ":")) {
-                    return true;
-                }
-            } catch (Throwable ignored) {
-                // 别的进程 /proc 读不到就跳过
-            } finally {
-                if (in != null) {
-                    try {
-                        in.close();
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-        }
-        return false;
-    }
 
     /**
      * 桌面（Launcher）包名。批量判断 {@link #isProtected} 时先取一次传进去，
@@ -523,78 +400,7 @@ public final class HideSupport {
         return !homePkg.isEmpty() && pkg.equals(homePkg);
     }
 
-    /**
-     * 一次扫出 /proc 里所有存活进程的命令行，给批量判断复用。
-     *
-     * <p>{@link #isRunning(Context, String)} 是「一个应用扫一遍 /proc」的写法，
-     * 批量隐藏时 N 个选中项就要扫 N 遍（每遍都要列目录 + 逐个 pid 读 cmdline），
-     * 而且这段跑在主线程上，选得多时点确定会明显卡一下。批量场景用这个扫一次即可。
-     */
-    public static Set<String> runningCmds() {
-        Set<String> out = new HashSet<>();
-        File[] pids;
-        try {
-            pids = new File("/proc").listFiles();
-        } catch (Throwable t) {
-            return out;
-        }
-        if (pids == null) {
-            return out;
-        }
-        for (File pid : pids) {
-            if (!pid.isDirectory()) {
-                continue;
-            }
-            String name = pid.getName();
-            if (name.isEmpty() || name.charAt(0) < '0' || name.charAt(0) > '9') {
-                continue;
-            }
-            FileInputStream in = null;
-            try {
-                in = new FileInputStream(new File(pid, "cmdline"));
-                byte[] buf = new byte[256];
-                int n = in.read(buf);
-                if (n <= 0) {
-                    continue;
-                }
-                String cmd = new String(buf, 0, n).trim();
-                int zero = cmd.indexOf('\0');
-                if (zero >= 0) {
-                    cmd = cmd.substring(0, zero);
-                }
-                if (!cmd.isEmpty()) {
-                    out.add(cmd);
-                }
-            } catch (Throwable ignored) {
-                // 别的进程 /proc 读不到就跳过
-            } finally {
-                if (in != null) {
-                    try {
-                        in.close();
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-        }
-        return out;
-    }
 
-    /** 用 {@link #runningCmds()} 的结果判断某个包是否在跑（含 pkg:子进程 形式）。 */
-    public static boolean isRunning(Set<String> cmds, String pkg) {
-        if (cmds == null || cmds.isEmpty() || pkg == null || pkg.isEmpty()) {
-            return false;
-        }
-        if (cmds.contains(pkg)) {
-            return true;
-        }
-        String prefix = pkg + ":";
-        for (String cmd : cmds) {
-            if (cmd != null && cmd.startsWith(prefix)) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     // ---------------- 账本 ----------------
 

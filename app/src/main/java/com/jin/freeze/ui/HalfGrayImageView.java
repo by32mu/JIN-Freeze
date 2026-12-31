@@ -5,7 +5,6 @@ import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.Path;
 import android.graphics.drawable.Drawable;
-import android.util.AttributeSet;
 import android.widget.ImageView;
 
 /**
@@ -48,13 +47,7 @@ public class HalfGrayImageView extends ImageView {
         super(c);
     }
 
-    public HalfGrayImageView(Context c, AttributeSet attrs) {
-        super(c, attrs);
-    }
 
-    public HalfGrayImageView(Context c, AttributeSet attrs, int defStyleAttr) {
-        super(c, attrs, defStyleAttr);
-    }
 
     public void setGrayFilter(ColorFilter filter) {
         grayFilter = filter;

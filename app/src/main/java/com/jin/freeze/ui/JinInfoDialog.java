@@ -26,9 +26,6 @@ public final class JinInfoDialog {
         public final Runnable onClick;
         public final boolean primary;
 
-        public Action(String text, Runnable onClick) {
-            this(text, onClick, false);
-        }
 
         public Action(String text, Runnable onClick, boolean primary) {
             this.text = text;
@@ -40,9 +37,6 @@ public final class JinInfoDialog {
     private JinInfoDialog() {
     }
 
-    public static Dialog show(Context c, LinearLayout card, Action... actions) {
-        return show(c, card, false, actions);
-    }
 
     /**
      * 从「正在运行 / 耗电审计」这类居中卡片页里弹出的详情：宽高与位置跟页面卡片完全一致
@@ -97,7 +91,7 @@ public final class JinInfoDialog {
             // 按钮栏上方不再画分隔线：卡片底与按钮区同色，那条线看着像多出来的一道横杠
             for (final Action a : actions) {
                 TextView t = Ui.text(c, a.text, 14,
-                        a.primary ? c.getColor(R.color.blue) : Ui.TEXT_SECONDARY, true);
+                        a.primary ? Ui.color(c, R.color.blue) : Ui.TEXT_SECONDARY, true);
                 t.setGravity(Gravity.CENTER);
                 t.setOnClickListener(v -> {
                     if (holder[0] != null) {

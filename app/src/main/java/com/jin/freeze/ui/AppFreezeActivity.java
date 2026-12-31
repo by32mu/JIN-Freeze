@@ -1,5 +1,7 @@
 package com.jin.freeze.ui;
 
+import com.jin.freeze.core.sync.FreezeSync;
+
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -32,14 +34,16 @@ import android.widget.Toast;
 import com.jin.freeze.R;
 import com.jin.freeze.core.AppIconCache;
 import com.jin.freeze.core.AuthMode;
-import com.jin.freeze.core.DhizukuGate;
+import com.jin.freeze.core.dhizuku.DhizukuGate;
 import com.jin.freeze.core.HideSupport;
 import com.jin.freeze.core.LaunchTarget;
 import com.jin.freeze.core.Pinyin;
 import com.jin.freeze.core.PrivRequest;
 import com.jin.freeze.core.PrivShell;
 import com.jin.freeze.core.SuspendSupport;
-import com.jin.freeze.core.SwipeFreeze;
+import com.jin.freeze.core.SystemAppRisk;
+import com.jin.freeze.core.UninstallManager;
+import com.jin.freeze.core.lsp.SwipeFreeze;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -54,6 +58,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import com.jin.freeze.core.auth.root.RootFreeze;
 
 /**
  * 应用冻结：pm disable-user / pm enable 冻结与解冻。
@@ -117,6 +122,8 @@ public class AppFreezeActivity extends BaseActivity {
         /** 网格模式：名称行与左侧冻结雪花（整行居中，雪花贴着文字）。 */
         LinearLayout nameRow;
         ImageView snow;
+        /** 选择应用页：应用信息下方独立一行的风险胶囊。 */
+        TextView riskBadge;
     }
 
     // 进程内共用一个后台线程：不再每开一次页面就新建一个永不回收的线程
@@ -129,6 +136,8 @@ public class AppFreezeActivity extends BaseActivity {
     });
     private final Handler main = new Handler(Looper.getMainLooper());
     private int loadGeneration;
+    /** 系统应用风险离线表是否已在后台请求加载，避免重复提交。 */
+    private boolean riskLoading;
 
     private final List<App> all = new ArrayList<>();
     private final Map<String, Cell> cells = new HashMap<>();
@@ -175,12 +184,13 @@ public class AppFreezeActivity extends BaseActivity {
     /** 状态分段那一行（列表/宫格标识与它同一行、靠右端）。 */
     private FrameLayout viewModeRow;
     private TextView batchBtn;
-    private ImageButton pickDoneBtn;
-    private ImageButton pickAllBtn;
-    private ImageButton pickInvertBtn;
+    private TextView pickAllBtn;
+    private View pickFinishBar;
+    private TextView pickFinishBtn;
     private LinearLayout batchBar;
     /** 选择应用页顶部的已选图标条：按行铺满，可折行显示全部已选应用。 */
     private LinearLayout pickStrip;
+    private View pickStripHost;
     private TextView freezeBtn;
     private TextView unfreezeBtn;
 
@@ -200,6 +210,9 @@ public class AppFreezeActivity extends BaseActivity {
     private boolean refreshPromptShown;
     private boolean batchMode;
     private boolean working;
+    private boolean uninstallBusy;
+    private String pendingUninstallPkg;
+    private String pendingUninstallLabel;
     private boolean refreshing;
     private boolean pickMode;
     /** 自定义壁纸铺满整页底（含状态栏/导航栏后面），此时标题等文字跟随壁纸反色。 */
@@ -213,6 +226,13 @@ public class AppFreezeActivity extends BaseActivity {
         android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
         cm.setSaturation(0f);
         GRAY = new android.graphics.ColorMatrixColorFilter(cm);
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        // 与打开时一致：不做系统缩放转场，避免透明任务后面的桌面在返回时再闪一下
+        overridePendingTransition(0, 0);
     }
 
     @Override
@@ -233,7 +253,6 @@ public class AppFreezeActivity extends BaseActivity {
                 pageContent.setBackground(null);
             }
         } else {
-            android.graphics.Bitmap wpBmp = WallpaperSource.globalBitmap(this);
             android.graphics.drawable.Drawable wpBg = Ui.globalWallpaperBg(this);
             View contentRoot = findViewById(android.R.id.content);
             if (wpBg != null && pageContent != null && contentRoot != null) {
@@ -305,6 +324,7 @@ public class AppFreezeActivity extends BaseActivity {
         batchBtn = findViewById(R.id.batch);
         batchBar = findViewById(R.id.batch_bar);
         pickStrip = findViewById(R.id.pick_strip);
+        pickStripHost = findViewById(R.id.pick_strip_host);
         if (pickStrip != null) {
             pickStrip.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
                 if ((r - l) != (or - ol) && pickMode) {
@@ -346,28 +366,31 @@ public class AppFreezeActivity extends BaseActivity {
             render(search.getText().toString().trim());
         });
 
-        // 选择应用页：右上角默认是列表/宫格标识，勾选应用后换成打勾的「确定」
-        pickDoneBtn = findViewById(R.id.pick_done);
-        if (pickDoneBtn != null) {
-            pickDoneBtn.setOnClickListener(v -> finishWithPicked());
-        }
+        // 选择应用页：右上角只保留一个会变的文字按钮（全选 / 反选 / 取消全选），
+        // 确认放到页面底部右侧的「完成（已选 N）」，避免全选后想取消却点到确认
         pickAllBtn = findViewById(R.id.pick_all);
         if (pickAllBtn != null) {
             pickAllBtn.setOnClickListener(v -> togglePickAllDisplayed());
         }
-        pickInvertBtn = findViewById(R.id.pick_invert);
-        if (pickInvertBtn != null) {
-            pickInvertBtn.setOnClickListener(v -> togglePickAllDisplayed());
+        pickFinishBar = findViewById(R.id.pick_finish_bar);
+        pickFinishBtn = findViewById(R.id.pick_finish);
+        if (pickFinishBtn != null) {
+            pickFinishBtn.setOnClickListener(v -> finishWithPicked());
+            android.graphics.drawable.GradientDrawable capsule =
+                    new android.graphics.drawable.GradientDrawable();
+            capsule.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            capsule.setCornerRadius(Ui.dp(this, 22));
+            boolean goat = Skin.get(this) == Skin.GOAT;
+            capsule.setColor(goat ? GoatBg.accent(Skin.night(this))
+                    : Ui.color(this, R.color.blue));
+            pickFinishBtn.setBackground(capsule);
+            pickFinishBtn.setTextColor(goat
+                    ? (Skin.night(this) ? 0xFF2E1E18 : 0xFFFFF8EE) : 0xFFFFFFFF);
         }
         if (pickMode) {
-            // 选择页右上角全选/反选/打勾的图形中心对齐下方列表-宫格切换标识的中心
             View pickActions = findViewById(R.id.pick_actions);
             if (pickActions != null) {
-                boolean list = listView();
-                float inkRight = list ? 20.25f : 21.3f;
-                int glyphInset = Math.round(Ui.dp(this, 16) * (24f - inkRight) / 24f);
-                pickActions.setPadding(0, 0,
-                        Math.max(0, Ui.dp(this, 21) - glyphInset), 0);
+                pickActions.setPadding(0, 0, Ui.dp(this, 14), 0);
             }
         }
 
@@ -528,13 +551,7 @@ public class AppFreezeActivity extends BaseActivity {
         // 选择应用：有勾选时先清空勾选，回到刚进入选择页的初始界面；再返回才退出页面
         if (pickMode && !selected.isEmpty()) {
             selected.clear();
-            for (App a : all) {
-                Cell cell = cells.get(instanceKey(a.pkg, a.userId));
-                if (cell != null) {
-                    bindCell(a, cell);
-                }
-            }
-            updateBatchBar();
+            rebindAllCells();
             return true;
         }
         return false;
@@ -545,6 +562,7 @@ public class AppFreezeActivity extends BaseActivity {
         super.onResume();
         // 设置页可能刚调过横幅/搜索框透明度，小窗/选择页回来时重新铺一遍
         applyPickSurfaces();
+        checkPendingUninstall();
         if (loaded) {
             startPermissionWatch();
         }
@@ -892,7 +910,7 @@ public class AppFreezeActivity extends BaseActivity {
         // 说明文字统一左对齐
         rootState.setGravity(android.view.Gravity.START);
         rootState.setText(pickMode
-                ? "点击应用可单/多选，右上角☑️完成添加至列表"
+                ? "点击应用可单/多选"
                 : hasPriv
                 ? "已通过 " + PrivShell.label() + " 执行：点击图标打开应用，长按冻结/解冻"
                 : dhizuku
@@ -907,6 +925,7 @@ public class AppFreezeActivity extends BaseActivity {
                     rootStateRow.getPaddingEnd(),
                     rootStateRow.getPaddingBottom());
         }
+        applySysHintVisibility();
     }
 
     /** 首屏快速构建：只读一次 PackageManager，冻结状态先用 ApplicationInfo 标志位判断。 */
@@ -1066,11 +1085,25 @@ public class AppFreezeActivity extends BaseActivity {
     }
 
     /** 首屏快速构建：只读一次 PackageManager，冻结状态先用 ApplicationInfo 标志位判断。 */
+    /** 选择应用底表：排除已为当前用户临时卸载的系统预装应用；隐藏应用仍保留。 */
+    private boolean listableInPicker(ApplicationInfo ai) {
+        if (ai == null) {
+            return false;
+        }
+        if ((ai.flags & ApplicationInfo.FLAG_INSTALLED) != 0) {
+            return true;
+        }
+        return Boolean.TRUE.equals(HideSupport.hiddenOne(this, ai.packageName, 0));
+    }
+
     private List<App> buildPmApps(List<ApplicationInfo> installed, PackageManager pm) {
         List<App> apps = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (ApplicationInfo ai : installed) {
             if (ai == null || ai.packageName == null || !seen.add(ai.packageName)) {
+                continue;
+            }
+            if (!listableInPicker(ai)) {
                 continue;
             }
             App a = new App();
@@ -1270,14 +1303,17 @@ public class AppFreezeActivity extends BaseActivity {
                 if (ai == null || ai.packageName == null || !seen0.add(ai.packageName)) {
                     continue;
                 }
+                if (!listableInPicker(ai)) {
+                    continue;
+                }
                 App a = new App();
                 a.label = pm.getApplicationLabel(ai).toString();
                 a.pkg = ai.packageName;
                 a.userId = 0;
-                a.system = sys0 != null
-                        ? sys0.contains(a.pkg)
-                        : (ai.flags & (ApplicationInfo.FLAG_SYSTEM
-                        | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+                a.system = ai != null
+                        ? (ai.flags & (ApplicationInfo.FLAG_SYSTEM
+                        | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+                        : sys0 != null && sys0.contains(a.pkg);
                 a.suspended = suspended.contains(a.pkg);
                 a.frozen = disabled.contains(a.pkg) || a.suspended;
                 try {
@@ -1295,11 +1331,17 @@ public class AppFreezeActivity extends BaseActivity {
                         }
                         PackageInfo pi = queryPackageInfo(pm, pkg);
                         ApplicationInfo ai = pi != null ? pi.applicationInfo : null;
+                        if (ai != null && !listableInPicker(ai)) {
+                            continue;
+                        }
                         App a = new App();
                         a.pkg = pkg;
                         a.userId = 0;
                         a.label = ai != null ? pm.getApplicationLabel(ai).toString() : pkg;
-                        a.system = sys0 != null && sys0.contains(pkg);
+                        a.system = ai != null
+                                ? (ai.flags & (ApplicationInfo.FLAG_SYSTEM
+                                | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+                                : sys0 != null && sys0.contains(pkg);
                         a.suspended = suspended.contains(pkg);
                         a.frozen = disabled.contains(pkg) || a.suspended;
                         try {
@@ -1350,8 +1392,6 @@ public class AppFreezeActivity extends BaseActivity {
                     ? snap.packages.get(0) : null;
             final boolean finalHasPriv = hasPriv;
             final boolean finalDhizuku = dhizuku;
-            final Set<String> finalDisabled = disabled;
-            final Set<String> finalSuspended = suspended;
             main.post(() -> {
                 if (gen != loadGeneration || isFinishing() || isDestroyed()) {
                     return;
@@ -1563,9 +1603,7 @@ public class AppFreezeActivity extends BaseActivity {
             views[i].setBackground(filterPillBg(on));
             views[i].setTextColor(pillTextColor(on));
         }
-        sysHintRow.setVisibility(filterMode == 2
-                && !prefs().getBoolean(KEY_SYS_HINT_HIDDEN, false)
-                ? View.VISIBLE : View.GONE);
+        applySysHintVisibility();
         // 只切换分组 + 重绘：冻结状态不会因为换分组而变，没必要再跑一次 pm 真值查询
         //（之前这里每次都 refreshFrozen → 一次 shell 查询 + 二次重绘，切分组明显卡顿）
         render(search.getText().toString().trim());
@@ -1575,6 +1613,12 @@ public class AppFreezeActivity extends BaseActivity {
         if (sysHintRow == null) {
             return;
         }
+        // 选择应用页与下方「点击应用可单/多选…」提示保持同一左缩进；主列表仍按 12dp。
+        int hintStart = pickMode ? 23 : 12;
+        sysHintRow.setPaddingRelative(Ui.dp(this, hintStart),
+                sysHintRow.getPaddingTop(),
+                sysHintRow.getPaddingEnd(),
+                sysHintRow.getPaddingBottom());
         sysHintRow.setVisibility(filterMode == 2
                 && !prefs().getBoolean(KEY_SYS_HINT_HIDDEN, false)
                 ? View.VISIBLE : View.GONE);
@@ -1586,9 +1630,10 @@ public class AppFreezeActivity extends BaseActivity {
             return;
         }
         boolean hidden = prefs().getBoolean(KEY_PICK_HINT_HIDDEN, false);
-        rootStateRow.setVisibility(pickMode && hidden ? View.GONE : View.VISIBLE);
+        boolean picking = pickMode && !selected.isEmpty();
+        rootStateRow.setVisibility(pickMode && (hidden || picking) ? View.GONE : View.VISIBLE);
         if (rootStateDismiss != null) {
-            rootStateDismiss.setVisibility(pickMode ? View.VISIBLE : View.GONE);
+            rootStateDismiss.setVisibility(pickMode && !picking ? View.VISIBLE : View.GONE);
         }
     }
 
@@ -1621,17 +1666,9 @@ public class AppFreezeActivity extends BaseActivity {
     }
 
 
-    /** 名称、包名、多用户后缀命中；中文名称再按拼音首字母命中（如 wx → 微信）。 */
+    /** 名称、包名、多用户后缀命中；名称再按拼音首字母/连续全拼命中（如 wx / weixin → 微信）。 */
     private static boolean matchesQuery(App a, String q) {
-        if (a.label.toLowerCase(Locale.ROOT).contains(q)
-                || a.pkg.toLowerCase(Locale.ROOT).contains(q)
-                || (a.userId != 0 && String.valueOf(a.userId).contains(q))) {
-            return true;
-        }
-        if (a.py == null) {
-            a.py = Pinyin.initials(a.label);
-        }
-        return !a.py.isEmpty() && a.py.contains(q);
+        return com.jin.freeze.core.SearchMatch.matchesApp(a.label, a.pkg, a.userId, q);
     }
 
     /** 搜索、分组（用户/系统）与冻结状态三者取交集；状态一律从 App.frozen 读，不另记一份。 */
@@ -1669,11 +1706,15 @@ public class AppFreezeActivity extends BaseActivity {
         } else {
             detachCachedViews();
         }
+        if (pickMode) {
+            ensureRiskLoaded();
+        }
         grid.removeAllViews();
         displayed.clear();
         renderedCount = 0;
         if (!loaded || (loading && all.isEmpty())) {
             grid.addView(emptyText("正在读取应用列表…"));
+            updateBatchBar();
             return;
         }
         String q = query.toLowerCase(Locale.ROOT);
@@ -1721,6 +1762,7 @@ public class AppFreezeActivity extends BaseActivity {
                         ? "名单里的应用也会显示，长按可移除列表并解冻"
                         : "没有匹配的应用"));
             }
+            updateBatchBar();
             return;
         }
         // 固定按名称排序：同名时再按包名定序，保证任何情况下顺序稳定、不随冻结状态跳动
@@ -1735,6 +1777,33 @@ public class AppFreezeActivity extends BaseActivity {
         // 只先建首屏这一批：第一次只排 7 行（宫格）或 16 条（列表），
         // 后面的滚动到附近再补，避免一次把几百个格子全部 measure/layout。
         appendDisplayedChunk(list ? 16 : 28);
+    }
+
+    /** 仅在「选择应用」列表模式加载风险表；加载完成后只刷新现有行，不重建/跳滚动。 */
+    private void ensureRiskLoaded() {
+        if (!pickMode || SystemAppRisk.isLoaded() || riskLoading) {
+            return;
+        }
+        riskLoading = true;
+        IO.execute(() -> {
+            SystemAppRisk.load(this);
+            main.post(() -> {
+                riskLoading = false;
+                if (isFinishing() || isDestroyed() || !pickMode) {
+                    return;
+                }
+                rebindRiskBadges();
+            });
+        });
+    }
+
+    private void rebindRiskBadges() {
+        for (App a : all) {
+            Cell cell = cells.get(instanceKey(a.pkg, a.userId));
+            if (cell != null && cell.riskBadge != null) {
+                bindCell(a, cell);
+            }
+        }
     }
 
     /** 把 displayed 中接下来的未渲染条目挂到 grid（宫格按整行补，最后一行补齐空位）。 */
@@ -1912,6 +1981,22 @@ public class AppFreezeActivity extends BaseActivity {
         nameRowLp.rightMargin = Ui.dp(this, 2);
         box.addView(nameRow, nameRowLp);
 
+        // 选择应用宫格：风险胶囊放在应用名下方独立一行，居中显示。
+        TextView riskBadge = null;
+        if (pickMode) {
+            riskBadge = new TextView(this);
+            riskBadge.setVisibility(View.GONE);
+            riskBadge.setClickable(true);
+            riskBadge.setFocusable(false);
+            riskBadge.setGravity(Gravity.CENTER);
+            bindRiskBadgeClick(riskBadge);
+            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            badgeLp.topMargin = Ui.dp(this, 4);
+            badgeLp.gravity = Gravity.CENTER_HORIZONTAL;
+            box.addView(riskBadge, badgeLp);
+        }
+
         wrap.addView(box, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1921,6 +2006,7 @@ public class AppFreezeActivity extends BaseActivity {
         cell.name = name;
         cell.nameRow = nameRow;
         cell.snow = snow;
+        cell.riskBadge = riskBadge;
         cells.put(instanceKey(a.pkg, a.userId), cell);
         applyCellNameWidth(cell);
         cell.root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -1986,6 +2072,7 @@ public class AppFreezeActivity extends BaseActivity {
 
         // 添加应用（选择模式）的列表形态：名称下方补一行包名，便于区分同名或名称被截断的应用；
         // 分身把用户号拼在包名后面（与系统应用列表一致），应用名称本身不加后缀
+        TextView riskBadge = null;
         if (pickMode) {
             String pkgText = a.userId == 0 ? a.pkg : a.pkg + " (" + a.userId + ")";
             TextView pkg = Ui.text(this, pkgText, 11, Ui.TEXT_SECONDARY, false);
@@ -1995,6 +2082,17 @@ public class AppFreezeActivity extends BaseActivity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             pkgLp.topMargin = Ui.dp(this, 2);
             texts.addView(pkg, pkgLp);
+
+            // 风险胶囊放在包名下方独立一行，不与应用名/包名同排。
+            riskBadge = new TextView(this);
+            riskBadge.setVisibility(View.GONE);
+            riskBadge.setClickable(true);
+            riskBadge.setFocusable(false);
+            bindRiskBadgeClick(riskBadge);
+            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            badgeLp.topMargin = Ui.dp(this, 5);
+            texts.addView(riskBadge, badgeLp);
         }
         row.addView(texts, textsLp);
 
@@ -2002,6 +2100,7 @@ public class AppFreezeActivity extends BaseActivity {
         cell.root = row;
         cell.icon = icon;
         cell.name = name;
+        cell.riskBadge = riskBadge;
         cells.put(instanceKey(a.pkg, a.userId), cell);
         bindCell(a, cell);
 
@@ -2021,9 +2120,19 @@ public class AppFreezeActivity extends BaseActivity {
                 String key = instanceKey(a.pkg, a.userId);
                 if (selected.contains(key)) {
                     selected.remove(key);
-                } else {
-                    selected.add(key);
+                    bindCell(a, cell);
+                    updateBatchBar();
+                    return;
                 }
+                if (pickMode && a.system) {
+                    int risk = SystemAppRisk.isLoaded()
+                            ? SystemAppRisk.levelOf(this, a.pkg) : SystemAppRisk.UNKNOWN;
+                    if (SystemAppRisk.needsConfirm(risk)) {
+                        confirmPickRiskApp(a, cell, risk);
+                        return;
+                    }
+                }
+                selected.add(key);
                 bindCell(a, cell);
                 updateBatchBar();
                 return;
@@ -2037,9 +2146,15 @@ public class AppFreezeActivity extends BaseActivity {
         });
         target.setOnLongClickListener(v -> {
             if (pickMode) {
-                // 长按只弹操作单，不震动：这一处震动不在需求里，去掉
-                // 与半屏列表共用同一套操作单，不再单独维护一份「解冻确认」
-                showAppSheet(a);
+                // 多选态长按已选中的图标：弹批量操作单；单个或未选中仍弹应用操作单
+                String key = instanceKey(a.pkg, a.userId);
+                if (selected.size() > 1 && selected.contains(key)) {
+                    showPickBatchSheet();
+                } else {
+                    // 长按只弹操作单，不震动：这一处震动不在需求里，去掉
+                    // 与半屏列表共用同一套操作单，不再单独维护一份「解冻确认」
+                    showAppSheet(a);
+                }
                 return true;
             }
             if (batchMode) {
@@ -2048,6 +2163,120 @@ public class AppFreezeActivity extends BaseActivity {
             toggle(a);
             return true;
         });
+    }
+
+    /** 选择「谨慎 / 危险 / 未知」系统应用前的二次确认：写明应用名与该标签含义。 */
+    private void confirmPickRiskApp(App a, Cell cell, int risk) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        String message = a.label + "\n" + SystemAppRisk.confirmText(risk);
+        showRiskConfirmDialog("确认选择「" + SystemAppRisk.label(risk) + "」应用", message, () -> {
+            String key = instanceKey(a.pkg, a.userId);
+            if (selected.contains(key)) {
+                return;
+            }
+            selected.add(key);
+            Cell c = cell != null ? cell : cells.get(key);
+            if (c != null) {
+                bindCell(a, c);
+            }
+            updateBatchBar();
+        });
+    }
+
+    /** 点击风险胶囊：只展示该等级的作用说明，不触发应用选择。 */
+    private void bindRiskBadgeClick(TextView badge) {
+        badge.setOnClickListener(v -> {
+            Object tag = badge.getTag();
+            int level = tag instanceof Integer ? (Integer) tag : SystemAppRisk.UNKNOWN;
+            showRiskInfoDialog(level);
+        });
+    }
+
+    private void showRiskInfoDialog(int level) {
+        showRiskCardDialog("「" + SystemAppRisk.label(level) + "」标识",
+                SystemAppRisk.explainText(level), null, "知道了", null);
+    }
+
+    /** 风险确认弹窗：沿用分组设定弹窗的紧凑卡片、字号与宽度。 */
+    private void showRiskConfirmDialog(String titleText, String message, Runnable onConfirm) {
+        showRiskCardDialog(titleText, message, "取消", "仍要选择", onConfirm);
+    }
+
+    private void showRiskCardDialog(String titleText, String message,
+                                    String cancelLabel, String okLabel, Runnable onConfirm) {
+        int padH = Ui.dp(this, 18);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(padH, Ui.dp(this, 16), padH, Ui.dp(this, 6));
+
+        android.text.SpannableStringBuilder bodyText = new android.text.SpannableStringBuilder();
+        bodyText.append(titleText).append("\n");
+        int titleEnd = bodyText.length() - 1;
+        bodyText.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                0, titleEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        bodyText.setSpan(new android.text.style.ForegroundColorSpan(Ui.color(this, R.color.text_primary)),
+                0, titleEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        bodyText.append(message);
+
+        TextView body = new TextView(this);
+        body.setText(bodyText);
+        body.setTextSize(12);
+        body.setTextColor(Ui.color(this, R.color.text_secondary));
+        body.setLineSpacing(Ui.dp(this, 2), 1f);
+        card.addView(body, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        final AlertDialog[] holder = new AlertDialog[1];
+        String[] labels = cancelLabel == null
+                ? new String[]{okLabel} : new String[]{cancelLabel, okLabel};
+        final int positiveIdx = labels.length - 1;
+        for (int i = 0; i < labels.length; i++) {
+            TextView b = new TextView(this);
+            b.setText(labels[i]);
+            b.setTextSize(13);
+            b.setGravity(Gravity.CENTER);
+            b.setMinHeight(Ui.dp(this, 44));
+            b.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
+            b.setTextColor(Ui.color(this, R.color.blue));
+            if (i == positiveIdx) {
+                b.setTypeface(null, android.graphics.Typeface.BOLD);
+            }
+            TypedValue tv = new TypedValue();
+            getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true);
+            b.setBackgroundResource(tv.resourceId);
+            final boolean confirm = i == positiveIdx;
+            b.setOnClickListener(v -> {
+                AlertDialog d = holder[0];
+                if (d != null) {
+                    d.dismiss();
+                }
+                if (confirm && onConfirm != null) {
+                    onConfirm.run();
+                }
+            });
+            btnRow.addView(b, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        card.addView(btnRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setView(card)
+                .create();
+        holder[0] = dlg;
+        dlg.show();
+        Ui.roundAlertDialog(dlg);
+        android.view.Window w = dlg.getWindow();
+        if (w != null) {
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            int width = Math.min(screenW - Ui.dp(this, 104), Ui.dp(this, 304));
+            w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     /** 底部操作单：选项与顺序由 AppActionSheet 统一，行为映射到本页已有逻辑。 */
@@ -2062,8 +2291,12 @@ public class AppFreezeActivity extends BaseActivity {
             @Override
             public boolean shortcutAndComponentsEnabled() {
                 // 普通模式隐藏长按菜单里的「创快捷方式」
-                return getSharedPreferences(com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, MODE_PRIVATE)
-                        .getBoolean("geek_mode", true);
+                return listPrefs().getBoolean("geek_mode", true);
+            }
+
+            @Override
+            public boolean geekModeEnabled() {
+                return listPrefs().getBoolean("geek_mode", true);
             }
 
             @Override
@@ -2149,10 +2382,6 @@ public class AppFreezeActivity extends BaseActivity {
                 removeOnlyFromList(a);
             }
 
-            @Override
-            public void removeAndUnfreeze() {
-                AppFreezeActivity.this.removeFromList(a);
-            }
 
             @Override
             public boolean tagMoveEnabled() {
@@ -2182,14 +2411,9 @@ public class AppFreezeActivity extends BaseActivity {
 
             @Override
             public boolean pauseActionEnabled() {
-                return true;
+                return listPrefs().getBoolean("geek_mode", true);
             }
 
-            @Override
-            public boolean flatAppInfoEnabled() {
-                // 选择应用页也要「系统信息」（与列表长按 → 应用管理里那个同一动作、同一图标）
-                return true;
-            }
 
             @Override
             public void togglePauseAction() {
@@ -2264,27 +2488,12 @@ public class AppFreezeActivity extends BaseActivity {
                 android.os.SystemClock.sleep(600);
                 PrivShell.exec("pm enable --user 0 " + a.pkg + " >/dev/null 2>&1", 10);
             }
-            final HideSupport.Result result = r;
-            main.post(() -> {
-                working = false;
-                if (isFinishing() || isDestroyed()) {
-                    return;
-                }
-                if (!result.ok) {
-                    Ui.smallDialog(this, "隐藏失败", a.label + "：" + result.message, "知道了");
-                    return;
-                }
+            postHideResult(r, "隐藏失败", "已隐藏：", a, () -> {
                 a.hidden = true;
                 if (!wasFrozen) {
                     a.frozen = true;
                 }
-                Cell cell = cells.get(instanceKey(a.pkg, a.userId));
-                if (cell != null) {
-                    bindCell(a, cell);
-                }
-                SwipeFreeze.syncAsync(this);
-                JinToast.show(this, "已隐藏：" + a.label);
-            });
+            }, null);
         });
     }
 
@@ -2296,27 +2505,36 @@ public class AppFreezeActivity extends BaseActivity {
         working = true;
         IO.execute(() -> {
             HideSupport.Result r = HideSupport.unhide(this, a.pkg, a.userId);
-            final HideSupport.Result result = r;
-            main.post(() -> {
-                working = false;
-                if (isFinishing() || isDestroyed()) {
-                    return;
-                }
-                if (!result.ok) {
-                    Ui.smallDialog(this, "取消隐藏失败", a.label + "：" + result.message, "知道了");
-                    return;
-                }
+            postHideResult(r, "取消隐藏失败", "已取消隐藏：", a, () -> {
                 a.hidden = false;
                 a.frozen = false;
                 a.suspended = false;
-                Cell cell = cells.get(instanceKey(a.pkg, a.userId));
-                if (cell != null) {
-                    bindCell(a, cell);
-                }
-                SwipeFreeze.syncAsync(this);
-                JinToast.show(this, "已取消隐藏：" + a.label);
-                refreshFrozen();
-            });
+            }, () -> refreshFrozen());
+        });
+    }
+
+    private void postHideResult(final HideSupport.Result result, final String errorTitle,
+                                final String successText, final App a,
+                                final Runnable applyState, final Runnable afterSuccess) {
+        main.post(() -> {
+            working = false;
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            if (!result.ok) {
+                Ui.smallDialog(this, errorTitle, a.label + "：" + result.message, "知道了");
+                return;
+            }
+            applyState.run();
+            Cell cell = cells.get(instanceKey(a.pkg, a.userId));
+            if (cell != null) {
+                bindCell(a, cell);
+            }
+            FreezeSync.syncAsync(this);
+            JinToast.show(this, successText + a.label);
+            if (afterSuccess != null) {
+                afterSuccess.run();
+            }
         });
     }
 
@@ -2324,6 +2542,9 @@ public class AppFreezeActivity extends BaseActivity {
     private void showAppManageSheet(final App a) {
         java.util.List<AppActionSheet.TextItem> list = new java.util.ArrayList<>();
         final boolean geek = listPrefs().getBoolean("geek_mode", true);
+        if (!geek) {
+            return;
+        }
         if (geek) {
             list.add(new AppActionSheet.TextItem(R.drawable.ic_shortcut_entry, "创快捷方式", null,
                     () -> openShortcutCreate(a)));
@@ -2351,6 +2572,11 @@ public class AppFreezeActivity extends BaseActivity {
                 () -> startActivity(new Intent(AppFreezeActivity.this, PermissionManageActivity.class)
                         .putExtra(PermissionManageActivity.EXTRA_PKG, a.pkg)
                         .putExtra(PermissionManageActivity.EXTRA_LABEL, a.label))));
+        final String uninstallLabel = uninstallLabelFor(a);
+        if (uninstallLabel != null) {
+            list.add(new AppActionSheet.TextItem(R.drawable.ic_action_delete, uninstallLabel, null,
+                    () -> startUninstallFlow(a)));
+        }
         if (PrivShell.mode() != PrivShell.Mode.NONE) {
             list.add(new AppActionSheet.TextItem(R.drawable.ic_android_robot, "提取安装包", null,
                     () -> AppFreezeActivity.this.extractApk(a)));
@@ -2360,6 +2586,1072 @@ public class AppFreezeActivity extends BaseActivity {
         AppActionSheet.showTextMenu(this, "应用管理 · " + a.label,
                 WallpaperSource.MODE_PANEL, 100, list,
                 false, 5, () -> showAppSheet(a), AppActionSheet.PAD_BOTTOM_PANEL_DP);
+    }
+
+    /** 是否走仅 Dhizuku 通道（不探针，供卸载入口文案用；真正执行前会再按实际通道确认）。 */
+    private boolean dhizukuOnlyForUninstallEntry() {
+        PrivShell.Mode m = PrivShell.peek();
+        if (m == PrivShell.Mode.ROOT || m == PrivShell.Mode.SHIZUKU) {
+            return false;
+        }
+        if (AuthMode.DHIZUKU.equals(AuthMode.get(this))) {
+            return true;
+        }
+        try {
+            return DhizukuGate.authorized(this);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 选择应用 → 应用管理里的卸载入口文案：
+     * 系统预装 =「临时卸载」；用户安装 =「永久卸载」。
+     * 仅主用户、非凚自身、非异常包名显示；仅 Dhizuku 时系统预装不显示。
+     */
+    private String uninstallLabelFor(App a) {
+        if (a == null || a.userId != 0) {
+            return null;
+        }
+        String pkg = packagePart(a.pkg);
+        if (pkg.isEmpty() || pkg.indexOf('@') >= 0 || "com.jin.freeze".equals(pkg)
+                || !pkg.matches("[A-Za-z0-9_.]+")) {
+            return null;
+        }
+        boolean systemApp = a.system || UninstallManager.isSystemApp(this, pkg);
+        if (dhizukuOnlyForUninstallEntry()) {
+            return systemApp ? null : "永久卸载";
+        }
+        return systemApp ? "临时卸载" : "永久卸载";
+    }
+
+    private java.util.List<App> selectedAppList() {
+        java.util.List<App> out = new java.util.ArrayList<>();
+        for (App a : all) {
+            if (a != null && selected.contains(instanceKey(a.pkg, a.userId))) {
+                out.add(a);
+            }
+        }
+        return out;
+    }
+
+    private boolean validBatchUninstallApp(App a) {
+        if (a == null || a.userId != 0) {
+            return false;
+        }
+        String pkg = packagePart(a.pkg);
+        return !pkg.isEmpty() && pkg.indexOf('@') < 0
+                && !"com.jin.freeze".equals(pkg) && pkg.matches("[A-Za-z0-9_.]+");
+    }
+
+    /** 选择应用页多选态长按已选项：批量操作单（临时卸载 / 永久卸载）。 */
+    private void showPickBatchSheet() {
+        if (!pickMode || selected.isEmpty()) {
+            return;
+        }
+        final java.util.List<App> picked = selectedAppList();
+        final java.util.List<App> sysList = new java.util.ArrayList<>();
+        final java.util.List<App> userList = new java.util.ArrayList<>();
+        for (App a : picked) {
+            if (!validBatchUninstallApp(a)) {
+                continue;
+            }
+            String pkg = packagePart(a.pkg);
+            if (a.system || UninstallManager.isSystemApp(this, pkg)) {
+                sysList.add(a);
+            } else {
+                userList.add(a);
+            }
+        }
+        if (picked.isEmpty()) {
+            return;
+        }
+        final int skipped = Math.max(0, picked.size() - sysList.size() - userList.size());
+        final boolean geek = listPrefs().getBoolean("geek_mode", true);
+        final List<App> freezeTargets = new java.util.ArrayList<>();
+        final List<App> pauseTargets = new java.util.ArrayList<>();
+        final List<App> unfreezeTargets = new java.util.ArrayList<>();
+        final List<App> hideTargets = new java.util.ArrayList<>();
+        final List<App> unhideTargets = new java.util.ArrayList<>();
+        for (App a : picked) {
+            if (a.hidden) {
+                unhideTargets.add(a);
+                continue;
+            }
+            boolean realFrozen = a.frozen && !a.suspended;
+            if (a.frozen) {
+                unfreezeTargets.add(a);
+            }
+            if (!realFrozen) {
+                freezeTargets.add(a);
+            }
+            if (!a.suspended) {
+                pauseTargets.add(a);
+            }
+            hideTargets.add(a);
+        }
+        final boolean hideMode = HideSupport.modeOn(this) && HideSupport.available(this);
+        java.util.List<AppActionSheet.TextItem> list = new java.util.ArrayList<>();
+        list.add(new AppActionSheet.TextItem(R.drawable.ic_group_settings, "添加分组", null,
+                () -> pickBatchAddGroup(picked)));
+        if (!freezeTargets.isEmpty()) {
+            list.add(new AppActionSheet.TextItem(R.drawable.ic_sc_fab_freeze,
+                    "冻结（" + freezeTargets.size() + "）", null,
+                    () -> pickBatchFreeze(freezeTargets)));
+        }
+        if (!pauseTargets.isEmpty()) {
+            list.add(new AppActionSheet.TextItem(R.drawable.ic_action_pause,
+                    "暂停（" + pauseTargets.size() + "）", null,
+                    () -> pickBatchPause(pauseTargets)));
+        }
+        if (!unfreezeTargets.isEmpty()) {
+            list.add(new AppActionSheet.TextItem(R.drawable.ic_sc_unfreeze,
+                    "解冻（" + unfreezeTargets.size() + "）", null,
+                    () -> pickBatchUnfreeze(unfreezeTargets)));
+        }
+        if (hideMode && !hideTargets.isEmpty()) {
+            list.add(new AppActionSheet.TextItem(R.drawable.ic_qp_eye_hidden,
+                    "隐藏（" + hideTargets.size() + "）", null,
+                    () -> pickBatchHide(hideTargets, true)));
+        }
+        if (!unhideTargets.isEmpty()) {
+            list.add(new AppActionSheet.TextItem(R.drawable.ic_qp_eye,
+                    "取消隐藏（" + unhideTargets.size() + "）", null,
+                    () -> pickBatchHide(unhideTargets, false)));
+        }
+        if (geek) {
+            if (!sysList.isEmpty() && !userList.isEmpty()) {
+                final java.util.List<App> mixed = new java.util.ArrayList<>();
+                mixed.addAll(sysList);
+                mixed.addAll(userList);
+                list.add(new AppActionSheet.TextItem(R.drawable.ic_action_delete,
+                        "永久/临时卸载（" + mixed.size() + "）", null,
+                        () -> pickBatchMixedUninstall(mixed, skipped)));
+            } else if (!sysList.isEmpty()) {
+                list.add(new AppActionSheet.TextItem(R.drawable.ic_action_delete,
+                        "临时卸载（" + sysList.size() + "）", null,
+                        () -> pickBatchTempUninstall(sysList, skipped)));
+            } else {
+                list.add(new AppActionSheet.TextItem(R.drawable.ic_action_delete,
+                        "永久卸载（" + userList.size() + "）", null,
+                        () -> pickBatchPermanentUninstall(userList, skipped)));
+            }
+        }
+        AppActionSheet.showTextMenu(this, "已选 " + picked.size() + " 个应用",
+                WallpaperSource.MODE_PANEL, 100, list,
+                false, 5, null, AppActionSheet.PAD_BOTTOM_PANEL_DP);
+    }
+
+    private void finishPickBatchOp(String actionName, int okCount, int total,
+                                   java.util.List<String> fails) {
+        working = false;
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        selected.clear();
+        updateBatchBar();
+        refreshPickStrip();
+        render(search == null ? "" : search.getText().toString().trim());
+        FreezeSync.syncAsync(this);
+        refreshFrozen();
+        String msg = "已" + actionName + " " + okCount + " 个";
+        if (okCount < total) {
+            msg += "，失败 " + (total - okCount) + " 个";
+        }
+        JinToast.show(this, msg);
+        if (fails.isEmpty()) {
+            return;
+        }
+        requestPrivAfterFail();
+        StringBuilder sb = new StringBuilder();
+        sb.append("成功 ").append(okCount).append(" 个，失败 ")
+                .append(fails.size()).append(" 个");
+        for (String f : fails) {
+            sb.append("\n\n").append(f);
+        }
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("批量" + actionName)
+                .setMessage(sb.toString())
+                .setPositiveButton("知道了", null)
+                .create();
+        dlg.show();
+        Ui.roundAlertDialog(dlg);
+    }
+
+    /** 选择应用页多选批量冻结：按当前执行方式走（暂停方式/降级规则与单应用一致）。 */
+    private void pickBatchFreeze(final java.util.List<App> targets) {
+        if (!root) {
+            JinToast.show(this, "需要 root、Shizuku 或 Dhizuku 权限才能冻结");
+            requestPrivAfterFail();
+            return;
+        }
+        if (working) {
+            JinToast.show(this, "正在执行其他操作，请稍后再试");
+            return;
+        }
+        final java.util.List<App> todo = new java.util.ArrayList<>();
+        int whiteSkipped = 0;
+        for (App a : targets) {
+            if (a.hidden) {
+                continue;
+            }
+            boolean realFrozen = a.frozen && !a.suspended;
+            if (realFrozen) {
+                continue;
+            }
+            if (isWhitelisted(a.pkg, a.userId)) {
+                whiteSkipped++;
+                continue;
+            }
+            todo.add(a);
+        }
+        if (todo.isEmpty()) {
+            JinToast.show(this, whiteSkipped > 0
+                    ? "选中项都在冻结白名单中，不会冻结"
+                    : "选中项都已经是冻结或隐藏状态");
+            return;
+        }
+        working = true;
+        JinToast.show(this, "正在冻结 " + todo.size() + " 个应用…");
+        IO.execute(() -> {
+            final boolean dhizuku = DhizukuGate.only(this);
+            Map<String, PrivShell.Result> results = new HashMap<>();
+            Set<String> degraded = new HashSet<>();
+            Set<String> pausedKeys = new HashSet<>();
+            for (App app : todo) {
+                String pkg = packagePart(app.pkg);
+                String key = instanceKey(pkg, app.userId);
+                boolean pause = dhizuku || AuthMode.isDhizuku(this)
+                        || (app.userId == 0 && com.jin.freeze.core.FreezeStyle.usePause(
+                                this, key, pkg, keepLauncherIcon()));
+                PrivShell.Result r;
+                if (pause && app.userId == 0) {
+                    PrivShell.exec("pm enable --user 0 " + pkg + " >/dev/null 2>&1", 15);
+                    r = SuspendSupport.suspend(this, pkg, app.label);
+                    if (r != null && r.code == 0) {
+                        com.jin.freeze.core.FreezeStyle.set(this, key,
+                                com.jin.freeze.core.FreezeStyle.PAUSE);
+                        pausedKeys.add(key);
+                    }
+                } else {
+                    r = execPm(pkg, app.userId, true);
+                    if (app.userId == 0 && r != null && r.code == 0) {
+                        com.jin.freeze.core.FreezeStyle.set(this, key,
+                                com.jin.freeze.core.FreezeStyle.FREEZE);
+                    }
+                }
+                results.put(key, r);
+                if (!pause && app.userId == 0
+                        && SuspendSupport.romBlocked(r == null ? null : r.out)) {
+                    degraded.add(pkg);
+                    PrivShell.Result sr = SuspendSupport.suspend(this, pkg, app.label);
+                    results.put(key, sr);
+                    if (sr != null && sr.code == 0) {
+                        pausedKeys.add(key);
+                    }
+                }
+            }
+            Set<String> truth = disabledPackages();
+            Set<String> suspendCandidates = new HashSet<>();
+            for (App app : todo) {
+                if (app.userId == 0) {
+                    suspendCandidates.add(packagePart(app.pkg));
+                }
+            }
+            if (truth != null) {
+                suspendCandidates.removeIf(pkg -> truth.contains(pkg));
+            }
+            Set<String> suspendedTruth = SuspendSupport.suspendedAmong(suspendCandidates);
+            SuspendSupport.remember(this, suspendedTruth);
+            final List<App> okApps = new java.util.ArrayList<>();
+            final List<String> fails = new java.util.ArrayList<>();
+            for (App app : todo) {
+                String pkg = packagePart(app.pkg);
+                String key = instanceKey(pkg, app.userId);
+                PrivShell.Result r = results.get(key);
+                boolean ok;
+                if (app.userId != 0) {
+                    ok = isPmOk(r);
+                } else if (truth != null || dhizuku) {
+                    boolean dis = truth != null && truth.contains(pkg);
+                    ok = dis || suspendedTruth.contains(pkg);
+                } else {
+                    ok = isPmOk(r);
+                }
+                if (ok) {
+                    okApps.add(app);
+                } else {
+                    fails.add(app.label + "：" + (degraded.contains(pkg) && !dhizuku
+                            ? Ui.NO_FREEZE_CHANNEL : Ui.pmReason(r, true)));
+                }
+            }
+            if (!pausedKeys.isEmpty()) {
+                Set<String> next = SuspendSupport.cached(this);
+                for (String key : pausedKeys) {
+                    next.add(packagePart(key));
+                }
+                SuspendSupport.replace(this, next);
+            }
+            final Set<String> pausedFinal = new HashSet<>(pausedKeys);
+            final List<String> failsFinal = fails;
+            main.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                for (App app : okApps) {
+                    String pkg = packagePart(app.pkg);
+                    app.frozen = true;
+                    app.suspended = pausedFinal.contains(instanceKey(pkg, app.userId));
+                }
+                finishPickBatchOp("冻结", okApps.size(), todo.size(), failsFinal);
+            });
+        });
+    }
+
+    /** 选择应用页多选批量暂停：一律走 suspend 通道，冻结/停用的先恢复启用态再暂停。 */
+    private void pickBatchPause(final java.util.List<App> targets) {
+        if (!root) {
+            JinToast.show(this, "需要 root、Shizuku 或 Dhizuku 权限才能暂停");
+            requestPrivAfterFail();
+            return;
+        }
+        if (working) {
+            JinToast.show(this, "正在执行其他操作，请稍后再试");
+            return;
+        }
+        final java.util.List<App> todo = new java.util.ArrayList<>();
+        int whiteSkipped = 0;
+        for (App a : targets) {
+            if (a.hidden || a.suspended) {
+                continue;
+            }
+            if (isWhitelisted(a.pkg, a.userId)) {
+                whiteSkipped++;
+                continue;
+            }
+            todo.add(a);
+        }
+        if (todo.isEmpty()) {
+            JinToast.show(this, whiteSkipped > 0
+                    ? "选中项都在冻结白名单中，不会暂停"
+                    : "选中项都已经是暂停状态");
+            return;
+        }
+        working = true;
+        JinToast.show(this, "正在暂停 " + todo.size() + " 个应用…");
+        IO.execute(() -> {
+            final List<App> okApps = new java.util.ArrayList<>();
+            final List<String> fails = new java.util.ArrayList<>();
+            final Set<String> okUserPkgs = new HashSet<>();
+            for (App app : todo) {
+                String pkg = packagePart(app.pkg);
+                PrivShell.exec("pm enable --user " + app.userId + " " + pkg
+                        + " >/dev/null 2>&1", 15);
+                PrivShell.Result r = SuspendSupport.suspend(this, pkg, app.label, app.userId);
+                Boolean truth = SuspendSupport.suspendedOne(pkg, app.userId);
+                boolean ok = truth != null ? truth : (r != null && r.code == 0);
+                if (ok) {
+                    okApps.add(app);
+                    if (app.userId == 0) {
+                        com.jin.freeze.core.FreezeStyle.set(this,
+                                instanceKey(pkg, app.userId),
+                                com.jin.freeze.core.FreezeStyle.PAUSE);
+                        okUserPkgs.add(pkg);
+                    }
+                } else {
+                    fails.add(app.label + "：暂停失败");
+                }
+            }
+            if (!okUserPkgs.isEmpty()) {
+                Set<String> next = SuspendSupport.cached(this);
+                next.addAll(okUserPkgs);
+                SuspendSupport.replace(this, next);
+            }
+            final List<String> failsFinal = fails;
+            main.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                for (App app : okApps) {
+                    app.suspended = true;
+                    app.frozen = true;
+                }
+                finishPickBatchOp("暂停", okApps.size(), todo.size(), failsFinal);
+            });
+        });
+    }
+
+    /** 选择应用页多选批量解冻：隐藏项保持不动；失败项汇总展示。 */
+    private void pickBatchUnfreeze(final java.util.List<App> targets) {
+        if (!root) {
+            JinToast.show(this, "需要 root、Shizuku 或 Dhizuku 权限才能解冻");
+            requestPrivAfterFail();
+            return;
+        }
+        if (working) {
+            JinToast.show(this, "正在执行其他操作，请稍后再试");
+            return;
+        }
+        final java.util.List<App> todo = new java.util.ArrayList<>();
+        for (App a : targets) {
+            if (a.hidden || !a.frozen) {
+                continue;
+            }
+            todo.add(a);
+        }
+        if (todo.isEmpty()) {
+            JinToast.show(this, "选中项都不是冻结状态");
+            return;
+        }
+        working = true;
+        JinToast.show(this, "正在解冻 " + todo.size() + " 个应用…");
+        IO.execute(() -> {
+            final List<App> okApps = new java.util.ArrayList<>();
+            final List<String> fails = new java.util.ArrayList<>();
+            for (App app : todo) {
+                String pkg = packagePart(app.pkg);
+                PrivShell.Result r = execPm(pkg, app.userId, false);
+                boolean ok = applied(app, false, r);
+                if (ok) {
+                    okApps.add(app);
+                } else {
+                    fails.add(app.label + "：" + Ui.pmReason(r, false));
+                }
+            }
+            final List<String> failsFinal = fails;
+            main.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                for (App app : okApps) {
+                    app.frozen = false;
+                    app.suspended = false;
+                }
+                finishPickBatchOp("解冻", okApps.size(), todo.size(), failsFinal);
+            });
+        });
+    }
+
+    /** 选择应用页多选批量隐藏 / 取消隐藏；隐藏前未冻结的不把它变成冻结。 */
+    private void pickBatchHide(final java.util.List<App> targets, final boolean hide) {
+        if (working || uninstallBusy) {
+            JinToast.show(this, "正在执行其他操作，请稍后再试");
+            return;
+        }
+        if (hide && (!HideSupport.modeOn(this) || !HideSupport.available(this))) {
+            JinToast.show(this, "当前通道不支持隐藏应用");
+            return;
+        }
+        final java.util.List<App> todo = new java.util.ArrayList<>();
+        for (App a : targets) {
+            if (hide ? !a.hidden : a.hidden) {
+                todo.add(a);
+            }
+        }
+        if (todo.isEmpty()) {
+            JinToast.show(this, hide ? "选中项都已经是隐藏状态" : "选中项都不是隐藏状态");
+            return;
+        }
+        working = true;
+        JinToast.show(this, (hide ? "正在隐藏 " : "正在取消隐藏 ") + todo.size() + " 个应用…");
+        IO.execute(() -> {
+            final List<App> okApps = new java.util.ArrayList<>();
+            final List<String> fails = new java.util.ArrayList<>();
+            final List<String> enableTargets = new java.util.ArrayList<>();
+            for (App app : todo) {
+                String pkg = packagePart(app.pkg);
+                boolean wasFrozen = app.frozen && !app.hidden;
+                HideSupport.Result r = hide
+                        ? HideSupport.hide(this, pkg, app.userId)
+                        : HideSupport.unhide(this, pkg, app.userId);
+                if (r != null && r.ok) {
+                    okApps.add(app);
+                    if (hide && !wasFrozen && app.userId == 0) {
+                        enableTargets.add(pkg);
+                    }
+                } else {
+                    fails.add(app.label + "：" + (r == null ? "操作失败" : r.message));
+                }
+            }
+            if (!enableTargets.isEmpty()) {
+                // pm hide 的副作用窗口后恢复启用，保持「只隐藏、不冻结」
+                android.os.SystemClock.sleep(600);
+                for (String pkg : enableTargets) {
+                    PrivShell.exec("pm enable --user 0 " + pkg + " >/dev/null 2>&1", 10);
+                }
+            }
+            final List<String> failsFinal = fails;
+            main.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                for (App app : okApps) {
+                    if (hide) {
+                        app.hidden = true;
+                    } else {
+                        app.hidden = false;
+                        app.frozen = false;
+                        app.suspended = false;
+                    }
+                }
+                finishPickBatchOp(hide ? "隐藏" : "取消隐藏",
+                        okApps.size(), todo.size(), failsFinal);
+            });
+        });
+    }
+
+    /** 选择应用页多选「添加分组」：复用长按图标更改分组的弹窗，但保留原分组并追加。 */
+    private void pickBatchAddGroup(final java.util.List<App> apps) {
+        if (apps == null || apps.isEmpty()) {
+            return;
+        }
+        SharedPreferences fp = listPrefs();
+        java.util.List<String> ids = new java.util.ArrayList<>();
+        java.util.List<String> names = new java.util.ArrayList<>();
+        java.util.List<Boolean> visibles = new java.util.ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(fp.getString(com.jin.freeze.core.PrefKeys.TABS, ""));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) {
+                    continue;
+                }
+                String id = o.optString("id", "");
+                String name = o.optString("name", "");
+                if (!id.isEmpty() && !name.isEmpty() && !ids.contains(id)) {
+                    ids.add(id);
+                    names.add(name);
+                    visibles.add(o.optBoolean("visible", true));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (ids.isEmpty()) {
+            ids.add("user");
+            names.add("用户应用");
+            visibles.add(true);
+            ids.add("system");
+            names.add("系统应用");
+            visibles.add(true);
+        } else {
+            if (!ids.contains("user")) {
+                ids.add(0, "user");
+                names.add(0, "用户应用");
+                visibles.add(0, true);
+            }
+            if (!ids.contains("system")) {
+                int at = Math.min(1, ids.size());
+                ids.add(at, "system");
+                names.add(at, "系统应用");
+                visibles.add(at, true);
+            }
+        }
+        JSONObject appTabs;
+        try {
+            appTabs = new JSONObject(fp.getString(com.jin.freeze.core.PrefKeys.APP_TABS, "{}"));
+        } catch (Exception e) {
+            appTabs = new JSONObject();
+        }
+        java.util.List<MoveTabDialog.Tab> entries = new java.util.ArrayList<>();
+        for (int i = 0; i < ids.size(); i++) {
+            boolean allHave = !apps.isEmpty();
+            for (App a : apps) {
+                if (!readAppGroupSet(appTabs, a).contains(ids.get(i))) {
+                    allHave = false;
+                    break;
+                }
+            }
+            entries.add(new MoveTabDialog.Tab(ids.get(i), names.get(i), visibles.get(i), allHave));
+        }
+        App first = apps.get(0);
+        String title = apps.size() == 1 ? first.label : "已选 " + apps.size() + " 个应用";
+        Drawable icon = first.icon;
+        MoveTabDialog.show(this, title, icon, entries, "添加到分组", target -> {
+            if ("system".equals(target.id)) {
+                for (App a : apps) {
+                    if (!a.system) {
+                        JinToast.show(this, "用户应用禁止移入系统应用分组");
+                        return false;
+                    }
+                }
+            }
+            try {
+                SharedPreferences cur = listPrefs();
+                java.util.Set<String> pkgs = new java.util.HashSet<>(
+                        cur.getStringSet("pkgs", new java.util.HashSet<>()));
+                JSONObject o = new JSONObject(
+                        cur.getString(com.jin.freeze.core.PrefKeys.APP_TABS, "{}"));
+                int added = 0;
+                for (App a : apps) {
+                    String key = storageKey(a.pkg, a.userId);
+                    pkgs.add(key);
+                    java.util.LinkedHashSet<String> mine = readAppGroupSet(o, a);
+                    if (mine.add(target.id)) {
+                        added++;
+                    }
+                    JSONArray arr = new JSONArray();
+                    for (String id : mine) {
+                        arr.put(id);
+                    }
+                    o.put(key, arr);
+                }
+                cur.edit()
+                        .putStringSet("pkgs", pkgs)
+                        .putString(com.jin.freeze.core.PrefKeys.APP_TABS, o.toString())
+                        .apply();
+                loadFreezeListKeys();
+                com.jin.freeze.core.sync.FreezeSync.syncAsync(this);
+                selected.clear();
+                render(search == null ? "" : search.getText().toString().trim());
+                updateBatchBar();
+                refreshPickStrip();
+                JinToast.show(this, added > 0
+                        ? "已添加到「" + target.name + "」分组 " + added + " 个"
+                        : "选中项已全部在「" + target.name + "」分组");
+            } catch (Exception ignored) {
+            }
+            return true;
+        });
+    }
+
+    private java.util.LinkedHashSet<String> readAppGroupSet(JSONObject appTabs, App a) {
+        java.util.LinkedHashSet<String> mine = new java.util.LinkedHashSet<>();
+        String key = storageKey(a.pkg, a.userId);
+        try {
+            Object v = appTabs.opt(key);
+            if (v instanceof JSONArray) {
+                JSONArray arr = (JSONArray) v;
+                for (int i = 0; i < arr.length(); i++) {
+                    String id = arr.optString(i, "");
+                    if (!id.isEmpty()) {
+                        mine.add(id);
+                    }
+                }
+            } else if (v instanceof String && !((String) v).isEmpty()) {
+                mine.add((String) v);
+            }
+        } catch (Exception ignored) {
+        }
+        if (mine.isEmpty()) {
+            mine.add(a.system ? "system" : "user");
+        }
+        return mine;
+    }
+
+    private boolean pickAppIsSystem(App a) {
+        return a.system || UninstallManager.isSystemApp(this, packagePart(a.pkg));
+    }
+
+    private void pickBatchTempUninstall(final java.util.List<App> targets, final int skipped) {
+        if (working || uninstallBusy || targets.isEmpty()) {
+            return;
+        }
+        uninstallBusy = true;
+        java.util.List<Drawable> icons = new java.util.ArrayList<>();
+        for (App a : targets) {
+            icons.add(a.icon);
+        }
+        UninstallDialog.confirmBatch(this, icons,
+                "临时卸载", "已选 " + targets.size() + " 个应用",
+                "仅为当前用户临时移除，APK 与数据保留在手机；\n可在「设置-特殊功能-临时卸载恢复」恢复；",
+                "这是系统预装应用，移除可能导致异常，请谨慎操作。",
+                "临时卸载",
+                () -> executePickBatchUninstall(targets, skipped),
+                () -> uninstallBusy = false);
+    }
+
+    private void pickBatchPermanentUninstall(final java.util.List<App> targets, final int skipped) {
+        if (working || uninstallBusy || targets.isEmpty()) {
+            return;
+        }
+        uninstallBusy = true;
+        java.util.List<Drawable> icons = new java.util.ArrayList<>();
+        for (App a : targets) {
+            icons.add(a.icon);
+        }
+        UninstallDialog.confirmBatch(this, icons,
+                "永久卸载", "已选 " + targets.size() + " 个应用",
+                "将彻底删除 APK 与数据，卸载后无法恢复。",
+                null, "永久卸载",
+                () -> executePickBatchUninstall(targets, skipped),
+                () -> uninstallBusy = false);
+    }
+
+    /** 系统/用户混合选择：合并为单个「永久/临时卸载」入口，各走对应卸载通道。 */
+    private void pickBatchMixedUninstall(final java.util.List<App> targets, final int skipped) {
+        if (working || uninstallBusy || targets.isEmpty()) {
+            return;
+        }
+        boolean hasSystem = false;
+        boolean hasUser = false;
+        for (App a : targets) {
+            if (pickAppIsSystem(a)) {
+                hasSystem = true;
+            } else {
+                hasUser = true;
+            }
+        }
+        if (!hasSystem || !hasUser) {
+            return;
+        }
+        uninstallBusy = true;
+        java.util.List<Drawable> permanentIcons = new java.util.ArrayList<>();
+        java.util.List<Drawable> tempIcons = new java.util.ArrayList<>();
+        for (App a : targets) {
+            if (pickAppIsSystem(a)) {
+                tempIcons.add(a.icon);
+            } else {
+                permanentIcons.add(a.icon);
+            }
+        }
+        UninstallDialog.confirmBatchGrouped(this, permanentIcons, tempIcons,
+                "永久/临时卸载", "已选 " + targets.size() + " 个应用",
+                "",
+                "系统预装应用移除可能导致异常，请谨慎操作。",
+                "卸载",
+                () -> executePickBatchUninstall(targets, skipped),
+                () -> uninstallBusy = false);
+    }
+
+    private void executePickBatchUninstall(final java.util.List<App> targets, final int skipped) {
+        boolean hasSystem = false;
+        boolean hasUser = false;
+        for (App a : targets) {
+            if (pickAppIsSystem(a)) {
+                hasSystem = true;
+            } else {
+                hasUser = true;
+            }
+        }
+        final boolean mixed = hasSystem && hasUser;
+        final String action = mixed ? "卸载" : (hasSystem ? "临时卸载" : "永久卸载");
+        working = true;
+        uninstallBusy = true;
+        IO.execute(() -> {
+            PrivShell.Mode mode = PrivShell.mode();
+            final boolean shell = mode == PrivShell.Mode.ROOT || mode == PrivShell.Mode.SHIZUKU;
+            if (!shell) {
+                main.post(() -> {
+                    working = false;
+                    uninstallBusy = false;
+                    if (!isFinishing() && !isDestroyed()) {
+                        UninstallDialog.message(this, "批量" + action,
+                                "共 " + targets.size() + " 个应用", action,
+                                "需要 Root 或 Shizuku 通道才能静默批量卸载。", null);
+                    }
+                });
+                return;
+            }
+            final java.util.List<App> okSystem = new java.util.ArrayList<>();
+            final java.util.List<App> okUser = new java.util.ArrayList<>();
+            final java.util.List<String> fails = new java.util.ArrayList<>();
+            for (App a : targets) {
+                String pkg = packagePart(a.pkg);
+                boolean isSystem = pickAppIsSystem(a);
+                if (a.hidden) {
+                    HideSupport.Result hr = HideSupport.unhide(AppFreezeActivity.this, pkg, 0);
+                    if (hr == null || !hr.ok) {
+                        fails.add(a.label + "：取消隐藏失败");
+                        continue;
+                    }
+                }
+                if (a.frozen || a.hidden || a.suspended) {
+                    PrivShell.Result ur = execPm(pkg, 0, false);
+                    if (!applied(pkg, false, ur)) {
+                        fails.add(a.label + "：解冻失败");
+                        continue;
+                    }
+                }
+                UninstallManager.Result r = isSystem
+                        ? UninstallManager.tempUninstall(AppFreezeActivity.this, pkg)
+                        : UninstallManager.permanentUninstall(AppFreezeActivity.this, pkg);
+                if (r.ok) {
+                    if (isSystem) {
+                        okSystem.add(a);
+                    } else {
+                        okUser.add(a);
+                    }
+                } else {
+                    fails.add(a.label + "：" + r.message);
+                }
+            }
+            main.post(() -> {
+                working = false;
+                uninstallBusy = false;
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                for (App a : okSystem) {
+                    cleanupAfterUninstall(packagePart(a.pkg), a.label);
+                }
+                for (App a : okUser) {
+                    cleanupAfterUninstall(packagePart(a.pkg), a.label);
+                }
+                String msg;
+                if (!okSystem.isEmpty() && !okUser.isEmpty()) {
+                    msg = "已临时卸载 " + okSystem.size() + " 个，永久卸载 " + okUser.size() + " 个";
+                } else if (!okSystem.isEmpty()) {
+                    msg = "已临时卸载 " + okSystem.size() + " 个应用";
+                } else if (!okUser.isEmpty()) {
+                    msg = "已永久卸载 " + okUser.size() + " 个应用";
+                } else {
+                    msg = "没有卸载任何应用";
+                }
+                if (skipped > 0) {
+                    msg += "，跳过 " + skipped + " 个";
+                }
+                if (!fails.isEmpty()) {
+                    msg += "，失败 " + fails.size() + " 个";
+                }
+                JinToast.show(AppFreezeActivity.this, msg);
+                if (!fails.isEmpty()) {
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < fails.size(); i++) {
+                        if (i > 0) sb.append('\n');
+                        sb.append(fails.get(i));
+                    }
+                    UninstallDialog.message(this, "批量" + action,
+                            "共 " + targets.size() + " 个应用", action + "失败",
+                            sb.toString(), null);
+                }
+            });
+        });
+    }
+
+    private void startUninstallFlow(final App a) {
+        if (uninstallBusy || a == null || a.userId != 0) {
+            return;
+        }
+        final String pkg = packagePart(a.pkg);
+        if (pkg.isEmpty() || "com.jin.freeze".equals(pkg) || pkg.indexOf('@') >= 0
+                || !pkg.matches("[A-Za-z0-9_.]+")) {
+            JinToast.show(this, "无效的应用包名");
+            return;
+        }
+        if (working) {
+            JinToast.show(this, "正在处理其他操作，请稍候");
+            return;
+        }
+        uninstallBusy = true;
+        final boolean systemApp = a.system || UninstallManager.isSystemApp(this, pkg);
+        // 用户应用永久卸载统一走系统卸载通道：系统处理数据、分包与保护项
+        if (!systemApp) {
+            launchSystemUninstall(a);
+            return;
+        }
+        IO.execute(() -> {
+            PrivShell.Mode m = PrivShell.mode();
+            final boolean shell = m == PrivShell.Mode.ROOT || m == PrivShell.Mode.SHIZUKU;
+            final boolean dhOnly = !shell && DhizukuGate.only(AppFreezeActivity.this);
+            main.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    uninstallBusy = false;
+                    return;
+                }
+                if (shell) {
+                    showUninstallFirst(a, systemApp);
+                } else if (dhOnly) {
+                    uninstallBusy = false;
+                    if (systemApp) {
+                        JinToast.show(this, "当前只有 Dhizuku 通道，不能临时卸载或恢复系统预装应用");
+                    } else {
+                        uninstallBusy = true;
+                        launchSystemUninstall(a);
+                    }
+                } else {
+                    uninstallBusy = false;
+                    JinToast.show(this, "需要 Root、Shizuku 或已授权 Dhizuku");
+                }
+            });
+        });
+    }
+
+    private void showUninstallFirst(final App a, final boolean systemApp) {
+        if (isFinishing() || isDestroyed()) {
+            uninstallBusy = false;
+            return;
+        }
+        final String pkg = packagePart(a.pkg);
+        if (systemApp) {
+            UninstallDialog.confirm(this, pkg, a.label, "临时卸载",
+                    "仅为当前用户临时移除，APK 与数据保留在手机；\n可在「设置-特殊功能-临时卸载恢复」恢复；",
+                    "这是系统预装应用，移除可能导致异常，请谨慎操作。",
+                    "临时卸载",
+                    () -> executeUninstall(a, true),
+                    () -> uninstallBusy = false);
+        } else {
+            UninstallDialog.confirm(this, pkg, a.label, "永久卸载",
+                    "将彻底删除 APK 与数据，卸载后无法恢复。",
+                    null, "永久卸载",
+                    () -> executeUninstall(a, false),
+                    () -> uninstallBusy = false);
+        }
+    }
+
+    private void executeUninstall(final App a, final boolean systemApp) {
+        final String pkg = packagePart(a.pkg);
+        final String label = a.label;
+        IO.execute(() -> {
+            // 先解冻 / 取消隐藏：不能跳过造成卸载失败后仍留本地冻结引用
+            if (a.hidden) {
+                HideSupport.Result hr = HideSupport.unhide(AppFreezeActivity.this, pkg, 0);
+                if (hr == null || !hr.ok) {
+                    final String m = hr == null || hr.message == null ? "" : hr.message.trim();
+                    main.post(() -> {
+                        uninstallBusy = false;
+                        if (!isFinishing() && !isDestroyed()) {
+                            showUninstallError(pkg, label, "临时卸载失败", "取消隐藏失败：" + m);
+                        }
+                    });
+                    return;
+                }
+            }
+            if (a.frozen || a.hidden || a.suspended) {
+                PrivShell.Result ur = execPm(pkg, 0, false);
+                if (!applied(pkg, false, ur)) {
+                    final String out = ur == null || ur.out == null ? "" : ur.out.trim();
+                    main.post(() -> {
+                        uninstallBusy = false;
+                        if (!isFinishing() && !isDestroyed()) {
+                            showUninstallError(pkg, label,
+                                    systemApp ? "临时卸载失败" : "永久卸载失败",
+                                    "解冻失败：" + out);
+                        }
+                    });
+                    return;
+                }
+            }
+            UninstallManager.Result r = systemApp
+                    ? UninstallManager.tempUninstall(AppFreezeActivity.this, pkg)
+                    : UninstallManager.permanentUninstall(AppFreezeActivity.this, pkg);
+            main.post(() -> {
+                uninstallBusy = false;
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (r.ok) {
+                    cleanupAfterUninstall(pkg, label);
+                    JinToast.show(AppFreezeActivity.this,
+                            (systemApp ? "已临时卸载「" : "已永久卸载「") + label + "」");
+                } else {
+                    showUninstallError(pkg, label,
+                            systemApp ? "临时卸载失败" : "永久卸载失败", r.message);
+                }
+            });
+        });
+    }
+
+    private void showUninstallError(String pkg, String label, String title, String msg) {
+        String m = msg == null ? "" : msg.trim();
+        if (m.length() > 200) {
+            m = m.substring(0, 200) + "…";
+        }
+        UninstallDialog.message(this, pkg, label, title, m.isEmpty() ? "操作失败" : m, null);
+    }
+
+    /** 系统卸载框（用户应用永久卸载，或仅 Dhizuku 通道下可用的非系统应用）。 */
+    private void launchSystemUninstall(App a) {
+        final String pkg = packagePart(a.pkg);
+        try {
+            Intent i = UninstallManager.systemUninstallIntent(pkg);
+            pendingUninstallPkg = pkg;
+            pendingUninstallLabel = a.label;
+            startActivity(i);
+            uninstallBusy = false;
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            pendingUninstallPkg = null;
+            pendingUninstallLabel = null;
+            uninstallBusy = false;
+            UninstallDialog.message(this, pkg, a.label, "无法打开系统卸载界面",
+                    e.getClass().getSimpleName() + (e.getMessage() == null ? "" : "：" + e.getMessage()),
+                    null);
+        }
+    }
+
+    /** 系统卸载框返回：复核当前用户是否已确实卸载，再清凚端引用并刷新选择应用底表。 */
+    private void checkPendingUninstall() {
+        final String pkg = pendingUninstallPkg;
+        final String label = pendingUninstallLabel;
+        if (pkg == null) {
+            return;
+        }
+        pendingUninstallPkg = null;
+        pendingUninstallLabel = null;
+        IO.execute(() -> {
+            final boolean installed = UninstallManager.isInstalledForCurrentUser(this, pkg);
+            if (installed) {
+                return;
+            }
+            main.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                cleanupAfterUninstall(pkg, label);
+                JinToast.show(this, "已永久卸载「"
+                        + (label == null || label.isEmpty() ? pkg : label) + "」");
+            });
+        });
+    }
+
+    /** 卸载成功后清凚端本地引用并刷新页面：名单、分组、顺序、自定义名、暂停记录。 */
+    private void cleanupAfterUninstall(String pkg, String label) {
+        SharedPreferences fp = listPrefs();
+        SharedPreferences.Editor ed = fp.edit();
+        Set<String> cur = new HashSet<>(fp.getStringSet("pkgs", new HashSet<>()));
+        cur.remove(pkg);
+        ed.putStringSet("pkgs", cur);
+        String raw = fp.getString(com.jin.freeze.core.PrefKeys.ORDER, "");
+        if (!raw.isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            for (String line : raw.split("\n")) {
+                String p = line.trim();
+                if (p.isEmpty() || sameInstance(p, pkg, 0)) {
+                    continue;
+                }
+                if (sb.length() > 0) {
+                    sb.append('\n');
+                }
+                sb.append(p);
+            }
+            ed.putString(com.jin.freeze.core.PrefKeys.ORDER, sb.toString());
+        }
+        try {
+            JSONObject o = new JSONObject(fp.getString(com.jin.freeze.core.PrefKeys.APP_TABS, "{}"));
+            if (o.has(pkg)) {
+                o.remove(pkg);
+                ed.putString(com.jin.freeze.core.PrefKeys.APP_TABS, o.toString());
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            JSONObject o = new JSONObject(fp.getString("app_names", "{}"));
+            if (o.has(pkg)) {
+                o.remove(pkg);
+                ed.putString("app_names", o.toString());
+            }
+        } catch (Exception ignored) {
+        }
+        Set<String> white = new HashSet<>(fp.getStringSet("freeze_whitelist", new HashSet<>()));
+        if (white.remove(pkg)) {
+            ed.putStringSet("freeze_whitelist", white);
+        }
+        ed.apply();
+        SuspendSupport.forget(this, pkg);
+        selected.remove(instanceKey(pkg, 0));
+        for (int i = all.size() - 1; i >= 0; i--) {
+            App x = all.get(i);
+            if (x != null && x.userId == 0 && pkg.equals(packagePart(x.pkg))) {
+                all.remove(i);
+            }
+        }
+        loadFreezeListKeys();
+        FreezeSync.syncAsync(this);
+        // 立即剔除并写回快照；同时作废旧的后台扫描，避免旧结果把刚卸载的应用加回来
+        cacheAppsAsync(new ArrayList<>(all));
+        render(search == null ? "" : search.getText().toString().trim());
+        loading = false;
+        loadGeneration++;
+        loadApps();
     }
 
     private SharedPreferences listPrefs() {
@@ -2423,46 +3715,10 @@ public class AppFreezeActivity extends BaseActivity {
         }
         ed.apply();
         loadFreezeListKeys();
-        SwipeFreeze.syncAsync(this);
+        FreezeSync.syncAsync(this);
         JinToast.show(this, "已从列表移除");
     }
 
-    private void removeFromList(App a) {
-        SharedPreferences fp = listPrefs();
-        Set<String> cur = new HashSet<>(fp.getStringSet("pkgs", new HashSet<>()));
-        cur.remove(storageKey(a.pkg, a.userId));
-        SharedPreferences.Editor ed = fp.edit().putStringSet("pkgs", cur);
-        String raw = fp.getString(com.jin.freeze.core.PrefKeys.ORDER, "");
-        if (!raw.isEmpty()) {
-            StringBuilder sb = new StringBuilder();
-            for (String line : raw.split("\n")) {
-                String p = line.trim();
-                if (p.isEmpty() || sameInstance(p, a.pkg, a.userId)) {
-                    continue;
-                }
-                if (sb.length() > 0) {
-                    sb.append('\n');
-                }
-                sb.append(p);
-            }
-            ed.putString(com.jin.freeze.core.PrefKeys.ORDER, sb.toString());
-        }
-        try {
-            JSONObject o = new JSONObject(fp.getString(com.jin.freeze.core.PrefKeys.APP_TABS, "{}"));
-            String listKey = storageKey(a.pkg, a.userId);
-            if (o.has(listKey)) {
-                o.remove(listKey);
-                ed.putString(com.jin.freeze.core.PrefKeys.APP_TABS, o.toString());
-            }
-        } catch (Exception ignored) {
-        }
-        ed.apply();
-        if (!a.frozen) {
-            JinToast.show(this, "已移出名单");
-            return;
-        }
-        doPickUnfreeze(a, cells.get(instanceKey(a.pkg, a.userId)));
-    }
 
     /** 更改分组页：读取冻结列表的分组配置，写回 app_tabs，与列表页共用同一份数据。 */
     private void moveToTab(App a) {
@@ -2549,7 +3805,7 @@ public class AppFreezeActivity extends BaseActivity {
                 arr.put(target.id);
                 o.put(key, arr);
                 fp.edit().putString(com.jin.freeze.core.PrefKeys.APP_TABS, o.toString()).apply();
-                com.jin.freeze.core.SwipeFreeze.syncAsync(this);
+                com.jin.freeze.core.sync.FreezeSync.syncAsync(this);
                 JinToast.show(this, "已移动到「" + target.name + "」");
             } catch (Exception ignored) {
             }
@@ -2734,8 +3990,61 @@ public class AppFreezeActivity extends BaseActivity {
             // 名称过长时省略，避免撑出格子
             applyCellNameWidth(cell);
         }
+        if (cell.riskBadge != null) {
+            if (pickMode && a.system && SystemAppRisk.isLoaded()) {
+                styleRiskBadge(cell.riskBadge, SystemAppRisk.levelOf(this, a.pkg));
+                cell.riskBadge.setVisibility(View.VISIBLE);
+            } else {
+                cell.riskBadge.setVisibility(View.GONE);
+            }
+        }
         boolean sel = (batchMode || pickMode) && selected.contains(instanceKey(a.pkg, a.userId));
         cell.root.setBackground(appCardBg(sel));
+    }
+
+    /** 参考截图样式的圆角胶囊：纯色底 + 两字风险档，紧凑无前置图标。 */
+    private void styleRiskBadge(TextView badge, int level) {
+        Object old = badge.getTag();
+        if (old instanceof Integer && (Integer) old == level) {
+            return;
+        }
+        badge.setTag(level);
+        int bgColor;
+        int fgColor = 0xFFFFFFFF;
+        switch (level) {
+            case SystemAppRisk.SAFE:
+                bgColor = 0xFF2E9E5B;
+                break;
+            case SystemAppRisk.MINOR:
+                bgColor = 0xFFF2C94C;
+                fgColor = 0xFF4A3A00;
+                break;
+            case SystemAppRisk.CAUTION:
+                bgColor = 0xFF4FA9E8;
+                break;
+            case SystemAppRisk.DANGER:
+                bgColor = 0xFFE5484D;
+                break;
+            default:
+                bgColor = 0xFF8C8C8C;
+                break;
+        }
+        badge.setText(SystemAppRisk.label(level));
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
+        badge.setTextColor(fgColor);
+        badge.setIncludeFontPadding(false);
+        badge.setGravity(Gravity.CENTER_VERTICAL);
+        badge.setSingleLine(true);
+        badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setShape(GradientDrawable.RECTANGLE);
+        pill.setColor(bgColor);
+        pill.setCornerRadius(Ui.dp(this, 99));
+        badge.setBackground(pill);
+        int padH = Ui.dp(this, 6);
+        int padV = Ui.dp(this, 2);
+        badge.setPadding(padH, padV, padH, padV);
+        badge.setCompoundDrawables(null, null, null, null);
     }
 
     /** 添加页内解冻：成功后恢复彩色并给出「已解冻」，失败展示 pm 真实输出。 */
@@ -2826,6 +4135,10 @@ public class AppFreezeActivity extends BaseActivity {
         selected.clear();
         batchBtn.setText(on ? "完成" : "批量");
         batchBar.setVisibility(on ? View.VISIBLE : View.GONE);
+        rebindAllCells();
+    }
+
+    private void rebindAllCells() {
         for (App a : all) {
             Cell cell = cells.get(instanceKey(a.pkg, a.userId));
             if (cell != null) {
@@ -2840,7 +4153,68 @@ public class AppFreezeActivity extends BaseActivity {
         if (!pickMode || displayed.isEmpty()) {
             return;
         }
-        if (selected.isEmpty()) {
+        int caution = 0;
+        int danger = 0;
+        int unknown = 0;
+        List<String> sample = new ArrayList<>();
+        int riskyTotal = 0;
+        for (App a : displayed) {
+            String key = instanceKey(a.pkg, a.userId);
+            if (!selected.isEmpty() && selected.contains(key)) {
+                continue;
+            }
+            if (!a.system) {
+                continue;
+            }
+            int risk = SystemAppRisk.isLoaded()
+                    ? SystemAppRisk.levelOf(this, a.pkg) : SystemAppRisk.UNKNOWN;
+            if (!SystemAppRisk.needsConfirm(risk)) {
+                continue;
+            }
+            if (risk == SystemAppRisk.CAUTION) {
+                caution++;
+            } else if (risk == SystemAppRisk.DANGER) {
+                danger++;
+            } else {
+                unknown++;
+            }
+            riskyTotal++;
+            if (sample.size() < 4) {
+                sample.add(a.label + "（" + SystemAppRisk.label(risk) + "）");
+            }
+        }
+        if (riskyTotal > 0) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("本次将选择 ").append(riskyTotal).append(" 个风险应用：\n");
+            if (caution > 0) {
+                sb.append("· 谨慎 ").append(caution)
+                        .append(" 个：压制后可能影响常用或重要功能\n");
+            }
+            if (danger > 0) {
+                sb.append("· 危险 ").append(danger)
+                        .append(" 个：压制后可能破坏系统关键部分，存在卡开机风险\n");
+            }
+            if (unknown > 0) {
+                sb.append("· 未知 ").append(unknown)
+                        .append(" 个：暂无风险数据，不代表可以安全压制\n");
+            }
+            sb.append("包含：").append(android.text.TextUtils.join("、", sample));
+            if (riskyTotal > sample.size()) {
+                sb.append(" 等");
+            }
+            sb.append("\n\n是否继续选择？");
+            showRiskConfirmDialog("确认选择风险应用", sb.toString(), this::performTogglePickAll);
+            return;
+        }
+        performTogglePickAll();
+    }
+
+    private void performTogglePickAll() {
+        String label = pickAllDisplayedLabel();
+        if ("取消全选".equals(label)) {
+            // 全部取消时清空全部已选，包含切换分组/筛选前已选中的其他应用
+            selected.clear();
+        } else if ("全选".equals(label)) {
             for (App a : displayed) {
                 selected.add(instanceKey(a.pkg, a.userId));
             }
@@ -2862,22 +4236,40 @@ public class AppFreezeActivity extends BaseActivity {
         refreshPickStrip();
     }
 
+    private String pickAllDisplayedLabel() {
+        if (!pickMode || displayed.isEmpty()) {
+            return "全选";
+        }
+        int count = 0;
+        for (App a : displayed) {
+            if (selected.contains(instanceKey(a.pkg, a.userId))) {
+                count++;
+            }
+        }
+        if (count == 0) {
+            return "全选";
+        }
+        if (count == displayed.size()) {
+            return "取消全选";
+        }
+        return "反选";
+    }
+
     private void updateBatchBar() {
         if (pickMode) {
-            // 勾选到应用后：右上角显示打勾的「确定」；列表/宫格标识固定在状态分段行，
-            // 不再随勾选隐藏
+            // 勾选到应用后：右上角全选/反选/取消全选原地切换，底部右侧出现「完成（已选 N）」
             boolean has = !selected.isEmpty();
+            applyPickHintVisibility();
             boolean showPickAll = loaded && !displayed.isEmpty();
             if (pickAllBtn != null) {
-                pickAllBtn.setVisibility(showPickAll && !has
-                        ? View.VISIBLE : View.GONE);
+                pickAllBtn.setVisibility(showPickAll ? View.VISIBLE : View.GONE);
+                pickAllBtn.setText(pickAllDisplayedLabel());
             }
-            if (pickInvertBtn != null) {
-                pickInvertBtn.setVisibility(showPickAll && has
-                        ? View.VISIBLE : View.GONE);
+            if (pickFinishBar != null) {
+                pickFinishBar.setVisibility(has ? View.VISIBLE : View.GONE);
             }
-            if (pickDoneBtn != null) {
-                pickDoneBtn.setVisibility(has ? View.VISIBLE : View.GONE);
+            if (pickFinishBtn != null) {
+                pickFinishBtn.setText("添加(" + selected.size() + ")");
             }
             refreshPickStrip();
             return;
@@ -2898,6 +4290,9 @@ public class AppFreezeActivity extends BaseActivity {
             return;
         }
         pickStrip.removeAllViews();
+        if (pickStripHost != null) {
+            pickStripHost.setVisibility(View.GONE);
+        }
         if (!pickMode) {
             pickStrip.setVisibility(View.GONE);
             return;
@@ -2926,9 +4321,26 @@ public class AppFreezeActivity extends BaseActivity {
         }
         int avail = Math.max(1, hostW - padStart - padEnd);
         int perRow = Math.max(1, (avail + gap) / (sz + gap));
+        // 右上角「添加(N)」胶囊占位：第一行小图标避开该区域，第二行起恢复整行宽度
+        int capsuleReserve = 0;
+        if (pickFinishBtn != null) {
+            pickFinishBtn.setText("添加(" + picked.size() + ")");
+            int spec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+            pickFinishBtn.measure(spec, spec);
+            capsuleReserve = pickFinishBtn.getMeasuredWidth() + Ui.dp(this, 12);
+        }
+        int firstAvail = Math.max(1, avail - capsuleReserve);
+        int firstPerRow = Math.max(1, (firstAvail + gap) / (sz + gap));
         // 满行用等宽弹簧撑开：第一个贴左边缘、最后一个贴右边缘，与下方大图标两侧对齐
         int fullGap = perRow > 1 ? Math.max(gap, (avail - perRow * sz) / (perRow - 1)) : gap;
-        for (int i = 0; i < picked.size(); i += perRow) {
+        int firstGap = firstPerRow > 1
+                ? Math.max(gap, (firstAvail - firstPerRow * sz) / (firstPerRow - 1)) : gap;
+        int idx = 0;
+        boolean firstRow = true;
+        while (idx < picked.size()) {
+            int cap = firstRow ? firstPerRow : perRow;
+            int end = Math.min(idx + cap, picked.size());
+            boolean full = end - idx == cap;
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -2937,14 +4349,11 @@ public class AppFreezeActivity extends BaseActivity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rlp.bottomMargin = Ui.dp(this, 6);
             row.setLayoutParams(rlp);
-            int end = Math.min(i + perRow, picked.size());
-            boolean full = end - i == perRow;
-            for (int k = i; k < end; k++) {
+            int rowGap = full ? (firstRow ? firstGap : fullGap) : gap;
+            for (int k = idx; k < end; k++) {
                 App a = picked.get(k);
-                if (k > i) {
-                    if (full) {
-                        row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-                    }
+                if (k > idx && full && !firstRow) {
+                    row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
                 }
                 ImageView iv = new ImageView(this);
                 iv.setImageDrawable(a.icon != null ? a.icon
@@ -2961,12 +4370,17 @@ public class AppFreezeActivity extends BaseActivity {
                     iv.setAlpha(1f);
                 }
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
-                if (!full && k < end - 1) {
-                    lp.rightMargin = fullGap;
+                if (k < end - 1) {
+                    lp.rightMargin = rowGap;
                 }
                 row.addView(iv, lp);
             }
             pickStrip.addView(row);
+            idx = end;
+            firstRow = false;
+        }
+        if (pickStripHost != null) {
+            pickStripHost.setVisibility(View.VISIBLE);
         }
         pickStrip.setVisibility(View.VISIBLE);
     }
@@ -3223,7 +4637,7 @@ public class AppFreezeActivity extends BaseActivity {
             if (freeze) {
                 SuspendSupport.remember(this, suspendedTruth);
                 // 本轮写入的冻结方式偏好同步给 Xposed 层
-                com.jin.freeze.core.SwipeFreeze.syncAsync(this);
+                com.jin.freeze.core.sync.FreezeSync.syncAsync(this);
             } else {
                 Set<String> next = SuspendSupport.cached(this);
                 next.removeAll(suspendCandidates);
@@ -3285,10 +4699,6 @@ public class AppFreezeActivity extends BaseActivity {
         });
     }
 
-    /** 执行 pm，返回完整结果（含退出码与是否超时），成败不在这里判。 */
-    private PrivShell.Result execPm(String pkg, boolean freeze) {
-        return execPm(pkg, 0, freeze);
-    }
 
     private PrivShell.Result execPm(String pkg, int userId, boolean freeze) {
         // Dhizuku-only 没有 shell：解冻走取消暂停通道（冻结走 runToggle/runBatch 的降级暂停）
@@ -3299,7 +4709,7 @@ public class AppFreezeActivity extends BaseActivity {
                 ? "pm disable-user --user " + userId + " " + pkg
                 : "pm unsuspend --user " + userId + " " + pkg
                 + "; pm enable --user " + userId + " " + pkg;
-        PrivShell.Result r = PrivShell.exec(cmd, 30);
+        PrivShell.Result r = RootFreeze.execPm(this, pkg, userId, freeze, cmd, 30).result;
         // pm 只能撤销 pm 自己建的暂停：凚的 root 通道/锁屏/划卡建的是 suspender=com.android.shell，
         // 遇到这种暂停 pm 会打印 true 却不生效，这里按候选 suspender 用 CLI 再撤一次
         if (!freeze && userId == 0 && r.out != null
@@ -3397,10 +4807,6 @@ public class AppFreezeActivity extends BaseActivity {
         return true;
     }
 
-    /** 降级执行 pm suspend 后确认暂停确实生效：优先 dumpsys 真值，读不到才看命令结果。 */
-    private boolean suspendApplied(String pkg, PrivShell.Result r) {
-        return suspendApplied(pkg, 0, r);
-    }
 
     private boolean suspendApplied(String pkg, int userId, PrivShell.Result r) {
         if (Boolean.TRUE.equals(SuspendSupport.suspendedOne(pkg, userId))) {
@@ -3488,4 +4894,3 @@ public class AppFreezeActivity extends BaseActivity {
         return null;
     }
 }
-

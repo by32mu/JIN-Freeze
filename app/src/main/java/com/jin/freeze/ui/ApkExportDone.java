@@ -155,19 +155,26 @@ final class ApkExportDone {
 
     /** 系统分享：FileProvider 把 file:// 换成 content:// 并临时授权读取。 */
     private static void share(Activity act, String path) {
+        shareFile(act, path, "application/vnd.android.package-archive",
+                "分享安装包", "安装包已被移走，分享不了");
+    }
+
+    /** 通用文件分享：供提取安装包、诊断包等收尾弹窗复用同一套 FileProvider 分享路径。 */
+    static void shareFile(Activity act, String path, String mime, String chooserTitle,
+                          String missingMessage) {
         try {
             File f = new File(path);
             if (!f.exists()) {
-                JinToast.show(act, "安装包已被移走，分享不了");
+                JinToast.show(act, missingMessage);
                 return;
             }
             Uri uri = FileProvider.getUriForFile(
                     act, act.getPackageName() + ".fileprovider", f);
             Intent i = new Intent(Intent.ACTION_SEND);
-            i.setType("application/vnd.android.package-archive");
+            i.setType(mime);
             i.putExtra(Intent.EXTRA_STREAM, uri);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            act.startActivity(Intent.createChooser(i, "分享安装包"));
+            act.startActivity(Intent.createChooser(i, chooserTitle));
         } catch (Throwable t) {
             JinToast.show(act, "分享失败：" + t.getMessage());
         }

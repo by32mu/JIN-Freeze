@@ -40,14 +40,7 @@ public final class ShortcutStore {
         /** 目标用户：0=主用户，999 等=双开/分身。 */
         public final int user;
 
-        public Rec(String id, String key, String name, String pkg, String cls, long createdAt) {
-            this(id, key, name, pkg, cls, createdAt, "", 0);
-        }
 
-        public Rec(String id, String key, String name, String pkg, String cls,
-                   long createdAt, String iconPath) {
-            this(id, key, name, pkg, cls, createdAt, iconPath, 0);
-        }
 
         public Rec(String id, String key, String name, String pkg, String cls,
                    long createdAt, String iconPath, int user) {
@@ -96,10 +89,6 @@ public final class ShortcutStore {
         return out;
     }
 
-    /** 这个页面是不是已经建过快捷方式（用于列表行显示「已创建」）。 */
-    public static Rec find(Context c, String pkg, String cls) {
-        return find(c, pkg, cls, 0);
-    }
 
     /** 指定用户下的页面记录（主应用与双开的同一页面分开登记）。 */
     public static Rec find(Context c, String pkg, String cls, int userId) {

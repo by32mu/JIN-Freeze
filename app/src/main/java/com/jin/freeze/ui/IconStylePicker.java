@@ -41,14 +41,6 @@ public final class IconStylePicker {
     private IconStylePicker() {
     }
 
-    public static String nameOf(int style) {
-        for (int i = 0; i < VALUES.length; i++) {
-            if (VALUES[i] == style) {
-                return NAMES[i];
-            }
-        }
-        return NAMES[0];
-    }
 
     /** 弹出与主列表同款的图标样式选择框。 */
     public static AlertDialog show(Activity activity, CharSequence title,

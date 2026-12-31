@@ -1,26 +1,42 @@
 package com.jin.freeze.ui;
 
 import android.content.ComponentName;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ComponentInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
+import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import com.jin.freeze.R;
+import com.jin.freeze.core.ComponentAdvice;
+import com.jin.freeze.core.ComponentAdviceEngine;
+import com.jin.freeze.core.ComponentDescriptionStore;
 import com.jin.freeze.core.PrivShell;
+import com.jin.freeze.core.SdkInfo;
+import com.jin.freeze.core.SdkRuleUpdater;
+import com.jin.freeze.core.SdkScanEngine;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 长按图标 → 应用管理 →「组件」。
@@ -54,10 +70,14 @@ public class ComponentListActivity extends JinPanelActivity {
     private static final class Comp {
         String full;
         String shortName;
+        /** 所属分组：0活动 / 1服务 / 2广播接收器 / 3内容提供者。 */
+        int group;
         /** 清单里声明的 enabled（没有运行期覆盖时用它）。 */
         boolean declared;
         /** 当前实际是否启用（清单状态 + 运行期 enabled 设置）。 */
         boolean enabled;
+        /** 离线建议；未命中为 null，界面不额外加说明行。 */
+        ComponentAdvice advice;
     }
 
     private String pkg = "";
@@ -90,6 +110,30 @@ public class ComponentListActivity extends JinPanelActivity {
     /** 搜索防抖：每敲一个字都全量重建太贵，攒 120ms 再画一次。 */
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable renderTask = this::render;
+
+    /** SDK 分组插在服务（1）和广播接收器（2）之间，展开/收起与四类组件一致。 */
+    private final List<SdkInfo> sdks = new ArrayList<>();
+    private SdkScanEngine.Result sdkResult;
+    private boolean sdkLoaded;
+    private boolean sdkExpanded;
+    private boolean sdkBuilt;
+    private LinearLayout sdkBody;
+    private TextView sdkArrow;
+    private List<SdkInfo> sdkHits = new ArrayList<>();
+    /** 已展开子项的 SDK id，重画列表后保持展开状态。 */
+    private final Set<String> sdkRowExpanded = new HashSet<>();
+    private boolean sdkToggling;
+    private volatile boolean destroyed;
+
+    /** 顶部「下载全部应用规则」按钮、检查规则入口、进度条与状态。 */
+    private TextView checkBtn;
+    private TextView syncBtn;
+    private TextView syncStatus;
+    private ProgressBar syncProgress;
+    private boolean syncing;
+    private boolean checking;
+    /** 同步后的完整组件描述（活动/服务/广播/提供者/SDK 子项共用），按类名索引。 */
+    private final Map<String, ComponentDescriptionStore.Entry> fullDescriptions = new HashMap<>();
 
     {
         for (int i = 0; i < GROUP_COUNT; i++) {
@@ -131,6 +175,8 @@ public class ComponentListActivity extends JinPanelActivity {
         body.addView(noteView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        addSyncBar(body);
+
         listBox = new LinearLayout(this);
         listBox.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
@@ -156,6 +202,202 @@ public class ComponentListActivity extends JinPanelActivity {
         super.onBackPressed();
     }
 
+    // ---------------- 规则同步 ----------------
+
+    /** 组件页顶部：左边状态、右边「下载全部应用规则」，下方一条横向进度条。 */
+    private void addSyncBar(LinearLayout body) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = Ui.dp(this, 6);
+        box.setLayoutParams(blp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
+
+        syncStatus = Ui.text(this, "", 11, Ui.TEXT_SECONDARY, false);
+        syncStatus.setSingleLine(true);
+        syncStatus.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(syncStatus, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        checkBtn = Ui.text(this, "检查规则", 10, 0xFFFFFFFF, true);
+        checkBtn.setGravity(Gravity.CENTER);
+        checkBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 1), Ui.dp(this, 8), Ui.dp(this, 1));
+        GradientDrawable checkBg = new GradientDrawable();
+        checkBg.setCornerRadius(Ui.dp(this, 100));
+        checkBg.setColor(Ui.color(this, R.color.success));
+        checkBtn.setBackground(checkBg);
+        checkBtn.setOnClickListener(v -> startRuleCheck());
+        checkBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        checkLp.leftMargin = Ui.dp(this, 8);
+        row.addView(checkBtn, checkLp);
+
+        View spacer = new View(this);
+        row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        syncBtn = Ui.text(this, "下载全部应用规则", 10, 0xFFFFFFFF, true);
+        syncBtn.setGravity(Gravity.CENTER);
+        syncBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 1), Ui.dp(this, 8), Ui.dp(this, 1));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(Ui.dp(this, 100));
+        bg.setColor(Ui.color(this, R.color.success));
+        syncBtn.setBackground(bg);
+        syncBtn.setOnClickListener(v -> startRulesSync());
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btnLp.leftMargin = Ui.dp(this, 8);
+        row.addView(syncBtn, btnLp);
+        box.addView(row);
+
+        syncProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        syncProgress.setMax(100);
+        syncProgress.setProgressTintList(ColorStateList.valueOf(0xFF00CAFB));
+        syncProgress.setProgressBackgroundTintList(ColorStateList.valueOf(0x2200CAFB));
+        syncProgress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 4));
+        plp.topMargin = Ui.dp(this, 5);
+        plp.leftMargin = Ui.dp(this, 4);
+        plp.rightMargin = Ui.dp(this, 4);
+        box.addView(syncProgress, plp);
+
+        body.addView(box);
+        refreshSyncStatus();
+    }
+
+    private void refreshSyncStatus() {
+        if (syncStatus == null) {
+            return;
+        }
+        boolean synced = SdkScanEngine.hasLocalRules(this)
+                && ComponentAdviceEngine.hasLocal(this)
+                && ComponentDescriptionStore.hasLocal(this);
+        if (synced) {
+            syncStatus.setText("规则描述：已是最新");
+            if (checkBtn != null) {
+                checkBtn.setVisibility(View.VISIBLE);
+                checkBtn.setEnabled(!checking && !syncing);
+                checkBtn.setAlpha(checking || syncing ? 0.5f : 1f);
+            }
+            if (syncBtn != null) {
+                syncBtn.setVisibility(View.GONE);
+                syncBtn.setEnabled(true);
+                syncBtn.setAlpha(1f);
+            }
+        } else {
+            syncStatus.setText("规则描述：未下载（点右侧下载）");
+            if (checkBtn != null) {
+                checkBtn.setVisibility(View.GONE);
+            }
+            if (syncBtn != null) {
+                syncBtn.setVisibility(View.VISIBLE);
+                syncBtn.setEnabled(!syncing);
+                syncBtn.setAlpha(syncing ? 0.5f : 1f);
+            }
+        }
+    }
+
+    private void startRulesSync() {
+        if (syncing) {
+            return;
+        }
+        syncing = true;
+        if (checkBtn != null) {
+            checkBtn.setEnabled(false);
+            checkBtn.setAlpha(0.5f);
+            checkBtn.setVisibility(View.GONE);
+        }
+        if (syncBtn != null) {
+            syncBtn.setEnabled(false);
+            syncBtn.setAlpha(0.5f);
+        }
+        if (syncProgress != null) {
+            syncProgress.setVisibility(View.VISIBLE);
+            syncProgress.setProgress(0);
+        }
+        if (syncStatus != null) {
+            syncStatus.setText("准备下载全部应用规则…");
+        }
+        new Thread(() -> {
+            final SdkRuleUpdater.Result result = SdkRuleUpdater.sync(
+                    getApplicationContext(), (percent, label) -> runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        if (syncProgress != null) {
+                            syncProgress.setProgress(percent);
+                        }
+                        if (syncStatus != null) {
+                            syncStatus.setText(label);
+                        }
+                    }));
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                syncing = false;
+                if (syncProgress != null) {
+                    syncProgress.setVisibility(View.GONE);
+                }
+                refreshSyncStatus();
+                if (result.ok) {
+                    // 规则和完整描述库都换新后，重新扫描当前应用并刷新所有分组。
+                    load();
+                } else if (syncStatus != null) {
+                    syncStatus.setText(result.message);
+                }
+            });
+        }, "jin-rules-sync").start();
+    }
+
+    /** 只检查云端清单是否有新版本：没有更新保持“已是最新”，有更新弹窗确认后再同步。 */
+    private void startRuleCheck() {
+        if (checking || syncing) {
+            return;
+        }
+        checking = true;
+        if (checkBtn != null) {
+            checkBtn.setEnabled(false);
+            checkBtn.setAlpha(0.5f);
+        }
+        if (syncStatus != null) {
+            syncStatus.setText("规则描述：正在检查规则…");
+        }
+        new Thread(() -> {
+            final SdkRuleUpdater.CheckResult result =
+                    SdkRuleUpdater.check(getApplicationContext());
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                checking = false;
+                refreshSyncStatus();
+                if (!result.ok) {
+                    if (syncStatus != null) {
+                        syncStatus.setText(result.message);
+                    }
+                    return;
+                }
+                if (!result.hasUpdate) {
+                    JinToast.show(this, "规则已是最新");
+                    return;
+                }
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("发现新规则")
+                        .setMessage("发现新规则版本 " + result.version + "，是否同步？")
+                        .setPositiveButton("同步", (d, w) -> startRulesSync())
+                        .setNegativeButton("取消", null)
+                        .show();
+            });
+        }, "jin-rules-check").start();
+    }
+
     // ---------------- 读取 ----------------
 
     private void load() {
@@ -165,6 +407,9 @@ public class ComponentListActivity extends JinPanelActivity {
             List<List<Comp>> scanned = scan();
             boolean root = hasRootChannel();
             String limited = root ? "" : PrivShell.componentLimitedLabel();
+            List<String> declared = flattenComponents(scanned);
+            Map<String, ComponentDescriptionStore.Entry> descs =
+                    ComponentDescriptionStore.loadFor(getApplicationContext(), declared);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) {
                     return;
@@ -174,10 +419,47 @@ public class ComponentListActivity extends JinPanelActivity {
                 limitedLabel = limited;
                 groups.clear();
                 groups.addAll(scanned);
+                fullDescriptions.clear();
+                fullDescriptions.putAll(descs);
                 updateNote();
                 render();
             });
+            if (destroyed) {
+                return;
+            }
+            SdkScanEngine engine = SdkScanEngine.get(getApplicationContext());
+            final SdkScanEngine.Result result = engine == null
+                    ? new SdkScanEngine.Result(Collections.<SdkInfo>emptyList(), false, false, false)
+                    : engine.scan(pkg, declared);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                sdks.clear();
+                sdks.addAll(result.sdks);
+                sdkResult = result;
+                sdkLoaded = true;
+                render();
+            });
         }, "jin-components").start();
+    }
+
+    private static List<String> flattenComponents(List<List<Comp>> scanned) {
+        List<String> out = new ArrayList<>();
+        if (scanned == null) {
+            return out;
+        }
+        for (List<Comp> group : scanned) {
+            if (group == null) {
+                continue;
+            }
+            for (Comp c : group) {
+                if (c != null && !TextUtils.isEmpty(c.full)) {
+                    out.add(c.full);
+                }
+            }
+        }
+        return out;
     }
 
     /**
@@ -243,31 +525,113 @@ public class ComponentListActivity extends JinPanelActivity {
         }
         if (pi.activities != null) {
             for (ActivityInfo ai : pi.activities) {
-                add(out.get(0), ai);
+                add(out.get(0), ai, 0);
             }
         }
         if (pi.services != null) {
             for (ServiceInfo si : pi.services) {
-                add(out.get(1), si);
+                add(out.get(1), si, 1);
             }
         }
         if (pi.receivers != null) {
             for (ActivityInfo ai : pi.receivers) {
-                add(out.get(2), ai);
+                add(out.get(2), ai, 2);
             }
         }
         if (pi.providers != null) {
             for (ProviderInfo pr : pi.providers) {
-                add(out.get(3), pr);
+                add(out.get(3), pr, 3);
             }
         }
         for (int i = 0; i < GROUP_COUNT; i++) {
             Collections.sort(out.get(i), (a, b) -> a.shortName.compareToIgnoreCase(b.shortName));
         }
+        attachAdvice(out);
         return out;
     }
 
-    private void add(List<Comp> bucket, ComponentInfo ci) {
+    /** 后台线程补齐离线建议：四类组件共用同一套类名匹配。 */
+    private void attachAdvice(List<List<Comp>> out) {
+        try {
+            ComponentAdviceEngine engine = ComponentAdviceEngine.get(this);
+            if (engine == null) {
+                return;
+            }
+            Set<String> launchers = findLauncherComponents();
+            Set<String> bootReceivers = findBootReceivers();
+            for (int g = 0; g < GROUP_COUNT; g++) {
+                for (Comp c : out.get(g)) {
+                    if (c == null || TextUtils.isEmpty(c.full)) {
+                        continue;
+                    }
+                    boolean boot = c.group == 2 && bootReceivers.contains(c.full);
+                    c.advice = engine.match(c.full, launchers.contains(c.full), boot);
+                }
+            }
+        } catch (Throwable ignored) {
+            // 规则资源读取失败时保持原列表，不影响组件显示和开关
+        }
+    }
+
+    /** 当前包声明的主桌面入口（含多别名启动入口）。 */
+    private Set<String> findLauncherComponents() {
+        Set<String> out = new HashSet<>();
+        try {
+            PackageManager pm = getPackageManager();
+            Intent main = new Intent(Intent.ACTION_MAIN);
+            main.addCategory(Intent.CATEGORY_LAUNCHER);
+            main.setPackage(pkg);
+            List<ResolveInfo> list = pm.queryIntentActivities(main,
+                    PackageManager.MATCH_DISABLED_COMPONENTS);
+            if (list != null) {
+                for (ResolveInfo ri : list) {
+                    if (ri != null && ri.activityInfo != null
+                            && pkg.equals(ri.activityInfo.packageName)
+                            && !TextUtils.isEmpty(ri.activityInfo.name)) {
+                        out.add(ri.activityInfo.name);
+                    }
+                }
+            }
+            Intent launch = pm.getLaunchIntentForPackage(pkg);
+            if (launch != null && launch.getComponent() != null) {
+                String cls = launch.getComponent().getClassName();
+                if (!TextUtils.isEmpty(cls)) {
+                    out.add(cls);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    /** 当前包里接收开机广播的接收器。 */
+    private Set<String> findBootReceivers() {
+        Set<String> out = new HashSet<>();
+        try {
+            PackageManager pm = getPackageManager();
+            String[] actions = {Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_LOCKED_BOOT_COMPLETED};
+            for (String action : actions) {
+                Intent boot = new Intent(action);
+                boot.setPackage(pkg);
+                List<ResolveInfo> list = pm.queryBroadcastReceivers(boot,
+                        PackageManager.MATCH_DISABLED_COMPONENTS);
+                if (list == null) {
+                    continue;
+                }
+                for (ResolveInfo ri : list) {
+                    if (ri != null && ri.activityInfo != null
+                            && pkg.equals(ri.activityInfo.packageName)
+                            && !TextUtils.isEmpty(ri.activityInfo.name)) {
+                        out.add(ri.activityInfo.name);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private void add(List<Comp> bucket, ComponentInfo ci, int group) {
         if (ci == null || TextUtils.isEmpty(ci.name)) {
             return;
         }
@@ -278,6 +642,7 @@ public class ComponentListActivity extends JinPanelActivity {
         Comp c = new Comp();
         c.full = ci.name;
         c.shortName = shortCls(ci.name);
+        c.group = group;
         c.declared = ci.enabled;
         c.enabled = effective(c);
         bucket.add(c);
@@ -312,6 +677,7 @@ public class ComponentListActivity extends JinPanelActivity {
 
     @Override
     protected void onDestroy() {
+        destroyed = true;
         ui.removeCallbacks(renderTask);
         super.onDestroy();
     }
@@ -323,6 +689,9 @@ public class ComponentListActivity extends JinPanelActivity {
         listBox.removeAllViews();
         java.util.Arrays.fill(bodies, null);
         java.util.Arrays.fill(arrows, null);
+        sdkBody = null;
+        sdkArrow = null;
+        sdkBuilt = false;
         if (loading) {
             listBox.addView(hint("正在读取组件…"));
             return;
@@ -338,13 +707,37 @@ public class ComponentListActivity extends JinPanelActivity {
         }
         final String q = query == null ? "" : query.trim().toLowerCase(Locale.US);
         int shown = 0;
+        int totalAnn = 0;
+        for (List<Comp> g : groups) {
+            for (Comp c : g) {
+                if (c != null && c.advice != null) {
+                    totalAnn++;
+                }
+            }
+        }
+        int hitAnn = 0;
+        List<SdkInfo> sdkHitsNow = new ArrayList<>();
+        if (!q.isEmpty()) {
+            for (SdkInfo s : sdks) {
+                if (s != null && s.matches(q)) {
+                    sdkHitsNow.add(s);
+                }
+            }
+        }
         for (int g = 0; g < GROUP_COUNT; g++) {
+            // SDK 分组固定插在服务（1）和广播接收器（2）之间
+            if (g == 2) {
+                addSdkGroup(q, sdkHitsNow);
+            }
             // 扫描还没回来时 groups 是空的，按空组处理，避免越界
             List<Comp> all = g < groups.size() ? groups.get(g) : new ArrayList<>();
             List<Comp> hits = new ArrayList<>();
             for (Comp c : all) {
                 if (q.isEmpty() || matches(c, q)) {
                     hits.add(c);
+                    if (c.advice != null) {
+                        hitAnn++;
+                    }
                 }
             }
             // 搜索时把一条都没命中的分组藏掉，列表只剩有结果的
@@ -367,12 +760,19 @@ public class ComponentListActivity extends JinPanelActivity {
             }
             shown += hits.size();
         }
-        if (shown == 0) {
+        if (shown == 0 && (q.isEmpty() || !sdkLoaded || sdkHitsNow.isEmpty())) {
             listBox.addView(hint("没有匹配的组件"));
         }
-        setHeaderNote(headView, q.isEmpty()
-                ? "共 " + total + " 个组件"
-                : "匹配 " + shown + " / " + total + " 个组件");
+        String summary;
+        if (q.isEmpty()) {
+            summary = "共 " + total + " 个组件 · 已标注 " + totalAnn + " 个";
+        } else {
+            summary = "匹配 " + shown + " / " + total + " 个组件";
+            if (hitAnn > 0) {
+                summary += " · 已标注 " + hitAnn;
+            }
+        }
+        setHeaderNote(headView, summary);
     }
 
     /** 补建某一组的行：只在第一次展开时执行，之后展开/收起只切可见性。 */
@@ -388,11 +788,511 @@ public class ComponentListActivity extends JinPanelActivity {
         }
     }
 
-    /** 搜索命中：短名、完整类名都算。 */
-    private static boolean matches(Comp c, String q) {
+    /** 搜索命中：短名（含拼音首字母/全拼）、完整类名、组件建议文字、所属 SDK 的文字都算。 */
+    private boolean matches(Comp c, String q) {
         String full = c.full == null ? "" : c.full.toLowerCase(Locale.US);
-        String name = c.shortName == null ? "" : c.shortName.toLowerCase(Locale.US);
-        return full.contains(q) || name.contains(q);
+        if (full.contains(q) || com.jin.freeze.core.SearchMatch.matchesText(c.shortName, q)) {
+            return true;
+        }
+        if (c.advice != null && com.jin.freeze.core.SearchMatch.matchesText(c.advice.searchText(), q)) {
+            return true;
+        }
+        for (SdkInfo s : sdks) {
+            if (s != null && s.ownsComponent(c.full)
+                    && com.jin.freeze.core.SearchMatch.matchesText(s.searchText(), q)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** SDK 分组：标题、展开状态和懒建行逻辑与四类组件保持一致。 */
+    private void addSdkGroup(String q, List<SdkInfo> hits) {
+        boolean searching = q != null && !q.isEmpty();
+        sdkHits = hits == null ? new ArrayList<>() : hits;
+        if (searching && sdkLoaded && sdkHits.isEmpty()) {
+            return;
+        }
+        final int total = sdks.size();
+        final int shown = searching ? sdkHits.size() : total;
+        final boolean canToggle = !searching;
+        final boolean open = searching || sdkExpanded;
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12));
+        row.setBackgroundResource(R.drawable.bg_menu_item);
+        row.setClickable(true);
+
+        String count = searching && shown != total
+                ? shown + "/" + total : String.valueOf(total);
+        TextView name = Ui.text(this, "SDK (" + count + ")", 14, Ui.TEXT_PRIMARY, true);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(name, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView arrow = Ui.text(this, open ? "▾" : "▸", 12, Ui.TEXT_SECONDARY, false);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.leftMargin = Ui.dp(this, 6);
+        row.addView(arrow, alp);
+        sdkArrow = arrow;
+
+        row.setOnClickListener(v -> {
+            if (!canToggle) {
+                return;
+            }
+            sdkExpanded = !sdkExpanded;
+            if (sdkExpanded) {
+                fillSdkBody();
+            }
+            if (sdkBody != null) {
+                sdkBody.setVisibility(sdkExpanded ? View.VISIBLE : View.GONE);
+            }
+            if (sdkArrow != null) {
+                sdkArrow.setText(sdkExpanded ? "▾" : "▸");
+            }
+        });
+        listBox.addView(row);
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setVisibility(open ? View.VISIBLE : View.GONE);
+        sdkBody = body;
+        sdkBuilt = false;
+        listBox.addView(body);
+        if (open) {
+            fillSdkBody();
+        }
+    }
+
+    /** 首次展开 SDK 分组时才创建行，与组件分组一致。 */
+    private void fillSdkBody() {
+        if (sdkBody == null || sdkBuilt) {
+            return;
+        }
+        sdkBuilt = true;
+        if (!sdkLoaded) {
+            sdkBody.addView(sdkHint("正在扫描 SDK…"));
+            return;
+        }
+        if (sdkResult != null && !sdkResult.rulesLoaded) {
+            sdkBody.addView(sdkHint("请先点击上方「下载全部应用规则」"));
+            return;
+        }
+        if (sdkResult != null && !sdkResult.apkReadable) {
+            sdkBody.addView(sdkHint("无法读取安装包，跳过 SDK 扫描"));
+            return;
+        }
+        boolean searching = query != null && !query.trim().isEmpty();
+        List<SdkInfo> list = searching ? sdkHits : sdks;
+        if (list.isEmpty()) {
+            String msg = "未识别到已知 SDK";
+            if (sdkResult != null && sdkResult.partial) {
+                msg += "（部分 DEX 未读取）";
+            }
+            sdkBody.addView(sdkHint(msg));
+            return;
+        }
+        for (SdkInfo s : list) {
+            if (s != null) {
+                sdkBody.addView(sdkRow(s));
+            }
+        }
+        if (sdkResult != null && sdkResult.partial) {
+            sdkBody.addView(sdkHint("部分 DEX 未读取，结果可能不完整"));
+        }
+    }
+
+    /** SDK 分组内的细分类小标题，如「广告 (6)」「分析追踪 (2)」。 */
+    private View sdkCategoryHeader(String category, int count) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 2));
+        TextView title = Ui.text(this, category + " (" + count + ")", 12,
+                Ui.TEXT_SECONDARY, true);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    /** 一个紧凑 SDK 主项行：标题（名称+展开箭头+分类标签）一行 + 已停用/关联组件数一行，不显示图标和长描述。 */
+    private View sdkRow(final SdkInfo s) {
+        final List<Comp> owned = sdkComps(s);
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+
+        final boolean expandable = !owned.isEmpty();
+        final boolean opened = expandable && sdkRowExpanded.contains(s.id);
+
+        final LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        row.setBackgroundResource(R.drawable.bg_menu_item);
+
+        int disabled = 0;
+        for (Comp c : owned) {
+            if (c != null && !c.enabled) {
+                disabled++;
+            }
+        }
+
+        LinearLayout textBox = new LinearLayout(this);
+        textBox.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView name = Ui.text(this, s.name, 14, Ui.TEXT_PRIMARY, true);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        titleRow.addView(name, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView expandArrow;
+        if (expandable) {
+            expandArrow = Ui.text(this, opened ? "▾" : "▸", 12, Ui.TEXT_SECONDARY, false);
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            alp.leftMargin = Ui.dp(this, 4);
+            titleRow.addView(expandArrow, alp);
+        } else {
+            expandArrow = null;
+        }
+
+        if (!TextUtils.isEmpty(s.category)) {
+            TextView badge = categoryBadge(s.category, sdkCategoryColor(s.category));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.leftMargin = Ui.dp(this, 8);
+            titleRow.addView(badge, blp);
+        }
+        textBox.addView(titleRow);
+
+        String summaryText = owned.isEmpty()
+                ? "未关联组件"
+                : "已停用 " + disabled + "/" + owned.size();
+        TextView summaryView = Ui.text(this, summaryText, 11, Ui.TEXT_SECONDARY, false);
+        summaryView.setSingleLine(true);
+        summaryView.setEllipsize(TextUtils.TruncateAt.END);
+        summaryView.setPadding(0, Ui.dp(this, 2), 0, 0);
+        textBox.addView(summaryView);
+
+        row.addView(textBox, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        outer.addView(row);
+
+        final LinearLayout childBox = new LinearLayout(this);
+        childBox.setOrientation(LinearLayout.VERTICAL);
+        childBox.setVisibility(opened ? View.VISIBLE : View.GONE);
+        if (opened) {
+            addSdkChildren(childBox, s, owned);
+        }
+        outer.addView(childBox);
+
+        if (expandable) {
+            row.setClickable(true);
+            row.setOnClickListener(v -> {
+                boolean nowOpen = !sdkRowExpanded.contains(s.id);
+                if (nowOpen) {
+                    sdkRowExpanded.add(s.id);
+                } else {
+                    sdkRowExpanded.remove(s.id);
+                }
+                childBox.removeAllViews();
+                if (nowOpen) {
+                    addSdkChildren(childBox, s, owned);
+                }
+                childBox.setVisibility(nowOpen ? View.VISIBLE : View.GONE);
+                if (expandArrow != null) {
+                    expandArrow.setText(nowOpen ? "▾" : "▸");
+                }
+                render();
+            });
+        }
+        return outer;
+    }
+
+    /** 主 SDK 展开后的子页：顶部总开关，下面是该 SDK 关联的组件，可逐个停用/启用。 */
+    private void addSdkChildren(LinearLayout box, SdkInfo s, List<Comp> owned) {
+        if (box == null || owned == null || owned.isEmpty()) {
+            return;
+        }
+        box.addView(sdkMasterRow(s, owned));
+        for (Comp c : owned) {
+            if (c != null) {
+                box.addView(sdkChildRow(c, s));
+            }
+        }
+    }
+
+    /** 子页顶部总开关：一键停用/启用当前 SDK 关联的全部组件。 */
+    private View sdkMasterRow(final SdkInfo s, final List<Comp> owned) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
+        row.setBackgroundResource(R.drawable.bg_menu_item);
+
+        int enabled = 0;
+        for (Comp c : owned) {
+            if (c != null && c.enabled) {
+                enabled++;
+            }
+        }
+
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        TextView title = Ui.text(this, "总开关", 13, Ui.TEXT_PRIMARY, true);
+        left.addView(title);
+        TextView summary = Ui.text(this, "已停用 " + (owned.size() - enabled) + "/" + owned.size()
+                + " 个组件", 11, Ui.TEXT_SECONDARY, false);
+        summary.setPadding(0, Ui.dp(this, 2), 0, 0);
+        left.addView(summary);
+        row.addView(left, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        android.widget.FrameLayout touch = new android.widget.FrameLayout(this);
+        touch.setClickable(true);
+        touch.setOnClickListener(v -> toggleSdk(s));
+        View sw = switchView(enabled > 0);
+        android.widget.FrameLayout.LayoutParams swlp = new android.widget.FrameLayout.LayoutParams(
+                Ui.dp(this, 30), Ui.dp(this, 14));
+        swlp.gravity = Gravity.CENTER;
+        touch.addView(sw, swlp);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 38), Ui.dp(this, 28));
+        slp.leftMargin = Ui.dp(this, 8);
+        row.addView(touch, slp);
+        return row;
+    }
+
+    private View sdkChildRow(final Comp c, final SdkInfo s) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 30), Ui.dp(this, 5), Ui.dp(this, 4), Ui.dp(this, 5));
+        row.setBackgroundResource(R.drawable.bg_menu_item);
+
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView typeBadge = categoryBadge(GROUPS[c.group], Ui.TEXT_SECONDARY);
+        titleRow.addView(typeBadge);
+        TextView name = Ui.text(this, c.shortName, 13, Ui.TEXT_PRIMARY, false);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nlp.leftMargin = Ui.dp(this, 6);
+        titleRow.addView(name, nlp);
+        left.addView(titleRow);
+
+        TextView full = Ui.text(this, c.full, 11, Ui.TEXT_SECONDARY, false);
+        full.setSingleLine(true);
+        full.setEllipsize(TextUtils.TruncateAt.START);
+        full.setPadding(0, Ui.dp(this, 2), 0, 0);
+        left.addView(full);
+        ComponentDescriptionStore.Entry syncedDesc = fullDescriptions.get(c.full);
+        String compDesc = syncedDesc != null && !TextUtils.isEmpty(syncedDesc.description)
+                ? syncedDesc.description
+                : (s == null ? "" : s.componentDescription(c.full));
+        String compEffect = syncedDesc != null && !TextUtils.isEmpty(syncedDesc.effect)
+                ? syncedDesc.effect
+                : (s == null ? "" : s.componentEffect(c.full));
+        if (!TextUtils.isEmpty(compDesc)) {
+            TextView dv = Ui.text(this, compDesc, 11, Ui.TEXT_SECONDARY, false);
+            dv.setLineSpacing(Ui.dp(this, 1), 1f);
+            dv.setMaxLines(4);
+            dv.setEllipsize(TextUtils.TruncateAt.END);
+            dv.setPadding(0, Ui.dp(this, 2), 0, 0);
+            left.addView(dv);
+            if (!TextUtils.isEmpty(compEffect)) {
+                TextView ev = Ui.text(this, "禁用后：" + compEffect, 11, Ui.TEXT_SECONDARY, false);
+                ev.setLineSpacing(Ui.dp(this, 1), 1f);
+                ev.setMaxLines(3);
+                ev.setEllipsize(TextUtils.TruncateAt.END);
+                ev.setPadding(0, Ui.dp(this, 1), 0, 0);
+                left.addView(ev);
+            }
+        } else if (c.advice != null) {
+            left.addView(adviceView(c.advice));
+        }
+        row.addView(left, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 30), Ui.dp(this, 14));
+        slp.leftMargin = Ui.dp(this, 10);
+        row.addView(switchView(c.enabled), slp);
+
+        row.setClickable(true);
+        row.setOnClickListener(v -> toggle(c, !c.enabled));
+        return row;
+    }
+
+    private TextView categoryBadge(String text, int color) {
+        TextView badge = Ui.text(this, text, 10, color, true);
+        badge.setSingleLine(true);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(Ui.dp(this, 4));
+        bg.setColor(Color.argb(28, Color.red(color), Color.green(color), Color.blue(color)));
+        badge.setBackground(bg);
+        badge.setPadding(Ui.dp(this, 5), Ui.dp(this, 1), Ui.dp(this, 5), Ui.dp(this, 1));
+        return badge;
+    }
+
+    private int sdkCategoryColor(String category) {
+        if ("广告".equals(category) || "崩溃上报".equals(category)) {
+            return Ui.color(this, R.color.danger);
+        }
+        if ("分析追踪".equals(category) || "风控与隐私".equals(category)) {
+            return Ui.color(this, R.color.star_default);
+        }
+        if ("推送".equals(category) || "定位与围栏".equals(category)) {
+            return Ui.color(this, R.color.blue);
+        }
+        return Ui.TEXT_SECONDARY;
+    }
+
+    /** 当前应用中归属于这个 SDK 的组件。 */
+    private List<Comp> sdkComps(SdkInfo s) {
+        List<Comp> out = new ArrayList<>();
+        if (s == null) {
+            return out;
+        }
+        for (List<Comp> g : groups) {
+            for (Comp c : g) {
+                if (c != null && s.ownsComponent(c.full)) {
+                    out.add(c);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** SDK 行开关：关 = 停用其关联组件；开 = 恢复启用其关联组件。 */
+    private void toggleSdk(final SdkInfo s) {
+        if (!canToggle) {
+            JinToast.show(this, limitedLabel.isEmpty()
+                    ? "开启 Root 或 Shizuku 才能更改组件"
+                    : limitedLabel + " 只可预览，无法操作");
+            return;
+        }
+        if (sdkToggling) {
+            return;
+        }
+        final List<Comp> owned = sdkComps(s);
+        if (owned.isEmpty()) {
+            JinToast.show(this, "该 SDK 没有可在组件页停用的组件");
+            return;
+        }
+        boolean anyEnabled = false;
+        for (Comp c : owned) {
+            if (c.enabled) {
+                anyEnabled = true;
+                break;
+            }
+        }
+        final boolean enable = !anyEnabled;
+        final List<Comp> targets = new ArrayList<>();
+        for (Comp c : owned) {
+            if (c.enabled != enable) {
+                targets.add(c);
+            }
+        }
+        if (targets.isEmpty()) {
+            return;
+        }
+        sdkToggling = true;
+        JinToast.show(this, (enable ? "正在启用 " : "正在停用 ")
+                + targets.size() + " 个组件…");
+        new Thread(() -> {
+            try {
+                StringBuilder batch = new StringBuilder();
+                for (Comp c : targets) {
+                    if (TextUtils.isEmpty(c.full)) {
+                        continue;
+                    }
+                    batch.append("pm ").append(enable ? "enable " : "disable ")
+                            .append("--user ").append(userId).append(' ')
+                            .append(shellQuote(pkg + "/" + c.full)).append("; ");
+                }
+                if (batch.length() > 0) {
+                    PrivShell.exec(batch.toString(), 60);
+                }
+                int ok = 0;
+                int fail = 0;
+                for (Comp c : targets) {
+                    boolean now = effective(c);
+                    if (now != enable) {
+                        runComponentCli(c, enable);
+                        now = effective(c);
+                    }
+                    c.enabled = now;
+                    if (now == enable) {
+                        ok++;
+                    } else {
+                        fail++;
+                    }
+                }
+                final int okFinal = ok;
+                final int failFinal = fail;
+                runOnUiThread(() -> {
+                    sdkToggling = false;
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    render();
+                    if (failFinal == 0) {
+                        JinToast.show(this, (enable ? "已启用 " : "已停用 ") + okFinal + " 个组件");
+                    } else {
+                        JinToast.show(this, "已处理 " + okFinal + " 个，"
+                                + failFinal + " 个未生效");
+                    }
+                });
+            } catch (Throwable t) {
+                runOnUiThread(() -> {
+                    sdkToggling = false;
+                    if (!isFinishing() && !isDestroyed()) {
+                        JinToast.show(this, "系统拒绝了这次改动");
+                    }
+                });
+            }
+        }, "jin-sdk-toggle").start();
+    }
+
+    /** 当前组件归属的 SDK 名称；共享组件可能归属多个，最多显示 3 个。 */
+    private String sdkOwners(String fullClassName) {
+        if (sdks.isEmpty() || TextUtils.isEmpty(fullClassName)) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        int count = 0;
+        for (SdkInfo s : sdks) {
+            if (s != null && s.ownsComponent(fullClassName)) {
+                if (count > 0) {
+                    sb.append(" / ");
+                }
+                sb.append(s.name);
+                count++;
+                if (count >= 3) {
+                    break;
+                }
+            }
+        }
+        return sb.toString();
     }
 
     /** 分组标题行：「活动 (58)」+ 右侧展开箭头；点一下展开/收起该组。 */
@@ -458,6 +1358,36 @@ public class ComponentListActivity extends JinPanelActivity {
         full.setEllipsize(TextUtils.TruncateAt.START);
         full.setPadding(0, Ui.dp(this, 2), 0, 0);
         left.addView(full);
+        ComponentDescriptionStore.Entry descEntry = fullDescriptions.get(c.full);
+        if (descEntry != null && (!TextUtils.isEmpty(descEntry.description)
+                || !TextUtils.isEmpty(descEntry.effect))) {
+            if (!TextUtils.isEmpty(descEntry.description)) {
+                TextView dv = Ui.text(this, descEntry.description, 11, Ui.TEXT_SECONDARY, false);
+                dv.setLineSpacing(Ui.dp(this, 1), 1f);
+                dv.setMaxLines(4);
+                dv.setEllipsize(TextUtils.TruncateAt.END);
+                dv.setPadding(0, Ui.dp(this, 2), 0, 0);
+                left.addView(dv);
+            }
+            if (!TextUtils.isEmpty(descEntry.effect)) {
+                TextView ev = Ui.text(this, "禁用后：" + descEntry.effect, 11, Ui.TEXT_SECONDARY, false);
+                ev.setLineSpacing(Ui.dp(this, 1), 1f);
+                ev.setMaxLines(3);
+                ev.setEllipsize(TextUtils.TruncateAt.END);
+                ev.setPadding(0, Ui.dp(this, 1), 0, 0);
+                left.addView(ev);
+            }
+        } else if (c.advice != null) {
+            left.addView(adviceView(c.advice));
+        }
+        String sdkOwner = sdkOwners(c.full);
+        if (!sdkOwner.isEmpty()) {
+            TextView owner = Ui.text(this, "所属 SDK：" + sdkOwner, 11, Ui.TEXT_SECONDARY, false);
+            owner.setPadding(0, Ui.dp(this, 2), 0, 0);
+            owner.setMaxLines(2);
+            owner.setEllipsize(TextUtils.TruncateAt.END);
+            left.addView(owner);
+        }
         row.addView(left, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -471,6 +1401,42 @@ public class ComponentListActivity extends JinPanelActivity {
         row.setBackgroundResource(R.drawable.bg_menu_item);
         row.setOnClickListener(v -> toggle(c, !c.enabled));
         return row;
+    }
+
+    /** 行内离线建议：彩色等级标签 + SDK/分类 + 具体说明。 */
+    private View adviceView(ComponentAdvice advice) {
+        int color;
+        if (advice.level == ComponentAdvice.LEVEL_SUGGEST_DISABLE) {
+            color = Ui.color(this, R.color.danger);
+        } else if (advice.level == ComponentAdvice.LEVEL_OPTIONAL) {
+            color = Ui.color(this, R.color.star_default);
+        } else {
+            color = Ui.color(this, R.color.success);
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.TOP);
+        box.setPadding(0, Ui.dp(this, 3), 0, 0);
+
+        TextView badge = Ui.text(this, advice.levelLabel(), 10, color, true);
+        badge.setSingleLine(true);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(Ui.dp(this, 4));
+        bg.setColor(Color.argb(28, Color.red(color), Color.green(color), Color.blue(color)));
+        badge.setBackground(bg);
+        badge.setPadding(Ui.dp(this, 5), Ui.dp(this, 1), Ui.dp(this, 5), Ui.dp(this, 1));
+        box.addView(badge, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView info = Ui.text(this, advice.detailText(), 11, Ui.TEXT_SECONDARY, false);
+        info.setLineSpacing(Ui.dp(this, 1), 1f);
+        info.setMaxLines(4);
+        info.setEllipsize(TextUtils.TruncateAt.END);
+        info.setPadding(Ui.dp(this, 6), 0, 0, 0);
+        box.addView(info, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return box;
     }
 
     /**
@@ -505,7 +1471,7 @@ public class ComponentListActivity extends JinPanelActivity {
         return track;
     }
 
-    /** 停用 / 启用一枚组件：走特权通道执行 pm disable|enable，回来按真值重画。 */
+    /** 停用 / 启用一枚组件：先走单独转义的 pm，Root 下失败再直调 IPackageManager，回来按真值重画。 */
     private void toggle(final Comp c, final boolean enable) {
         if (TextUtils.isEmpty(pkg) || TextUtils.isEmpty(c.full)) {
             return;
@@ -517,12 +1483,18 @@ public class ComponentListActivity extends JinPanelActivity {
             return;
         }
         final String cmd = "pm " + (enable ? "enable " : "disable ")
-                + (userId > 0 ? "--user " + userId : "")
-                + " " + pkg + "/" + c.full;
+                + "--user " + userId + " " + shellQuote(pkg + "/" + c.full);
         JinToast.show(this, enable ? "正在启用…" : "正在停用…");
         new Thread(() -> {
-            PrivShell.Result r = PrivShell.exec(cmd, 15);
-            boolean ok = r != null && !r.timeout && r.code == 0;
+            PrivShell.exec(cmd, 15);
+            boolean now = effective(c);
+            if (now != enable) {
+                // pm 失败或没真正生效时，Root 身份直接调 IPackageManager，不再经过 shell 解析组件名
+                runComponentCli(c, enable);
+                now = effective(c);
+            }
+            final boolean ok = now == enable;
+            final boolean state = now;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) {
                     return;
@@ -532,16 +1504,52 @@ public class ComponentListActivity extends JinPanelActivity {
                     return;
                 }
                 // 不猜结果：重新读一次真值，再重画
-                c.enabled = effective(c);
+                c.enabled = state;
                 render();
                 JinToast.show(this, (c.enabled ? "已启用 " : "已停用 ") + c.shortName);
             });
         }, "jin-component-toggle").start();
     }
 
+    /** Root 通道兜底：CLASSPATH 指向本 APK 起短命 app_process，以 uid 0 调 IPackageManager。 */
+    private void runComponentCli(Comp c, boolean enable) {
+        if (!PrivShell.rootLike()) {
+            return;
+        }
+        String apk;
+        try {
+            apk = getApplicationInfo().sourceDir;
+        } catch (Throwable t) {
+            return;
+        }
+        if (TextUtils.isEmpty(apk)) {
+            return;
+        }
+        String cmd = "CLASSPATH=" + shellQuote(apk)
+                + " app_process /system/bin com.jin.freeze.lite.ComponentCli "
+                + shellQuote(pkg) + " " + shellQuote(c.full)
+                + " " + userId + " " + (enable ? "1" : "2");
+        PrivShell.exec(cmd, 15);
+    }
+
+    /** 组件名等参数统一用单引号包住，避免 $ 被 su -c 的 shell 当成变量展开。 */
+    private static String shellQuote(String s) {
+        if (s == null) {
+            return "''";
+        }
+        return "'" + s.replace("'", "'\\''") + "'";
+    }
+
     private TextView hint(String text) {
         TextView t = Ui.text(this, text, 12, Ui.TEXT_SECONDARY, false);
         t.setPadding(0, Ui.dp(this, 16), 0, Ui.dp(this, 16));
+        return t;
+    }
+
+    /** SDK 分组内的提示文字：左侧与上方「SDK (N)」分组标题对齐。 */
+    private TextView sdkHint(String text) {
+        TextView t = hint(text);
+        t.setPadding(Ui.dp(this, 4), Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 16));
         return t;
     }
 

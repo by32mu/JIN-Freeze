@@ -91,10 +91,6 @@ public final class LangManager {
         return english;
     }
 
-    public static String currentLabel(Context c) {
-        Context ctx = c == null ? appCtx : c.getApplicationContext();
-        return AppLanguage.labelOf(AppLanguage.currentMode(ctx));
-    }
 
     /**
      * 切换 跟随系统 / 简体中文 / English。语言存储和 Activity 重建交给系统 / AppCompat，
@@ -135,10 +131,6 @@ public final class LangManager {
         AppLanguage.applyMode(app, mode);
     }
 
-    /** 兼容旧调用点：只切简体中文 / English。 */
-    public static void setEnglish(Context c, boolean en) {
-        setMode(c, en ? AppLanguage.MODE_EN : AppLanguage.MODE_ZH);
-    }
 
     /** 用 Activity 实际拿到的资源配置校准一次（AppCompat 是在 Activity attach 阶段才下发旧系统语言）。 */
     public static void syncFromContext(Context context) {
@@ -286,9 +278,6 @@ public final class LangManager {
         IN_TRANSLATE.clear();
     }
 
-    public static void onChanged() {
-        LAST_TEXT.clear();
-    }
 
     private static synchronized void ensureLoaded(Context c) {
         if (loaded) {

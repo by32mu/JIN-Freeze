@@ -1,5 +1,8 @@
 package com.jin.freeze.lite;
 
+import com.jin.freeze.xposed.runtime.JinFreeze;
+import com.jin.freeze.xposed.runtime.RefreezeScheduler;
+
 import android.app.ActivityManager;
 import android.app.TaskStackListener;
 import android.content.ComponentName;
@@ -15,12 +18,16 @@ import com.jin.freeze.core.StatsStore;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -148,6 +155,39 @@ public class JinLiteService extends IJinLite.Stub {
     };
     /** 隐藏应用实例键（保留配置字段；冻结与隐藏互不影响，不参与冻结过滤）。 */
     private volatile Set<String> hiddenPkgs = Collections.emptySet();
+    // ---------------- 即停(Shizuku / RootFlash)：仅处理列表内尚未冻结、命中分组的应用 ----------------
+    /** 状态与统计按身份分开：RootFlash 守护(uid=0)写 /data/system/jin_fast，Shizuku(shell)写 /data/local/tmp/jin_lite。 */
+    private final String instantDir;
+    private final String instantStatePath;
+    private final String instantStatsPath;
+    private static final long INSTANT_BG_DELAY_MS = 250L;
+    private static final long INSTANT_SYSTEM_THAW_CONFIRM_MS = 1500L;
+    private static final int INSTANT_STATS_MAX_KEEP = 40;
+    private volatile boolean instantStopEnabled;
+    private volatile Set<String> instantStopTargets = Collections.emptySet();
+    /** RootFlash 守护（uid=0）才能直接写 cgroup.freeze；Shizuku(shell) 不具备该权限。 */
+    private final boolean rootDaemon;
+    /** Root 直冻（cgroup.freeze）当前实测可写；仅 rootDaemon 可能为 true。 */
+    private volatile boolean instantCgroupAvailable;
+    /** 当前设备是否只能走即止强停（系统冻结器与 Root cgroup 直冻都不可用）。 */
+    private volatile boolean instantCompatDetected =
+            android.os.Build.VERSION.SDK_INT < 34;
+    /** 当前由即停冻住的主用户实例键（只包含 am freeze 成功且有进程的包）。 */
+    private final Set<String> instantStopped = Collections.synchronizedSet(new LinkedHashSet<String>());
+    /** 实例键 → 冻结当时的进程 pid 列表（逗号分隔）；每秒低频检测系统侧解冻。 */
+    private final Map<String, String> instantPids =
+            Collections.synchronizedMap(new HashMap<String, String>());
+    /** 即停冻结方式：cgroup（Root 直冻）/ am（系统冻结）；进程重启后为空，按两种方式都尝试解冻。 */
+    private final Map<String, String> instantFreezeModes =
+            Collections.synchronizedMap(new HashMap<String, String>());
+    private final Map<String, Runnable> pendingInstantBg =
+            Collections.synchronizedMap(new LinkedHashMap<String, Runnable>());
+    private final Map<String, Long> instantThawSeen =
+            Collections.synchronizedMap(new HashMap<String, Long>());
+    private final Object instantStatsLock = new Object();
+    private final Map<String, List<Long>> instantThawStats =
+            new LinkedHashMap<String, List<Long>>();
+    private volatile boolean instantThawCheckRunning;
     /** 列表应用更新重新压制（RootFlash 守护通道）：快照 key -> 上次 lastUpdateTime。 */
     private volatile boolean refreezeUpdateEnabled;
     private volatile Map<String, Long> refreezeUpdateSnapshot = Collections.emptyMap();
@@ -159,14 +199,9 @@ public class JinLiteService extends IJinLite.Stub {
     private volatile boolean protectForeground;
     private volatile boolean protectVisible;
     private volatile boolean protectMusic;
-    private volatile boolean protectCall;
-    private volatile boolean protectRingtone;
     private volatile boolean protectRecording;
-    private volatile boolean protectCamera;
     private volatile boolean protectVpn;
     private volatile boolean protectAccessibility;
-    private volatile boolean protectIme;
-    private volatile boolean protectAutofill;
     private volatile long extraAt;
     private volatile int extraMask;
     private volatile Map<String, String> extraCache = Collections.emptyMap();
@@ -232,6 +267,10 @@ public class JinLiteService extends IJinLite.Stub {
                     lastUnlocked = false;
                     cancelPendingLockUnfreeze();
                 }
+            }
+            // 复用现有每秒轮询，只在存在即停应用时检查其进程是否被系统提前解冻
+            if (!instantStopped.isEmpty()) {
+                checkInstantSystemThawAsync();
             }
             handler.postDelayed(this, 1000L);
         }
@@ -348,7 +387,12 @@ public class JinLiteService extends IJinLite.Stub {
 
     public JinLiteService(Context context) {
         this.context = context != null ? context : currentApplication();
+        rootDaemon = android.os.Process.myUid() == 0;
+        instantDir = rootDaemon ? "/data/system/jin_fast" : "/data/local/tmp/jin_lite";
+        instantStatePath = instantDir + "/instant_stop_state";
+        instantStatsPath = instantDir + "/instant_stop_stats.json";
         killSiblingServices();
+        initInstantStop();
         initScreenPoll();
         initTaskListener();
         handler.postDelayed(planPoll, 1000L);
@@ -439,6 +483,15 @@ public class JinLiteService extends IJinLite.Stub {
             if (pkg == null || pkg.isEmpty()) {
                 return "err:empty";
             }
+            String instantKey = keyOf(pkg, userId);
+            if (instantStopped.contains(instantKey)) {
+                String instantPidStr = instantPids.get(instantKey);
+                boolean hadInstantPid = instantPidStr != null && !instantPidStr.trim().isEmpty();
+                if (hadInstantPid) {
+                    thawInstantStored(instantKey, instantPidStr, pkg);
+                }
+                forgetInstantStopped(instantKey);
+            }
             boolean wasFrozen = alreadyFrozen(pkg, userId);
             setSuspended(pkg, userId, false);
             // 暂停可能是旧版用 shell / root / 凚 等不同 suspender 发起的：撤不掉时按候选身份逐个试，
@@ -465,6 +518,965 @@ public class JinLiteService extends IJinLite.Stub {
         }
     }
 
+    // ---------------- 即停(Shizuku)：am freeze / am unfreeze + 进度统计 ----------------
+
+    @Override
+    public void syncInstantStop(boolean enabled, String[] targetPkgs) {
+        Set<String> next = new HashSet<>();
+        if (targetPkgs != null) {
+            for (String s : targetPkgs) {
+                if (s == null || s.trim().isEmpty()) {
+                    continue;
+                }
+                String k = s.trim();
+                if (userId(k) != 0 || SELF_PKG.equals(packagePart(k))) {
+                    continue;
+                }
+                next.add(packagePart(k));
+            }
+        }
+        Set<String> oldTargets = this.instantStopTargets;
+        boolean wasEnabled = this.instantStopEnabled;
+        boolean oldCompat = this.instantCompatDetected;
+        boolean compat = refreshInstantCompat();
+        this.instantStopTargets = Collections.unmodifiableSet(next);
+        this.instantStopEnabled = enabled;
+        if (!enabled) {
+            cancelAllPendingInstantBg();
+        }
+        List<String> release = new ArrayList<>();
+        synchronized (instantStopped) {
+            for (String key : instantStopped) {
+                String pkg = packagePart(key);
+                if (!enabled || !next.contains(pkg) || whitelist.contains(pkg)
+                        || !isStillListedForInstant(pkg)) {
+                    release.add(key);
+                }
+            }
+        }
+        List<String[]> releaseFreeze = new ArrayList<>();
+        for (String key : release) {
+            String pidsStr = instantPids.get(key);
+            String mode = instantFreezeModes.get(key);
+            if (pidsStr != null && !pidsStr.trim().isEmpty()) {
+                releaseFreeze.add(new String[]{key, pidsStr, mode == null ? "" : mode});
+            }
+            forgetInstantStopped(key);
+        }
+        if (!releaseFreeze.isEmpty()) {
+            io.execute(() -> {
+                for (String[] item : releaseFreeze) {
+                    thawInstantWithMode(item[2], item[1], packagePart(item[0]));
+                }
+            });
+        }
+        lastEvent = "config:instant=" + (enabled ? next.size() : 0)
+                + ",stopped=" + instantStopped.size();
+        if (enabled != wasEnabled || !next.equals(oldTargets) || compat != oldCompat) {
+            android.util.Log.i("JinLite", "instant_sync enabled=" + enabled
+                    + " targets=" + next + " stopped=" + instantStopped.size()
+                    + " mode=" + instantModeName());
+        }
+    }
+
+    /** 守护进程即将停止（仅剩即停开关也被关掉）前，释放所有被即停冻住的应用。 */
+    public void releaseAllInstantStopped() {
+        cancelAllPendingInstantBg();
+        List<String> keys = new ArrayList<>();
+        List<String[]> freezeKeys = new ArrayList<>();
+        synchronized (instantStopped) {
+            keys.addAll(instantStopped);
+            for (String key : keys) {
+                String pidsStr = instantPids.get(key);
+                if (pidsStr != null && !pidsStr.trim().isEmpty()) {
+                    String mode = instantFreezeModes.get(key);
+                    freezeKeys.add(new String[]{key, pidsStr, mode == null ? "" : mode});
+                }
+            }
+            instantStopped.clear();
+            instantPids.clear();
+        }
+        instantFreezeModes.clear();
+        instantThawSeen.clear();
+        persistInstantState();
+        for (String[] item : freezeKeys) {
+            thawInstantWithMode(item[2], item[1], packagePart(item[0]));
+        }
+        lastEvent = "instant_release_all=" + keys.size();
+        if (!keys.isEmpty()) {
+            android.util.Log.i("JinLite", "instant_release_all=" + keys);
+        }
+    }
+
+    @Override
+    public String thawInstant(String pkg, int userId) {
+        if (pkg == null || pkg.isEmpty() || userId != 0) {
+            return "skip";
+        }
+        String key = keyOf(pkg, 0);
+        if (!instantStopped.remove(key)) {
+            return "skip";
+        }
+        String pidsStr = instantPids.remove(key);
+        boolean hadPid = pidsStr != null && !pidsStr.trim().isEmpty();
+        instantThawSeen.remove(key);
+        persistInstantState();
+        if (!hadPid) {
+            instantFreezeModes.remove(key);
+            lastEvent = "instant_thaw " + key + " compat";
+            android.util.Log.i("JinLite", "instant_thaw " + key + " compat cleared");
+            return "ok";
+        }
+        boolean ok = thawInstantStored(key, pidsStr, pkg);
+        lastEvent = "instant_thaw " + key + (ok ? "" : " err");
+        android.util.Log.i("JinLite", "instant_thaw " + key + " ok=" + ok);
+        return ok ? "ok" : "err";
+    }
+
+    @Override
+    public void clearInstantThawStats(String key) {
+        if (key == null || key.isEmpty()) {
+            return;
+        }
+        synchronized (instantStatsLock) {
+            instantThawStats.remove(key);
+            persistInstantStatsLocked();
+        }
+        instantThawSeen.remove(key);
+    }
+
+    private void initInstantStop() {
+        try {
+            new File(instantDir).mkdirs();
+        } catch (Throwable ignored) {
+        }
+        loadInstantState();
+        loadInstantStats();
+        if (rootDaemon) {
+            instantCgroupAvailable = probeRootCgroupFreezeWritable();
+        }
+        refreshInstantCompat();
+    }
+
+    private static String readSmallFile(File file, int maxBytes) {
+        try {
+            if (file == null || !file.exists()) {
+                return "";
+            }
+            // cgroup.freeze / proc 文件 stat size 为 0，不能按 length 分配缓冲，否则永远读到空串。
+            byte[] data = new byte[Math.max(1, maxBytes)];
+            java.io.FileInputStream in = new java.io.FileInputStream(file);
+            int off = 0;
+            while (off < data.length) {
+                int n = in.read(data, off, data.length - off);
+                if (n <= 0) {
+                    break;
+                }
+                off += n;
+            }
+            in.close();
+            return new String(data, 0, off, "UTF-8");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String currentBootId() {
+        try {
+            return readSmallFile(new File("/proc/sys/kernel/random/boot_id"), 128).trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static void writeTextFile(File file, String text) {
+        try {
+            File dir = file.getParentFile();
+            if (dir != null) {
+                dir.mkdirs();
+            }
+            File tmp = new File(file.getParentFile(), file.getName() + ".tmp");
+            java.io.FileOutputStream out = new java.io.FileOutputStream(tmp, false);
+            out.write(text.getBytes("UTF-8"));
+            out.flush();
+            out.close();
+            if (!tmp.renameTo(file)) {
+                java.io.FileOutputStream direct = new java.io.FileOutputStream(file, false);
+                direct.write(text.getBytes("UTF-8"));
+                direct.flush();
+                direct.close();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void loadInstantState() {
+        synchronized (instantStopped) {
+            instantStopped.clear();
+            instantPids.clear();
+            instantFreezeModes.clear();
+            instantThawSeen.clear();
+        }
+        try {
+            File f = new File(instantStatePath);
+            if (!f.exists()) {
+                return;
+            }
+            BufferedReader r = new BufferedReader(new FileReader(f));
+            String bootLine = r.readLine();
+            String boot = currentBootId();
+            if (bootLine == null || !bootLine.startsWith("boot=")
+                    || (!boot.isEmpty() && !bootLine.equals("boot=" + boot))) {
+                r.close();
+                writeTextFile(f, "boot=" + boot + "\n");
+                return;
+            }
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] parts = line.trim().split("\\|", 2);
+                if (parts.length < 2 || parts[0].isEmpty()) {
+                    continue;
+                }
+                String key = parts[0].trim();
+                if (userId(key) != 0 || SELF_PKG.equals(packagePart(key))) {
+                    continue;
+                }
+                instantStopped.add(key);
+                if (parts[1] != null && !parts[1].trim().isEmpty()) {
+                    instantPids.put(key, parts[1].trim());
+                }
+            }
+            r.close();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void persistInstantState() {
+        StringBuilder sb = new StringBuilder("boot=").append(currentBootId()).append('\n');
+        synchronized (instantStopped) {
+            for (String key : instantStopped) {
+                String pids = instantPids.get(key);
+                sb.append(key).append('|').append(pids == null ? "" : pids).append('\n');
+            }
+        }
+        writeTextFile(new File(instantStatePath), sb.toString());
+    }
+
+    private void loadInstantStats() {
+        synchronized (instantStatsLock) {
+            instantThawStats.clear();
+            try {
+                File f = new File(instantStatsPath);
+                if (!f.exists() || f.length() <= 0) {
+                    return;
+                }
+                String text = readSmallFile(f, 256 * 1024);
+                org.json.JSONObject root = new org.json.JSONObject(text);
+                org.json.JSONObject stats = root.optJSONObject("stats");
+                if (stats == null) {
+                    return;
+                }
+                java.util.Iterator<String> it = stats.keys();
+                while (it.hasNext()) {
+                    String key = it.next();
+                    org.json.JSONArray arr = stats.optJSONArray(key);
+                    if (key == null || key.isEmpty() || arr == null) {
+                        continue;
+                    }
+                    List<Long> times = new ArrayList<>();
+                    for (int i = 0; i < arr.length(); i++) {
+                        long t = arr.optLong(i, 0L);
+                        if (t > 0) {
+                            times.add(t);
+                        }
+                    }
+                    if (!times.isEmpty()) {
+                        instantThawStats.put(key, times);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void persistInstantStatsLocked() {
+        try {
+            org.json.JSONObject root = new org.json.JSONObject();
+            root.put("boot", currentBootId());
+            org.json.JSONObject stats = new org.json.JSONObject();
+            for (Map.Entry<String, List<Long>> e : instantThawStats.entrySet()) {
+                org.json.JSONArray arr = new org.json.JSONArray();
+                for (Long t : e.getValue()) {
+                    arr.put(t.longValue());
+                }
+                stats.put(e.getKey(), arr);
+            }
+            root.put("stats", stats);
+            writeTextFile(new File(instantStatsPath), root.toString());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void recordInstantSystemThaw(String key) {
+        long now = System.currentTimeMillis();
+        long cutoff = now - 60L * 60L * 1000L;
+        synchronized (instantStatsLock) {
+            List<Long> times = instantThawStats.get(key);
+            if (times == null) {
+                times = new ArrayList<>();
+                instantThawStats.put(key, times);
+            }
+            times.add(now);
+            while (!times.isEmpty() && times.get(0) < cutoff) {
+                times.remove(0);
+            }
+            while (times.size() > INSTANT_STATS_MAX_KEEP) {
+                times.remove(0);
+            }
+            persistInstantStatsLocked();
+        }
+        lastEvent = "instant_sys_thaw " + key;
+        android.util.Log.i("JinLite", "instant_sys_thaw " + key);
+    }
+
+    private boolean isStillListedForInstant(String pkg) {
+        return relayFrozen.contains(pkg) || relayFrozen.contains(pkg + "@0");
+    }
+
+    /** 返回可执行即停的包名（主用户纯包名）；不满足立即返回 null。 */
+    private String instantKeyFor(String pkg, int userId) {
+        if (!instantStopEnabled || pkg == null || pkg.isEmpty() || userId != 0
+                || SELF_PKG.equals(pkg) || isOwnPackage(pkg) || isShellOnlyPackage(pkg)) {
+            return null;
+        }
+        if (whitelist.contains(pkg)) {
+            return null;
+        }
+        if (!isStillListedForInstant(pkg)) {
+            return null;
+        }
+        return instantStopTargets.contains(pkg) ? pkg : null;
+    }
+
+    /** 应用进入前台：取消待执行的即停任务；若处于即停则立即解除进程冻结。 */
+    private void onInstantForeground(String key) {
+        if (key == null || key.isEmpty()) {
+            return;
+        }
+        cancelPendingInstantBg(key);
+        if (!instantStopped.remove(key)) {
+            return;
+        }
+        String pidsStr = instantPids.remove(key);
+        boolean hadPid = pidsStr != null && !pidsStr.trim().isEmpty();
+        instantThawSeen.remove(key);
+        persistInstantState();
+        if (!hadPid) {
+            instantFreezeModes.remove(key);
+            lastEvent = "instant_fg_thaw " + key + " compat";
+            android.util.Log.i("JinLite", "instant_fg_thaw " + key + " compat cleared");
+            return;
+        }
+        final String pkg = packagePart(key);
+        final String pidsFinal = pidsStr;
+        io.execute(() -> {
+            boolean ok = thawInstantStored(key, pidsFinal, pkg);
+            lastEvent = "instant_fg_thaw " + key + (ok ? "" : " err");
+            android.util.Log.i("JinLite", "instant_fg_thaw " + key + " ok=" + ok);
+        });
+    }
+
+    private void scheduleInstantBg(String pkg, int userId) {
+        final String key = instantKeyFor(pkg, userId);
+        if (key == null || instantStopped.contains(key) || pendingInstantBg.containsKey(key)) {
+            return;
+        }
+        final Runnable task = () -> {
+            pendingInstantBg.remove(key);
+            try {
+                if (instantKeyFor(pkg, userId) == null || key.equals(fgKey)) {
+                    return;
+                }
+                if (alreadyFrozen(pkg, userId)) {
+                    forgetInstantStopped(key);
+                    return;
+                }
+                io.execute(() -> freezeInstant(key));
+            } catch (Throwable t) {
+                android.util.Log.w("JinLite", "snapshot 即停失败 " + key, t);
+            }
+        };
+        pendingInstantBg.put(key, task);
+        handler.postDelayed(task, INSTANT_BG_DELAY_MS);
+    }
+
+    private void cancelPendingInstantBg(String key) {
+        if (key == null) {
+            return;
+        }
+        Runnable r = pendingInstantBg.remove(key);
+        if (r != null) {
+            handler.removeCallbacks(r);
+        }
+    }
+
+    private void cancelAllPendingInstantBg() {
+        synchronized (pendingInstantBg) {
+            for (Runnable r : pendingInstantBg.values()) {
+                handler.removeCallbacks(r);
+            }
+            pendingInstantBg.clear();
+        }
+    }
+
+    private void forgetInstantStopped(String key) {
+        if (key == null || key.isEmpty()) {
+            return;
+        }
+        cancelPendingInstantBg(key);
+        boolean changed = instantStopped.remove(key);
+        instantPids.remove(key);
+        instantFreezeModes.remove(key);
+        instantThawSeen.remove(key);
+        if (changed) {
+            persistInstantState();
+        }
+    }
+
+    private void freezeInstant(String key) {
+        if (!instantStopEnabled || !instantStopTargets.contains(key)) {
+            return;
+        }
+        String pkg = packagePart(key);
+        if (pkg.isEmpty() || key.equals(fgKey) || alreadyFrozen(pkg, 0)) {
+            return;
+        }
+        if (instantStopped.contains(key)) {
+            return;
+        }
+        // Root 直冻优先：不依赖系统冻结器开关，直接写 cgroup.freeze；Shizuku(shell) 无法写，跳过。
+        if (rootDaemon) {
+            List<String> prePids = pidof(pkg);
+            if (!prePids.isEmpty() && freezeInstantByCgroup(prePids)) {
+                if (!instantCgroupAvailable) {
+                    instantCgroupAvailable = true;
+                    instantCompatDetected = false;
+                }
+                recordInstantFrozen(key, prePids, "cgroup");
+                return;
+            }
+        }
+        if (refreshInstantCompat()) {
+            freezeInstantCompat(key, pkg);
+            return;
+        }
+        AmResult r = execAm("freeze", pkg);
+        if (!r.ok) {
+            lastEvent = "instant_freeze_fail " + key + " " + r.out;
+            android.util.Log.w("JinLite", "instant_freeze_fail " + key + " " + r.out);
+            // 系统冻结器实际不可用（如 HyperOS 关闭 cached_apps_freezer）：自动回退即止强停
+            instantCompatDetected = true;
+            freezeInstantCompat(key, pkg);
+            return;
+        }
+        List<String> pids = pidof(pkg);
+        if (pids.isEmpty()) {
+            // 没有运行中的进程，不留下冻结标记
+            execAm("unfreeze", pkg);
+            lastEvent = "instant_skip_noprocess " + key;
+            return;
+        }
+        recordInstantFrozen(key, pids, "am");
+    }
+
+    private void recordInstantFrozen(String key, List<String> pids, String mode) {
+        StringBuilder pidsStr = new StringBuilder();
+        for (int i = 0; i < pids.size(); i++) {
+            if (i > 0) {
+                pidsStr.append(',');
+            }
+            pidsStr.append(pids.get(i));
+        }
+        instantStopped.add(key);
+        instantPids.put(key, pidsStr.toString());
+        instantFreezeModes.put(key, mode);
+        instantThawSeen.remove(key);
+        persistInstantState();
+        lastEvent = "cgroup".equals(mode)
+                ? "instant_freeze " + key + " cgroup"
+                : "instant_freeze " + key;
+        android.util.Log.i("JinLite", "instant_freeze " + key + " mode=" + mode
+                + " pids=" + pidsStr);
+    }
+
+    /** Root 直冻：逐个进程写 cgroup.freeze=1，全部成功才算冻住；失败回滚，避免半冻状态。 */
+    private static boolean freezeInstantByCgroup(List<String> pids) {
+        List<String> frozen = new ArrayList<>();
+        for (String pid : pids) {
+            if (!writeCgroupFreeze(pid, true)) {
+                for (String done : frozen) {
+                    writeCgroupFreeze(done, false);
+                }
+                return false;
+            }
+            if (!waitCgroupFreezeState(pid, "1", 220L)) {
+                writeCgroupFreeze(pid, false);
+                for (String done : frozen) {
+                    writeCgroupFreeze(done, false);
+                }
+                return false;
+            }
+            frozen.add(pid);
+        }
+        return !frozen.isEmpty();
+    }
+
+    private static boolean waitCgroupFreezeState(String pid, String expected, long timeoutMs) {
+        long deadline = SystemClock.uptimeMillis() + timeoutMs;
+        while (true) {
+            String state = processFreezeState(pid);
+            if (expected.equals(state)) {
+                return true;
+            }
+            if (SystemClock.uptimeMillis() >= deadline) {
+                return false;
+            }
+            try {
+                Thread.sleep(10L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return expected.equals(processFreezeState(pid));
+            }
+        }
+    }
+
+    private static boolean writeCgroupFreeze(String pid, boolean freeze) {
+        File f = cgroupFreezeFile(pid);
+        return f != null && f.exists() && writeCgroupFreezeFile(f, freeze ? "1" : "0");
+    }
+
+    private static File cgroupFreezeFile(String pid) {
+        if (pid == null || pid.isEmpty()) {
+            return null;
+        }
+        String cgPath = null;
+        try (BufferedReader r = new BufferedReader(new FileReader("/proc/" + pid + "/cgroup"))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                if (line.startsWith("0::")) {
+                    cgPath = line.substring(3).trim();
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (cgPath == null || cgPath.isEmpty()) {
+            return null;
+        }
+        if (!cgPath.startsWith("/")) {
+            cgPath = "/" + cgPath;
+        }
+        return new File("/sys/fs/cgroup" + cgPath, "cgroup.freeze");
+    }
+
+    private static boolean writeCgroupFreezeFile(File f, String value) {
+        try (FileOutputStream out = new FileOutputStream(f, false)) {
+            out.write(value.getBytes("UTF-8"));
+            out.flush();
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean probeRootCgroupFreezeWritable() {
+        for (String pid : pidof(SELF_PKG)) {
+            if (probeCgroupWritablePid(pid)) {
+                return true;
+            }
+        }
+        File[] entries = new File("/proc").listFiles();
+        if (entries != null) {
+            int checked = 0;
+            for (File entry : entries) {
+                String name = entry.getName();
+                if (!name.matches("\\d+") || name.equals(String.valueOf(android.os.Process.myPid()))) {
+                    continue;
+                }
+                if (probeCgroupWritablePid(name)) {
+                    return true;
+                }
+                if (++checked >= 160) {
+                    break;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean probeCgroupWritablePid(String pid) {
+        File f = cgroupFreezeFile(pid);
+        if (f == null || !f.exists() || !"0".equals(readSmallFile(f, 16).trim())) {
+            return false;
+        }
+        // 写 0 到本就未冻结的进程，无状态副作用，用来验证 Root 对该 cgroup.freeze 真有写权限。
+        return writeCgroupFreezeFile(f, "0");
+    }
+
+    /** 解冻记录：Root 直冻先写 cgroup.freeze=0；按记录模式决定是否还需要 am unfreeze。 */
+    private boolean thawInstantStored(String key, String pidsStr, String pkg) {
+        String mode = instantFreezeModes.remove(key);
+        return thawInstantWithMode(mode, pidsStr, pkg);
+    }
+
+    private boolean thawInstantWithMode(String mode, String pidsStr, String pkg) {
+        boolean cgroupOk = false;
+        boolean anyAlive = false;
+        if (rootDaemon && pidsStr != null && !pidsStr.trim().isEmpty()) {
+            for (String pid : pidsStr.split(",")) {
+                pid = pid.trim();
+                if (pid.isEmpty()) {
+                    continue;
+                }
+                if (new File("/proc/" + pid).exists()) {
+                    anyAlive = true;
+                    if (writeCgroupFreeze(pid, false)) {
+                        cgroupOk = true;
+                    }
+                }
+            }
+        }
+        if ("cgroup".equals(mode)) {
+            return cgroupOk || !anyAlive;
+        }
+        AmResult r = execAm("unfreeze", pkg);
+        return cgroupOk || r.ok || !anyAlive;
+    }
+
+    private String instantModeName() {
+        if (instantCompatDetected) {
+            return "stop";
+        }
+        if (rootDaemon && instantCgroupAvailable) {
+            return "cgroup";
+        }
+        return "freeze";
+    }
+
+    /** Android 14 以下没有 am freeze：退后台时用 shell 的 force-stop 强停，回前台只清记录。 */
+    private void freezeInstantCompat(String key, String pkg) {
+        List<String> pids = pidof(pkg);
+        if (pids.isEmpty()) {
+            lastEvent = "instant_skip_noprocess " + key;
+            android.util.Log.i("JinLite", "instant_skip_noprocess " + key + " compat");
+            return;
+        }
+        if (!forceStopInstant(pkg)) {
+            lastEvent = "instant_stop_fail " + key;
+            android.util.Log.w("JinLite", "instant_stop_fail " + key);
+            return;
+        }
+        StringBuilder pidsStr = new StringBuilder();
+        for (int i = 0; i < pids.size(); i++) {
+            if (i > 0) {
+                pidsStr.append(',');
+            }
+            pidsStr.append(pids.get(i));
+        }
+        instantStopped.add(key);
+        // 兼容模式进程已被强停，不写 pid，避免系统解冻检测误判。
+        instantPids.remove(key);
+        instantThawSeen.remove(key);
+        persistInstantState();
+        lastEvent = "instant_stop_compat " + key;
+        android.util.Log.i("JinLite", "instant_stop_compat " + key + " pids=" + pidsStr);
+    }
+
+    private boolean hasInstantPid(String key) {
+        String pids = instantPids.get(key);
+        return pids != null && !pids.trim().isEmpty();
+    }
+
+    private static boolean probeInstantFreezerEnabled() {
+        if (android.os.Build.VERSION.SDK_INT < 34) {
+            return false;
+        }
+        try {
+            Object am = Class.forName("android.app.ActivityManager")
+                    .getMethod("getService").invoke(null);
+            if (am != null) {
+                Object enabled = am.getClass().getMethod("isAppFreezerEnabled").invoke(am);
+                if (enabled instanceof Boolean) {
+                    return (Boolean) enabled;
+                }
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("JinLite", "instant freezer probe fail " + t);
+        }
+        return false;
+    }
+
+    /** 每次按系统冻结器实际状态决定即停/即止。 */
+    private boolean refreshInstantCompat() {
+        if (rootDaemon && instantCgroupAvailable) {
+            instantCompatDetected = false;
+            return false;
+        }
+        boolean compat = !probeInstantFreezerEnabled();
+        instantCompatDetected = compat;
+        return compat;
+    }
+
+    private boolean forceStopInstant(String pkg) {
+        boolean invoked = false;
+        try {
+            Object am = Class.forName("android.app.ActivityManager")
+                    .getMethod("getService").invoke(null);
+            if (am != null) {
+                am.getClass().getMethod("forceStopPackage", String.class, int.class)
+                        .invoke(am, pkg, 0);
+                invoked = true;
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("JinLite", "instant forceStop binder 失败 " + pkg + " " + t);
+        }
+        if (invoked && waitInstantPidsGone(pkg, 500L)) {
+            return true;
+        }
+        AmResult r = execAm("force-stop", pkg);
+        if (!r.ok) {
+            lastEvent = "instant force-stop fail " + pkg + " " + r.out;
+            android.util.Log.w("JinLite", "instant force-stop fail " + pkg + " " + r.out);
+        }
+        return waitInstantPidsGone(pkg, 800L);
+    }
+
+    private static boolean waitInstantPidsGone(String pkg, long timeoutMs) {
+        long deadline = SystemClock.uptimeMillis() + timeoutMs;
+        while (true) {
+            if (pidof(pkg).isEmpty()) {
+                return true;
+            }
+            if (SystemClock.uptimeMillis() >= deadline) {
+                return false;
+            }
+            try {
+                Thread.sleep(40L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return pidof(pkg).isEmpty();
+            }
+        }
+    }
+
+    private void checkInstantSystemThawAsync() {
+        if (instantThawCheckRunning) {
+            return;
+        }
+        instantThawCheckRunning = true;
+        io.execute(() -> {
+            try {
+                checkInstantSystemThaw();
+            } catch (Throwable ignored) {
+            } finally {
+                instantThawCheckRunning = false;
+            }
+        });
+    }
+
+    /**
+     * 系统侧提前解冻检测：复用 screenPoll 每秒 tick，只在有即停应用时跑；
+     * 连续 1.5 秒观察到进程未冻结才记为一次「系统解冻」，不立刻追冻。
+     */
+    private void checkInstantSystemThaw() {
+        if (!instantStopEnabled) {
+            return;
+        }
+        List<String> keys;
+        synchronized (instantStopped) {
+            keys = new ArrayList<>(instantStopped);
+        }
+        if (keys.isEmpty()) {
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        for (String key : keys) {
+            if (!instantStopped.contains(key)) {
+                instantThawSeen.remove(key);
+                continue;
+            }
+            String pidsStr = instantPids.get(key);
+            if (pidsStr == null || pidsStr.trim().isEmpty()) {
+                continue;
+            }
+            boolean anyAlive = false;
+            boolean anyUnfrozen = false;
+            for (String pid : pidsStr.split(",")) {
+                pid = pid.trim();
+                if (pid.isEmpty()) {
+                    continue;
+                }
+                if (!new File("/proc/" + pid).exists()) {
+                    continue;
+                }
+                anyAlive = true;
+                String state = processFreezeState(pid);
+                if ("0".equals(state)) {
+                    anyUnfrozen = true;
+                }
+            }
+            if (!anyAlive) {
+                // 进程已退出，不算系统解冻，清掉旧状态
+                forgetInstantStopped(key);
+                continue;
+            }
+            if (!anyUnfrozen) {
+                instantThawSeen.remove(key);
+                continue;
+            }
+            Long since = instantThawSeen.get(key);
+            if (since == null) {
+                instantThawSeen.put(key, now);
+            } else if (now - since >= INSTANT_SYSTEM_THAW_CONFIRM_MS) {
+                if (instantStopped.remove(key)) {
+                    instantPids.remove(key);
+                    instantFreezeModes.remove(key);
+                    instantThawSeen.remove(key);
+                    persistInstantState();
+                    recordInstantSystemThaw(key);
+                }
+            }
+        }
+    }
+
+    /** 读取进程 cgroup.freeze 值："1" 冻结、"0" 未冻结、null 读不到。 */
+    private static String processFreezeState(String pid) {
+        try {
+            BufferedReader r = new BufferedReader(new FileReader("/proc/" + pid + "/cgroup"));
+            String line;
+            String cgPath = null;
+            while ((line = r.readLine()) != null) {
+                if (line.startsWith("0::")) {
+                    cgPath = line.substring(3).trim();
+                    break;
+                }
+            }
+            r.close();
+            if (cgPath == null || cgPath.isEmpty()) {
+                return null;
+            }
+            File f = new File("/sys/fs/cgroup" + cgPath + "/cgroup.freeze");
+            if (!f.exists()) {
+                return null;
+            }
+            String v = readSmallFile(f, 16).trim();
+            return v.isEmpty() ? null : v;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static final class AmResult {
+        final boolean ok;
+        final String out;
+
+        AmResult(boolean ok, String out) {
+            this.ok = ok;
+            this.out = out;
+        }
+    }
+
+    private static AmResult execAm(String action, String pkg) {
+        Process p = null;
+        try {
+            p = new ProcessBuilder("/system/bin/am", action, pkg)
+                    .redirectErrorStream(true).start();
+            long deadline = SystemClock.uptimeMillis() + 2500L;
+            boolean exited = false;
+            while (SystemClock.uptimeMillis() < deadline) {
+                try {
+                    p.exitValue();
+                    exited = true;
+                    break;
+                } catch (IllegalThreadStateException e) {
+                    Thread.sleep(25L);
+                }
+            }
+            if (!exited) {
+                p.destroy();
+                return new AmResult(false, "timeout");
+            }
+            StringBuilder sb = new StringBuilder();
+            BufferedReader r = new BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream(), "UTF-8"));
+            String line;
+            while ((line = r.readLine()) != null) {
+                if (sb.length() < 400) {
+                    sb.append(line).append(' ');
+                }
+            }
+            r.close();
+            int code = p.exitValue();
+            String out = sb.toString().trim();
+            String lower = out.toLowerCase(java.util.Locale.ROOT);
+            boolean ok = code == 0 && !lower.contains("exception")
+                    && !lower.startsWith("error") && !lower.contains("error:");
+            return new AmResult(ok, "code=" + code + " " + out);
+        } catch (Throwable t) {
+            return new AmResult(false, String.valueOf(t));
+        } finally {
+            if (p != null) {
+                try {
+                    p.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static List<String> pidof(String pkg) {
+        List<String> out = new ArrayList<>();
+        Process p = null;
+        try {
+            p = new ProcessBuilder("/system/bin/pidof", pkg).redirectErrorStream(true).start();
+            long deadline = SystemClock.uptimeMillis() + 1200L;
+            boolean exited = false;
+            while (SystemClock.uptimeMillis() < deadline) {
+                try {
+                    p.exitValue();
+                    exited = true;
+                    break;
+                } catch (IllegalThreadStateException e) {
+                    Thread.sleep(20L);
+                }
+            }
+            if (!exited) {
+                p.destroy();
+                return out;
+            }
+            BufferedReader r = new BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream(), "UTF-8"));
+            String line;
+            while ((line = r.readLine()) != null) {
+                for (String token : line.trim().split("\\s+")) {
+                    if (!token.isEmpty() && token.matches("\\d+")) {
+                        out.add(token);
+                    }
+                }
+            }
+            r.close();
+        } catch (Throwable ignored) {
+        } finally {
+            if (p != null) {
+                try {
+                    p.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return out;
+    }
+
     /** 应用当前是否仍带 FLAG_SUSPENDED（系统真值）。 */
     private boolean stillSuspended(String pkg, int userId) {
         try {
@@ -474,6 +1486,21 @@ public class JinLiteService extends IJinLite.Stub {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    private String commonProtectEvent(Set<String> fgSkip, Set<String> visSkip,
+                                      Map<String, String> extraProtect, String key, String pkg) {
+        if (isForegroundSkip(fgSkip, key, pkg)) {
+            return "保护:前台跳过 " + key;
+        }
+        if (isForegroundSkip(visSkip, key, pkg)) {
+            return "保护:窗口可见跳过 " + key;
+        }
+        String extraReason = extraProtect.get(pkg);
+        if (extraReason != null) {
+            return "保护:" + extraReason + "跳过 " + key;
+        }
+        return null;
     }
 
     /** 到点执行一条计划：直接走本进程已有的 IPackageManager 冻结/解冻方法。 */
@@ -499,17 +1526,9 @@ public class JinLiteService extends IJinLite.Stub {
                     continue;
                 }
                 if (p.freeze) {
-                    if (isForegroundSkip(fgSkip, key, pkg)) {
-                        lastEvent = "保护:前台跳过 " + key;
-                        continue;
-                    }
-                    if (isForegroundSkip(visSkip, key, pkg)) {
-                        lastEvent = "保护:窗口可见跳过 " + key;
-                        continue;
-                    }
-                    String extraReason = extraProtect.get(pkg);
-                    if (extraReason != null) {
-                        lastEvent = "保护:" + extraReason + "跳过 " + key;
+                    String skipEvent = commonProtectEvent(fgSkip, visSkip, extraProtect, key, pkg);
+                    if (skipEvent != null) {
+                        lastEvent = skipEvent;
                         continue;
                     }
                     if (alreadyFrozen(pkg, userId)) {
@@ -1321,6 +2340,9 @@ public class JinLiteService extends IJinLite.Stub {
                 + ";fgProtect=" + protectForeground
                 + ";pairs=" + companionPairs.size()
                 + ";refreeze=" + (refreezeUpdateEnabled ? "1" : "0")
+                + ";instant=" + (instantStopEnabled ? "1" : "0")
+                + "/" + instantStopTargets.size() + "/" + instantStopped.size()
+                + ";instantMode=" + instantModeName()
                 + ";last=" + lastEvent;
     }
 
@@ -1337,22 +2359,16 @@ public class JinLiteService extends IJinLite.Stub {
             org.json.JSONObject o = new org.json.JSONObject(json == null ? "{}" : json);
             this.protectVisible = o.optBoolean("protectVisible", false);
             this.protectMusic = o.optBoolean("protectMusic", false);
-            this.protectCall = o.optBoolean("protectCall", false);
-            this.protectRingtone = o.optBoolean("protectRingtone", false);
             this.protectRecording = o.optBoolean("protectRecording", false);
-            this.protectCamera = o.optBoolean("protectCamera", false);
             this.protectVpn = o.optBoolean("protectVpn", false);
             this.protectAccessibility = o.optBoolean("protectAccessibility", false);
-            this.protectIme = o.optBoolean("protectIme", false);
-            this.protectAutofill = o.optBoolean("protectAutofill", false);
         } catch (Throwable ignored) {
         }
     }
 
     private boolean anyExtraProtect() {
-        return protectVisible || protectMusic || protectCall || protectRingtone
-                || protectRecording || protectCamera || protectVpn
-                || protectAccessibility || protectIme || protectAutofill;
+        return protectVisible || protectMusic || protectRecording || protectVpn
+                || protectAccessibility;
     }
 
     @Override
@@ -1629,8 +2645,10 @@ public class JinLiteService extends IJinLite.Stub {
             return;
         }
         String key = keyOf(pkg, userId);
+        String prevKey = fgKey;
         if (isOwnPackage(pkg)) {
             fgKey = key;
+            scheduleInstantBgFromPrev(prevKey, key);
             // 进了凚再回到主应用（比如从列表/半屏面板冻了副应用后返回），算一次重新进入前台，
             // 清掉去重标记，返回主应用时才会重新联动解冻副应用
             lastPairMainKey = "";
@@ -1642,6 +2660,9 @@ public class JinLiteService extends IJinLite.Stub {
             // 这样锁屏计划触发「忽略前台应用」时仍能跳过锁屏前正在用的应用。
             // 回到桌面/其它壳页面才清空，避免把很早以前的应用当成前台。
             if (!"com.android.systemui".equals(pkg)) {
+                // Shizuku（shell）下 RunningTaskInfo 组件可能被抹掉，onTaskMovedToBack 不一定带包名；
+                // 统一在真正的前台切换点补一次即停兜底，不新增监听。
+                scheduleInstantBgFromPrev(prevKey, key);
                 lastRealKey = "";
                 lastPairMainKey = "";
             }
@@ -1649,7 +2670,22 @@ public class JinLiteService extends IJinLite.Stub {
         }
         fgKey = key;
         lastRealKey = key;
+        scheduleInstantBgFromPrev(prevKey, key);
+        onInstantForeground(key);
         onCompanionMainForeground(key);
+    }
+
+    /** 前台从 prevKey 切到 newKey 时，尝试把上一个真实应用交给即停（只命中列表内未冻结目标）。 */
+    private void scheduleInstantBgFromPrev(String prevKey, String newKey) {
+        if (prevKey == null || prevKey.isEmpty() || prevKey.equals(newKey)) {
+            return;
+        }
+        String pkg = packagePart(prevKey);
+        int u = userId(prevKey);
+        if (pkg.isEmpty() || u != 0) {
+            return;
+        }
+        scheduleInstantBg(pkg, u);
     }
 
     /** 主应用进入前台：把关联副应用里仍然冻结的实例顺手解冻。 */
@@ -1704,6 +2740,9 @@ public class JinLiteService extends IJinLite.Stub {
                         lastRealKey = key;
                     }
                     fgKey = key;
+                    if (!isOwnPackage(top) && !isShellOnlyPackage(top)) {
+                        onInstantForeground(key);
+                    }
                     onShortcutForeground(top);
                     if (!isOwnPackage(top) && !isShellOnlyPackage(top)) {
                         onCompanionMainForeground(key);
@@ -1778,7 +2817,7 @@ public class JinLiteService extends IJinLite.Stub {
         return m;
     }
 
-    /** 播放音乐/通话/铃声/录音/相机/VPN/无障碍/输入法/自动填充 → 跳过原因（一次 shell，缓存 800ms）。 */
+    /** 播放音乐/录音/VPN/无障碍 → 跳过原因（一次 shell，缓存 800ms）。 */
     private Map<String, String> extraReasonsNow() {
         int mask = extraMaskNow();
         if (mask == 0) {
@@ -1798,13 +2837,9 @@ public class JinLiteService extends IJinLite.Stub {
 
     private Map<String, String> queryExtraNow(int mask) {
         Map<String, String> out = new LinkedHashMap<>();
-        boolean needAudio = (mask & (1 | 2 | 4 | 8)) != 0;
-        boolean needTelecom = (mask & (2 | 4)) != 0;
-        boolean needCamera = (mask & 16) != 0;
+        boolean needAudio = (mask & (1 | 8)) != 0;
         boolean needVpn = (mask & 32) != 0;
         boolean needAcc = (mask & 64) != 0;
-        boolean needIme = (mask & 128) != 0;
-        boolean needAutofill = (mask & 256) != 0;
         boolean needPs = needVpn || needAudio;
         StringBuilder s = new StringBuilder();
         if (needPs) {
@@ -1813,15 +2848,7 @@ public class JinLiteService extends IJinLite.Stub {
         if (needAudio) {
             s.append("echo @@AUDIO@@; _a=$(dumpsys audio 2>/dev/null); ")
                     .append("printf '%s\\n' \"$_a\" | sed -n '/^  players:/,/ducked players/p'; ")
-                    .append("printf '%s\\n' \"$_a\" | grep -E 'mode = MODE_|rec (start|update|stop)'; ");
-        }
-        if (needTelecom) {
-            s.append("echo @@TELECOM@@; dumpsys telecom 2>/dev/null | ")
-                    .append("sed -n '/^  mCalls:/,/^  mCallAudioManager:/p'; ");
-        }
-        if (needCamera) {
-            s.append("echo @@CAMERA@@; dumpsys media.camera 2>/dev/null | ")
-                    .append("sed -n '/Active Camera Clients:/,/Allowed user IDs/p'; ");
+                    .append("printf '%s\\n' \"$_a\" | grep -E 'rec (start|update|stop)'; ");
         }
         if (needVpn) {
             s.append("echo @@VPN_ON@@; settings get secure always_on_vpn_app 2>/dev/null; ")
@@ -1831,13 +2858,6 @@ public class JinLiteService extends IJinLite.Stub {
         if (needAcc) {
             s.append("echo @@ACC@@; dumpsys accessibility 2>/dev/null | ")
                     .append("sed -n '/Bound services:/,/Client list info:/p'; ");
-        }
-        if (needIme) {
-            s.append("echo @@IME@@; dumpsys input_method 2>/dev/null | ")
-                    .append("grep -E 'mCurMethodId=|mCurId=|mEnabledInputMethodsStrCache='; ");
-        }
-        if (needAutofill) {
-            s.append("echo @@AUTOFILL@@; settings get secure autofill_service 2>/dev/null; ");
         }
         try {
             Process p = new ProcessBuilder("sh", "-c", s.toString())
@@ -1865,32 +2885,15 @@ public class JinLiteService extends IJinLite.Stub {
                 lookup = com.jin.freeze.core.ProtectParse.mapLookup(
                         com.jin.freeze.core.ProtectParse.parsePsUidMap(txt(sec, "@@PS@@")));
             }
-            Set<String> phone = phonePackagesNow();
             String audio = txt(sec, "@@AUDIO@@");
             if ((mask & 1) != 0) {
                 for (String pk : com.jin.freeze.core.ProtectParse.musicPkgs(audio, lookup)) {
                     out.putIfAbsent(pk, "music");
                 }
             }
-            if ((mask & 2) != 0) {
-                for (String pk : com.jin.freeze.core.ProtectParse.callPkgs(
-                        txt(sec, "@@TELECOM@@"), audio, phone)) {
-                    out.putIfAbsent(pk, "call");
-                }
-            }
-            if ((mask & 4) != 0) {
-                for (String pk : com.jin.freeze.core.ProtectParse.ringtonePkgs(audio, lookup, phone)) {
-                    out.putIfAbsent(pk, "ringtone");
-                }
-            }
             if ((mask & 8) != 0) {
                 for (String pk : com.jin.freeze.core.ProtectParse.recordingPkgs(audio)) {
                     out.putIfAbsent(pk, "recording");
-                }
-            }
-            if ((mask & 16) != 0) {
-                for (String pk : com.jin.freeze.core.ProtectParse.cameraPkgs(txt(sec, "@@CAMERA@@"))) {
-                    out.putIfAbsent(pk, "camera");
                 }
             }
             if ((mask & 32) != 0) {
@@ -1904,17 +2907,6 @@ public class JinLiteService extends IJinLite.Stub {
                     out.putIfAbsent(pk, "accessibility");
                 }
             }
-            if ((mask & 128) != 0) {
-                for (String pk : com.jin.freeze.core.ProtectParse.inputMethodPkgs(txt(sec, "@@IME@@"))) {
-                    out.putIfAbsent(pk, "ime");
-                }
-            }
-            if ((mask & 256) != 0) {
-                String pk = com.jin.freeze.core.ProtectParse.autofillPkg(txt(sec, "@@AUTOFILL@@"));
-                if (pk != null) {
-                    out.putIfAbsent(pk, "autofill");
-                }
-            }
         } catch (Throwable ignored) {
         }
         return out;
@@ -1923,24 +2915,6 @@ public class JinLiteService extends IJinLite.Stub {
     private static String txt(Map<String, StringBuilder> sec, String tag) {
         StringBuilder b = sec.get(tag);
         return b == null ? "" : b.toString();
-    }
-
-    private Set<String> phonePackagesNow() {
-        Set<String> out = new HashSet<>();
-        out.add("com.android.phone");
-        out.add("com.android.server.telecom");
-        try {
-            if (context != null) {
-                android.content.pm.ResolveInfo ri = context.getPackageManager().resolveActivity(
-                        new Intent(Intent.ACTION_DIAL),
-                        android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
-                if (ri != null && ri.activityInfo != null && ri.activityInfo.packageName != null) {
-                    out.add(ri.activityInfo.packageName);
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return out;
     }
 
     private static Boolean readBool(Object obj, String name) {
@@ -2092,6 +3066,20 @@ public class JinLiteService extends IJinLite.Stub {
                 @Override
                 public void onTaskMovedToBack(ActivityManager.RunningTaskInfo taskInfo) {
                     rememberTask(taskInfo);
+                    if (taskInfo != null) {
+                        String backPkg = pkgOfTask(taskInfo);
+                        if (backPkg == null) {
+                            backPkg = taskPkgs.get(taskInfo.taskId);
+                        }
+                        if (backPkg != null) {
+                            scheduleInstantBg(backPkg, userOfTask(taskInfo));
+                        } else {
+                            String fk = fgKey;
+                            if (!fk.isEmpty()) {
+                                scheduleInstantBg(packagePart(fk), userId(fk));
+                            }
+                        }
+                    }
                     scheduleBg(taskInfo);
                 }
 
@@ -2215,6 +3203,10 @@ public class JinLiteService extends IJinLite.Stub {
             // 后台定时名单内的应用划掉也立即处理，不需要额外开启划卡冻结（与 LSPosed 版一致）
             boolean bgTarget = bgEnabled && bgKeyFor(target, 0) != null;
             if (!swipeTarget && !bgTarget) {
+                // 划卡强冻未命中时，即停(Shizuku)按后台兜底冻住仍在运行的进程
+                if (instantKeyFor(target, u) != null) {
+                    scheduleInstantBg(target, u);
+                }
                 return;
             }
             lastEvent = "task_removed:" + target;
@@ -2739,23 +3731,22 @@ public class JinLiteService extends IJinLite.Stub {
                     lastEvent = "保护:有通知跳过 " + key;
                     continue;
                 }
-                if (isForegroundSkip(fgSkip, key, pkg)) {
-                    lastEvent = "保护:前台跳过 " + key;
-                    continue;
-                }
-                if (isForegroundSkip(visSkip, key, pkg)) {
-                    lastEvent = "保护:窗口可见跳过 " + key;
-                    continue;
-                }
-                String extraReason = extraProtect.get(pkg);
-                if (extraReason != null) {
-                    lastEvent = "保护:" + extraReason + "跳过 " + key;
+                String skipEvent = commonProtectEvent(fgSkip, visSkip, extraProtect, key, pkg);
+                if (skipEvent != null) {
+                    lastEvent = skipEvent;
                     continue;
                 }
                 // 隐藏与冻结相互独立：隐藏状态不阻止冻结，也不在冻结时改动隐藏状态
                 // 状态保持：已暂停/停用的应用各按原状态，冻结入口不改变它们
                 if (alreadyFrozen(pkg, userId)) {
                     continue;
+                }
+                // 划卡/锁屏/后台定时压制等强冻通道不受即停/即止影响：
+                // 当前是即停状态先解冻并清记录，再走原强冻逻辑
+                if (instantStopped.contains(key)) {
+                    String ipids = instantPids.get(key);
+                    thawInstantWithMode(instantFreezeModes.get(key), ipids, pkg);
+                    forgetInstantStopped(key);
                 }
                 boolean ok;
                 if (suspend && userId == 0) {
@@ -2766,6 +3757,9 @@ public class JinLiteService extends IJinLite.Stub {
                 forceStop(pkg, userId);
                 if (ok) {
                     statEvent(key, "freeze", recordLock ? "lock" : (allowForeground ? "swipe" : "bg"));
+                }
+                if (ok) {
+                    forgetInstantStopped(key);
                 }
                 if (ok && recordLock) {
                     recordLockFrozen(key);

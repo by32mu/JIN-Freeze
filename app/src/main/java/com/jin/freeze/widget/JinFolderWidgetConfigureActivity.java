@@ -544,7 +544,8 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
     }
 
     private void collectAppsByTag() {
-        // 分组沿用凚列表的自定义分组（用户应用 / 自定义标签），不新增「全部应用」
+        // 分组沿用凚列表的自定义分组（用户应用 / 自定义标签）；下面固定再提供「全部应用」，
+        // 避免名单跨多个分组（尤其 Shizuku 设备上用户应用 + 系统应用）时配置页看不全。
         Map<String, List<String>> tagMap = TagIndex.tagsOfKeys(this, appKeys);
         for (String key : appKeys) {
             List<String> tagIds = tagMap.get(key);
@@ -606,21 +607,19 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
     }
 
     private void addAllAppsChip(List<String> visibleTags) {
-        if (visibleTags.isEmpty()) {
-            byTag.put("all", new ArrayList<>(appKeys));
-            TextView chip = new TextView(this);
-            chip.setText("全部应用");
-            chip.setTextSize(13);
-            chip.setTypeface(Typeface.DEFAULT_BOLD);
-            chip.setSingleLine(true);
-            chip.setGravity(Gravity.CENTER);
-            chip.setPadding(Ui.dp(this, 16), Ui.dp(this, 7),
-                    Ui.dp(this, 16), Ui.dp(this, 7));
-            chip.setOnClickListener(v -> selectTag("all"));
-            tagChips.addView(chip);
-            chipViews.put("all", chip);
-            visibleTags.add("all");
-        }
+        byTag.put("all", new ArrayList<>(appKeys));
+        TextView chip = new TextView(this);
+        chip.setText("全部应用");
+        chip.setTextSize(13);
+        chip.setTypeface(Typeface.DEFAULT_BOLD);
+        chip.setSingleLine(true);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(Ui.dp(this, 16), Ui.dp(this, 7),
+                Ui.dp(this, 16), Ui.dp(this, 7));
+        chip.setOnClickListener(v -> selectTag("all"));
+        tagChips.addView(chip);
+        chipViews.put("all", chip);
+        visibleTags.add("all");
     }
 
     private void buildAppListContainer(LinearLayout parent) {
@@ -638,10 +637,9 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
         buildTagChipBar(parent);
 
         List<String> visibleTags = new ArrayList<>();
+        // 「全部应用」固定排在第一并默认选中：名单跨多个分组时也能一次看全、全选。
+        addAllAppsChip(visibleTags);
         buildTagChips(visibleTags);
-        if (visibleTags.isEmpty()) {
-            addAllAppsChip(visibleTags);
-        }
 
         buildAppListContainer(parent);
         selectTag(visibleTags.get(0));
@@ -676,8 +674,8 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
                 appListContainer.addView(row, rlp);
             } else {
                 View spacer = new View(this);
-                row.addView(spacer, new LinearLayout.LayoutParams(
-                        gap, ViewGroup.LayoutParams.WRAP_CONTENT));
+                // 纯占位 View 若用 WRAP_CONTENT，会被 ScrollView 量成整屏高，把后续行挤出可见区域
+                row.addView(spacer, new LinearLayout.LayoutParams(gap, 1));
             }
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -695,11 +693,9 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
         }
         for (int i = used % cols; i < cols; i++) {
             if (i > 0) {
-                row.addView(new View(this), new LinearLayout.LayoutParams(
-                        gap, ViewGroup.LayoutParams.WRAP_CONTENT));
+                row.addView(new View(this), new LinearLayout.LayoutParams(gap, 1));
             }
-            row.addView(new View(this), new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         }
     }
 
@@ -874,8 +870,8 @@ public class JinFolderWidgetConfigureActivity extends BaseActivity {
     }
 
     private void applyPrettySeekBar(SeekBar bar) {
-        int trackColor = (getColor(R.color.text_secondary) & 0x00FFFFFF) | 0x3D000000;
-        int thumbColor = getColor(R.color.text_secondary);
+        int trackColor = (Ui.color(this, R.color.text_secondary) & 0x00FFFFFF) | 0x3D000000;
+        int thumbColor = Ui.color(this, R.color.text_secondary);
         applyPrettySeekTrack(bar, trackColor);
         int th = Ui.dp(this, 3.5f);
         applyPrettySeekThumb(bar, thumbColor, th);

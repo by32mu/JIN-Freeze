@@ -493,13 +493,6 @@ public class RunningAppsActivity extends JinPanelActivity {
         return sum;
     }
 
-    private static final class Snap {
-        long total;
-        long idle;
-        final Map<Integer, Long> ticks = new HashMap<>();
-    }
-
-
     private static String section(String raw, String from, String to) {
         if (raw == null) {
             return "";
@@ -703,11 +696,9 @@ public class RunningAppsActivity extends JinPanelActivity {
             if (scope == 2 && e.system) {
                 continue;
             }
-            // 搜索：应用名 / 包名 / uid 任一命中即可（与耗电审计同一口径）
+            // 搜索：应用名 / 包名 / uid 任一命中，应用名支持拼音首字母与全拼
             if (!query.isEmpty()) {
-                String label = e.label == null ? "" : e.label.toLowerCase(java.util.Locale.US);
-                String pkg = e.pkg == null ? "" : e.pkg.toLowerCase(java.util.Locale.US);
-                if (!label.contains(query) && !pkg.contains(query)
+                if (!com.jin.freeze.core.SearchMatch.matchesApp(e.label, e.pkg, e.uid, query)
                         && !String.valueOf(e.uid).equals(query)) {
                     continue;
                 }

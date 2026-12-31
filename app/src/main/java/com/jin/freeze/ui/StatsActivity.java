@@ -2,9 +2,6 @@ package com.jin.freeze.ui;
 
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
@@ -21,11 +18,8 @@ import com.jin.freeze.R;
 import com.jin.freeze.core.AppIconCache;
 import com.jin.freeze.core.StatsStore;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -223,20 +217,6 @@ public class StatsActivity extends JinPanelActivity {
     }
 
 
-    private View bullet(String head, String value) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
-        TextView h = line(head + "：", 12, Ui.TEXT_SECONDARY, false);
-        h.setSingleLine(true);
-        row.addView(h);
-        TextView v = line(value == null || value.isEmpty() ? "暂无" : value,
-                12, Ui.TEXT_PRIMARY, false);
-        v.setSingleLine(true);
-        v.setEllipsize(TextUtils.TruncateAt.END);
-        row.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        return row;
-    }
 
 
 
@@ -401,32 +381,7 @@ public class StatsActivity extends JinPanelActivity {
         return row;
     }
 
-    private String rankOne(List<StatsStore.AppStat> list, String mode) {
-        if (list == null || list.isEmpty()) {
-            return "暂无";
-        }
-        StatsStore.AppStat st = list.get(0);
-        String name = labelFor(st.key);
-        if ("temp".equals(mode)) {
-            return name + "（临时解冻 " + st.tempThawCount + " 次）";
-        }
-        return name + "（" + (st.refreezeCount + st.freezeCount) + " 次）";
-    }
 
-    private String joinTop(List<StatsStore.AppStat> list, String mode, int maxN) {
-        if (list == null || list.isEmpty()) {
-            return "暂无";
-        }
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < list.size() && i < maxN; i++) {
-            if (i > 0) {
-                sb.append("、");
-            }
-            StatsStore.AppStat st = list.get(i);
-            sb.append(labelFor(st.key)).append(" ").append(st.unfreezeCount).append(" 次");
-        }
-        return sb.toString();
-    }
 
     private ImageView appIconView(String key) {
         ImageView iv = new ImageView(this);
@@ -478,91 +433,4 @@ public class StatsActivity extends JinPanelActivity {
         return label;
     }
 
-    /** 7 天冻结时长柱状图：每根柱子对应一天，底部显示日期，柱顶显示小时/分钟。 */
-    private final class TrendChartView extends View {
-        private final long[] values;
-        private final long[] days;
-        private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint valuePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        /** 柱子矩形复用，避免 onDraw 每根柱子 new RectF。 */
-        private final RectF barRect = new RectF();
-
-        TrendChartView(long[] values, long[] days) {
-            super(StatsActivity.this);
-            this.values = values;
-            this.days = days;
-            barPaint.setColor(Ui.blue(StatsActivity.this));
-            bgPaint.setColor(Ui.resolve(StatsActivity.this, R.color.divider));
-            textPaint.setColor(Ui.secondary(StatsActivity.this));
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setTextSize(Ui.dp(StatsActivity.this, 9.5f));
-            valuePaint.setColor(Ui.primary(StatsActivity.this));
-            valuePaint.setTextAlign(Paint.Align.CENTER);
-            valuePaint.setTextSize(Ui.dp(StatsActivity.this, 8.5f));
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) {
-                return;
-            }
-            int padLeft = Ui.dp(StatsActivity.this, 4);
-            int padRight = Ui.dp(StatsActivity.this, 4);
-            int padTop = Ui.dp(StatsActivity.this, 16);
-            int padBottom = Ui.dp(StatsActivity.this, 22);
-            int chartH = Math.max(1, h - padTop - padBottom);
-            int chartW = Math.max(1, w - padLeft - padRight);
-            int n = values.length;
-            float slot = chartW / (float) n;
-            float barW = Math.max(Ui.dp(StatsActivity.this, 10), slot * 0.42f);
-
-            long max = 0L;
-            for (long v : values) {
-                max = Math.max(max, v);
-            }
-            // 基线
-            canvas.drawRect(padLeft, padTop + chartH, w - padRight,
-                    padTop + chartH + Math.max(1, Ui.dp(StatsActivity.this, 0.6f)), bgPaint);
-            if (max <= 0) {
-                textPaint.setTextAlign(Paint.Align.CENTER);
-                canvas.drawText("最近 7 天暂无冻结记录",
-                        w / 2f, padTop + chartH / 2f, textPaint);
-                drawDateLabels(canvas, w, h, n, slot, padLeft, padBottom);
-                return;
-            }
-            for (int i = 0; i < n; i++) {
-                float cx = padLeft + slot * (i + 0.5f);
-                float ratio = (float) (values[i] / (double) max);
-                float bh = Math.max(values[i] > 0L ? Ui.dp(StatsActivity.this, 3) : 0f,
-                        chartH * ratio);
-                float left = cx - barW / 2f;
-                float top = padTop + chartH - bh;
-                barRect.set(left, top, left + barW, padTop + chartH);
-                canvas.drawRoundRect(barRect, barW / 2f, barW / 2f, barPaint);
-                if (values[i] > 0L) {
-                    long mins = Math.max(1L, Math.round(values[i] / 60000.0));
-                    String label = mins >= 60
-                            ? String.format(Locale.US, "%.1fh", mins / 60f)
-                            : (mins + "m");
-                    canvas.drawText(label, cx, Math.max(Ui.dp(StatsActivity.this, 10), top - Ui.dp(StatsActivity.this, 3)), valuePaint);
-                }
-            }
-            drawDateLabels(canvas, w, h, n, slot, padLeft, padBottom);
-        }
-
-        private void drawDateLabels(Canvas canvas, int w, int h, int n, float slot, int padLeft, int padBottom) {
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            float baseline = h - Ui.dp(StatsActivity.this, 6);
-            for (int i = 0; i < n; i++) {
-                float cx = padLeft + slot * (i + 0.5f);
-                String label = i == n - 1 ? "今天" : StatsStore.formatDayLabel(days[i]);
-                canvas.drawText(label, cx, baseline, textPaint);
-            }
-        }
-    }
 }

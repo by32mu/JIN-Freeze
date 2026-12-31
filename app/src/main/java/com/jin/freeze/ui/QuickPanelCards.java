@@ -156,6 +156,19 @@ public final class QuickPanelCards {
         }
     }
 
+    private static void postToUi(Context c, final LinearLayout list, final Runnable body) {
+        android.app.Activity act = unwrap(c);
+        if (act == null) {
+            return;
+        }
+        act.runOnUiThread(() -> {
+            if (!list.isAttachedToWindow()) {
+                return;
+            }
+            body.run();
+        });
+    }
+
     /** 两帧 /proc/stat + 一次 ps，算每个 pid 的 CPU 增量，再按 uid 汇成应用。 */
     private static void sampleRunning(Context c, final LinearLayout list,
                                       final TextView stat, final boolean cpuMetric) {
@@ -184,14 +197,7 @@ public final class QuickPanelCards {
             final String raw = r == null || r.out == null ? "" : r.out;
             final List<Row> rows = parseRunning(c, raw, cpuMetric);
             final boolean readFailed = raw.trim().isEmpty();
-            android.app.Activity act = unwrap(c);
-            if (act == null) {
-                return;
-            }
-            act.runOnUiThread(() -> {
-                if (!list.isAttachedToWindow()) {
-                    return;
-                }
+            postToUi(c, list, () -> {
                 if (rows.isEmpty()) {
                     // 读取失败时保留上一帧，不把已有内容清成一行错误提示；
                     // 命令成功但过滤后没有第三方应用时，给中性提示，别误报「授权失败」
@@ -361,14 +367,7 @@ public final class QuickPanelCards {
             if (!picked.isEmpty()) {
                 lastCpuRows = picked;
             }
-            android.app.Activity act = unwrap(c);
-            if (act == null) {
-                return;
-            }
-            act.runOnUiThread(() -> {
-                if (!list.isAttachedToWindow()) {
-                    return;
-                }
+            postToUi(c, list, () -> {
                 if (picked.isEmpty()) {
                     if (list.getChildCount() == 0) {
                         list.addView(Ui.text(c,
@@ -565,14 +564,7 @@ public final class QuickPanelCards {
                 }
             } catch (Throwable ignored) {
             }
-            android.app.Activity act = unwrap(c);
-            if (act == null) {
-                return;
-            }
-            act.runOnUiThread(() -> {
-                if (!list.isAttachedToWindow()) {
-                    return;
-                }
+            postToUi(c, list, () -> {
                 if (rows.isEmpty()) {
                     list.removeAllViews();
                     list.addView(Ui.text(c, "今日暂无统计数据", 10, Ui.TEXT_SECONDARY, false));
@@ -625,14 +617,7 @@ public final class QuickPanelCards {
             PrivShell.Result r = PrivShell.exec(cmd, 25);
             final String raw = r == null ? "" : r.out;
             final List<Row> rows = parseAudit(c, raw);
-            android.app.Activity act = unwrap(c);
-            if (act == null) {
-                return;
-            }
-            act.runOnUiThread(() -> {
-                if (!list.isAttachedToWindow()) {
-                    return;
-                }
+            postToUi(c, list, () -> {
                 if (rows.isEmpty()) {
                     // 过滤后没有第三方唤醒时给一句说明，已有内容则原样保留
                     if (list.getChildCount() == 0) {
@@ -757,14 +742,7 @@ public final class QuickPanelCards {
             final com.jin.freeze.core.BatteryRepo.Info info =
                     com.jin.freeze.core.BatteryRepo.read(c);
             final List<Row> rows = batteryRows(info);
-            android.app.Activity act = unwrap(c);
-            if (act == null) {
-                return;
-            }
-            act.runOnUiThread(() -> {
-                if (!list.isAttachedToWindow()) {
-                    return;
-                }
+            postToUi(c, list, () -> {
                 // 只有五行、30 秒才刷一次，直接重建最省事，也不会有图标错位
                 list.removeAllViews();
                 for (Row r : rows) {

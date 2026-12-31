@@ -9,8 +9,8 @@ import android.content.res.Configuration;
 
 import com.jin.freeze.core.AuthMode;
 import com.jin.freeze.core.PrivShell;
-import com.jin.freeze.core.RelayConfig;
-import com.jin.freeze.core.ShizukuGate;
+import com.jin.freeze.core.relay.RelayConfig;
+import com.jin.freeze.core.shizuku.ShizukuProcessInit;
 import com.jin.freeze.core.ShortcutSync;
 import com.jin.freeze.ui.LiquidClock;
 import com.jin.freeze.ui.ThemeMode;
@@ -77,7 +77,6 @@ public class JinApp extends Application {
         return t;
     });
 
-
     /**
      * vivo / iQOO 兼容：只把桌面解析到的入口 alias 切到 LaunchActivity（独立 entry 任务，
      * 与用户此前确认 vivo 正常的 2.30.4 入口结构一致）。其他品牌保持 MainLauncher
@@ -137,6 +136,8 @@ public class JinApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        // V27.1-1：全新安装和升级用户首次启动都自动选中羊年
+        com.jin.freeze.ui.Skin.migrateGoatForV2711Upgrade(this);
         applyVivoLauncherAlias();
         // 「主题模式」先于任何界面创建下发，避免冷启动先按系统深浅画一帧再跳色
         ThemeMode.apply(this);
@@ -144,29 +145,24 @@ public class JinApp extends Application {
         LiquidClock.init(this);
         AuthMode.init(this);
         PrivShell.init(this);
+        installCrashRecorder();
         // 免解中继可能作为进程首个入口被系统拉起：先让 ShizukuGate 拿到 Context，
         // 否则 authorized() 会因 appCtx==null 误判未授权，Shizuku 通道直接退化。
-        ShizukuGate.installed(this);
+        ShizukuProcessInit.prepare(this);
         // Shizuku 模式必须同步把 Binder 注册好，快捷方式解冻要靠它；
         // root / Dhizuku 模式不在快捷方式热路径上，丢后台做，避免冷启动白白多等 30~50ms。
         String authPref = AuthMode.get();
-        final boolean shizukuHot = AuthMode.SHIZUKU.equals(authPref) || AuthMode.AUTO.equals(authPref);
+        final boolean shizukuHot = ShizukuProcessInit.isHotChannel(authPref);
         if (shizukuHot) {
             // 与第三方 Shizuku 兼容管理器（如 Stellar）对齐：主动向本应用的 ShizukuProvider
             // 请求一次 Binder，确保服务端下发的 Binder 已在进程内完成注册。
-            try {
-                rikka.shizuku.ShizukuProvider.requestBinderForNonProviderProcess(this);
-            } catch (Throwable ignored) {
-            }
+            ShizukuProcessInit.requestBinder(this);
         }
         // 以下是 UI / 定时任务 / 快捷方式维护类初始化，QuickLaunchActivity 热路径用不到；
         // 全部并进一次后台初始化，把冷启动点快捷方式的 Application.onCreate 压到最短。
         INIT.execute(() -> {
             if (!shizukuHot) {
-                try {
-                    rikka.shizuku.ShizukuProvider.requestBinderForNonProviderProcess(this);
-                } catch (Throwable ignored) {
-                }
+                ShizukuProcessInit.requestBinder(this);
             }
             try {
                 RelayConfig.sync(this);
@@ -212,6 +208,73 @@ public class JinApp extends Application {
                     + " 10017 allow", 8));
         }
         // 隐私模式：照冰箱做法，锁的生命周期挂在 BaseActivity 的 onResume/onPause（见 AppLock）
+    }
+
+    /** 未捕获异常留证：写 files/crash_last.txt，供诊断包 crash_anr.txt 读取；不改变原有崩溃流程。 */
+    private static volatile boolean crashRecording;
+
+    private void installCrashRecorder() {
+        try {
+            final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+            Thread.setDefaultUncaughtExceptionHandler((thread, err) -> {
+                try {
+                    recordCrash(thread, err);
+                } catch (Throwable ignored) {
+                }
+                if (prev != null) {
+                    prev.uncaughtException(thread, err);
+                } else {
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                    System.exit(10);
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void recordCrash(Thread thread, Throwable err) {
+        if (crashRecording || err == null) {
+            return;
+        }
+        crashRecording = true;
+        try {
+            String ver = "?";
+            try {
+                PackageManager pm = getPackageManager();
+                android.content.pm.PackageInfo pi = pm.getPackageInfo(getPackageName(), 0);
+                ver = pi.versionName + "(" + pi.versionCode + ")";
+            } catch (Throwable ignored) {
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append("==== ").append(new java.text.SimpleDateFormat(
+                    "yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(new java.util.Date()))
+                    .append(" | 凚 ").append(ver)
+                    .append(" | 通道 ").append(AuthMode.get())
+                    .append(" | 线程 ").append(thread == null ? "?" : thread.getName())
+                    .append(" ====\n");
+            java.io.StringWriter sw = new java.io.StringWriter();
+            err.printStackTrace(new java.io.PrintWriter(sw));
+            String trace = sw.toString();
+            if (trace.length() > 6000) {
+                trace = trace.substring(0, 6000) + "\n…（截断）";
+            }
+            sb.append(trace).append('\n');
+            byte[] data = sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            java.io.File f = new java.io.File(getFilesDir(), "crash_last.txt");
+            try {
+                if (f.exists() && f.length() + data.length > 32768L) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            } catch (Throwable ignored) {
+            }
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(f, true)) {
+                out.write(data);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            crashRecording = false;
+        }
     }
 
     @Override

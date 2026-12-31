@@ -96,13 +96,23 @@ public final class TileStore {
         return 0;
     }
 
-    /**
-     * 给页面占一个空槽位。
-     *
-     * @return 占到的槽位号；槽位满了返回 0
-     */
-    public static int alloc(Context c, String key, String name, String pkg, String cls) {
-        return alloc(c, key, name, pkg, cls, "");
+
+    private static boolean writeSlot(Context c, JSONObject o, int slot, String key, String name,
+                                     String pkg, String cls, String iconPath) {
+        try {
+            JSONObject s = new JSONObject();
+            s.put("key", key);
+            s.put("name", name);
+            s.put("pkg", pkg);
+            s.put("cls", cls);
+            s.put("icon", iconPath == null ? "" : iconPath);
+            s.put("at", System.currentTimeMillis());
+            o.put(String.valueOf(slot), s);
+        } catch (Throwable t) {
+            return false;
+        }
+        prefs(c).edit().putString(KEY_SLOTS, o.toString()).apply();
+        return true;
     }
 
     /** 同上，另外记下自定义图标路径（空 = 用页面自己的图标）。 */
@@ -111,66 +121,16 @@ public final class TileStore {
         JSONObject o = all(c);
         for (int i = 1; i <= SLOTS; i++) {
             if (o.optJSONObject(String.valueOf(i)) == null) {
-                try {
-                    JSONObject s = new JSONObject();
-                    s.put("key", key);
-                    s.put("name", name);
-                    s.put("pkg", pkg);
-                    s.put("cls", cls);
-                    s.put("icon", iconPath == null ? "" : iconPath);
-                    s.put("at", System.currentTimeMillis());
-                    o.put(String.valueOf(i), s);
-                } catch (Throwable ignored) {
+                if (!writeSlot(c, o, i, key, name, pkg, cls, iconPath)) {
                     return 0;
                 }
-                prefs(c).edit().putString(KEY_SLOTS, o.toString()).apply();
                 return i;
             }
         }
         return 0;
     }
 
-    /** 槽位是否被别人（不是这个页面）占着。 */
-    public static boolean takenByOther(Context c, int slot, String pkg, String cls) {
-        Slot s = slot(c, slot);
-        if (s == null) {
-            return false;
-        }
-        return !(pkg != null && pkg.equals(s.pkg) && cls != null && cls.equals(s.cls));
-    }
 
-    /**
-     * 把页面绑到指定槽位（用户自己挑第几个磁贴）。
-     *
-     * <p>同一个页面换槽位时会顺手解掉旧槽位，避免一个页面占两格。
-     *
-     * @return 绑定成功返回槽位号；该槽位已被别的页面占用返回 0
-     */
-    public static int bind(Context c, int slot, String key, String name,
-                           String pkg, String cls, String iconPath) {
-        if (slot < 1 || slot > SLOTS || takenByOther(c, slot, pkg, cls)) {
-            return 0;
-        }
-        int old = slotOf(c, pkg, cls);
-        JSONObject o = all(c);
-        if (old > 0 && old != slot) {
-            o.remove(String.valueOf(old));
-        }
-        try {
-            JSONObject s = new JSONObject();
-            s.put("key", key == null ? "" : key);
-            s.put("name", name == null ? "" : name);
-            s.put("pkg", pkg == null ? "" : pkg);
-            s.put("cls", cls == null ? "" : cls);
-            s.put("icon", iconPath == null ? "" : iconPath);
-            s.put("at", System.currentTimeMillis());
-            o.put(String.valueOf(slot), s);
-        } catch (Throwable t) {
-            return 0;
-        }
-        prefs(c).edit().putString(KEY_SLOTS, o.toString()).apply();
-        return slot;
-    }
 
     /**
      * 强行把页面绑到指定槽位：槽位上原来那个页面直接被顶掉。
@@ -189,19 +149,10 @@ public final class TileStore {
         if (old > 0 && old != slot) {
             o.remove(String.valueOf(old));
         }
-        try {
-            JSONObject s = new JSONObject();
-            s.put("key", key == null ? "" : key);
-            s.put("name", name == null ? "" : name);
-            s.put("pkg", pkg == null ? "" : pkg);
-            s.put("cls", cls == null ? "" : cls);
-            s.put("icon", iconPath == null ? "" : iconPath);
-            s.put("at", System.currentTimeMillis());
-            o.put(String.valueOf(slot), s);
-        } catch (Throwable t) {
+        if (!writeSlot(c, o, slot, key == null ? "" : key, name == null ? "" : name,
+                pkg == null ? "" : pkg, cls == null ? "" : cls, iconPath)) {
             return 0;
         }
-        prefs(c).edit().putString(KEY_SLOTS, o.toString()).apply();
         return slot;
     }
 
@@ -225,9 +176,4 @@ public final class TileStore {
         prefs(c).edit().putString(KEY_SLOTS, o.toString()).apply();
     }
 
-    /** 用在列表里显示「已在磁贴 N」。 */
-    public static String describe(Context c, String pkg, String cls) {
-        int s = slotOf(c, pkg, cls);
-        return s == 0 ? "" : "磁贴 " + s;
-    }
 }

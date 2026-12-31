@@ -14,6 +14,7 @@ import android.content.res.Configuration;
  *       类名 LiquidGlass* 与枚举 LIQUID_GLASS 是内部代号，不再等于显示名</li>
  *   <li>{@link #LIQUID} 「流光」——渐变 + 缓慢漂移的色光</li>
  *   <li>{@link #DEFAULT} 「经典」——纯色底或自定义壁纸（原默认皮肤，改名后排在列表末尾）</li>
+ *   <li>{@link #GOAT} 「羊年」——2027 丁未羊年主题，暖红金柔光 + 玻璃面板</li>
  * </ul>
  * 列表顺序见 {@link #ORDER}；取值与列表行号的互转用 {@link #indexOf(int)} / {@link #at(int)}。
  * 「默认」与流光都属「铺底皮肤」：忽略自定义壁纸、整页铺一层底色、弹窗/按钮走玻璃底，
@@ -54,11 +55,13 @@ public final class Skin {
     private static final int LEGACY_DEEP_GRAY = 8;
     /** 旧「深空灰」皮肤的存档值（已移除）：其配色已成为默认深色，读档映射回 {@link #TREASURE}。 */
     private static final int LEGACY_CLASSIC_GRAY = 9;
+    /** 「羊年」——2027 丁未羊年主题，暖红金配色，复用光影家族的柔光 + 玻璃引擎。 */
+    public static final int GOAT = 10;
 
     /** 皮肤显示名，下标即皮肤值。下标 8 / 9 是旧「深灰」「深空灰」占位（读档已被映射，不会被取到）。
      *  典藏改名「默认」（出厂默认皮肤），原「默认」改「经典」，原「经典」改「黑白」。 */
     public static final String[] NAMES = {"黑白", "流光", "经典", "光影", "光晕", "冰霜", "深海", "默认",
-            "（旧深灰，已并入默认）", "（旧深空灰，已并入默认）"};
+            "（旧深灰，已并入默认）", "（旧深空灰，已并入默认）", "羊年"};
     public static final int COUNT = NAMES.length;
 
     /**
@@ -68,10 +71,10 @@ public final class Skin {
     public static final int[] SOFT_GLOW_VALUES = {LIQUID_GLASS, GLASS, FROST, ABYSS};
     public static final String[] SOFT_GLOW_NAMES = {"光晕", "光影", "冰霜", "深海"};
 
-    /** 选择列表的显示顺序：默认、经典、黑白、柔光、流光。 */
-    public static final String[] PICKER_NAMES = {"默认", "经典", "黑白", "柔光", "流光"};
+    /** 选择列表的显示顺序：默认、经典、黑白、柔光、流光、羊年。 */
+    public static final String[] PICKER_NAMES = {"默认", "经典", "黑白", "柔光", "流光", "羊年"};
     /** PICKER_NAMES 各行对应的皮肤值；柔光行用 {@link #SOFT_GLOW_VALUES}[0] 作默认。 */
-    private static final int[] PICKER_SKINS = {TREASURE, CLASSIC, DEFAULT, LIQUID_GLASS, LIQUID};
+    private static final int[] PICKER_SKINS = {TREASURE, CLASSIC, DEFAULT, LIQUID_GLASS, LIQUID, GOAT};
     /** 「柔光」行在 PICKER_NAMES 里的下标：3；弹窗的 which 判断一律用这个常量。 */
     public static final int SOFT_GLOW_PICKER_INDEX = 3;
 
@@ -91,13 +94,41 @@ public final class Skin {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    /** V27.1-1 首次启动自动选羊年的一次性迁移标记。 */
+    private static final String KEY_GOAT_UPGRADE_DONE = "goat_v2711_upgrade_done";
+
+    /**
+     * 仅 V27.1-1：全新安装和旧版本升级用户首次启动都自动选为羊年；
+     * 后续版本 versionName 改变后不再执行。stored() 的出厂缺省仍保持 TREASURE。
+     */
+    public static void migrateGoatForV2711Upgrade(Context c) {
+        if (c == null) {
+            return;
+        }
+        try {
+            String vn = c.getPackageManager()
+                    .getPackageInfo(c.getPackageName(), 0).versionName;
+            if (!"V27.1-1".equals(vn)) {
+                return;
+            }
+            SharedPreferences p = prefs(c);
+            if (p.getBoolean(KEY_GOAT_UPGRADE_DONE, false)) {
+                return;
+            }
+            p.edit().putInt(KEY, GOAT)
+                    .putBoolean(KEY_GOAT_UPGRADE_DONE, true)
+                    .commit();
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static int valid(int v) {
         // 旧存档的「深灰」（8）并入默认；「深空灰」（9）的配色已成为默认深色，同样并入
         if (v == LEGACY_DEEP_GRAY || v == LEGACY_CLASSIC_GRAY) {
             return TREASURE;
         }
         if (v == LIQUID || v == CLASSIC || v == GLASS || v == LIQUID_GLASS
-                || v == FROST || v == ABYSS || v == TREASURE) {
+                || v == FROST || v == ABYSS || v == TREASURE || v == GOAT) {
             return v;
         }
         return DEFAULT;
@@ -138,25 +169,13 @@ public final class Skin {
         return c != null && get(c) == CLASSIC;
     }
 
-    /** 当前是否为「光影」皮肤（柔光玻璃板）。 */
-    public static boolean glass(Context c) {
-        return c != null && get(c) == GLASS;
-    }
 
     /** 当前是否为「光晕」皮肤（模糊壁纸透底 + 光影式细边，中心透明）。 */
     public static boolean liquidGlass(Context c) {
         return c != null && get(c) == LIQUID_GLASS;
     }
 
-    /** 当前是否为「冰霜」皮肤（冰蓝白霜玻璃）。 */
-    public static boolean frost(Context c) {
-        return c != null && get(c) == FROST;
-    }
 
-    /** 当前是否为「深海」皮肤（深海底 + 磨砂面板）。 */
-    public static boolean abyss(Context c) {
-        return c != null && get(c) == ABYSS;
-    }
 
     /** 当前是否为「典藏」皮肤（浅色冰霜平滑 + 深色光晕）。 */
     public static boolean treasure(Context c) {
@@ -173,7 +192,7 @@ public final class Skin {
             return -1;
         }
         int v = get(c);
-        return v == GLASS || v == FROST || v == ABYSS || v == TREASURE ? v : -1;
+        return v == GLASS || v == FROST || v == ABYSS || v == TREASURE || v == GOAT ? v : -1;
     }
 
     /** 四款玻璃皮肤都算：弹窗/按钮/卡片要走玻璃层而不是纯色卡片。 */
@@ -193,10 +212,6 @@ public final class Skin {
         return v == LIQUID || v == CLASSIC || glassFamily(c) >= 0 || v == LIQUID_GLASS;
     }
 
-    /** 皮肤显示名。 */
-    public static String name(Context c) {
-        return name(get(c));
-    }
 
     /** 指定皮肤值对应的显示名。 */
     public static String name(int skin) {
@@ -262,17 +277,6 @@ public final class Skin {
                 power == POWER_SAVER ? POWER_SAVER : POWER_PERFORMANCE).apply();
     }
 
-    /**
-     * 有色光需要按帧漂移的皮肤：只有流光。
-     * 「默认」（典藏）与「柔光」组都固定省电静止，「经典」「黑白」静态。
-     */
-    public static boolean animated(Context c) {
-        if (c == null) {
-            return false;
-        }
-        int v = get(c);
-        return v == LIQUID;
-    }
 
     /**
      * 有「性能 / 省电」这一档的皮肤：只有流光。
@@ -295,7 +299,7 @@ public final class Skin {
             return true;
         }
         int v = get(c);
-        if (isSoftGlow(v) || v == TREASURE) {
+        if (isSoftGlow(v) || v == TREASURE || v == GOAT) {
             return true;
         }
         return powerApplicable(c) && liquidPower(c) == POWER_SAVER;

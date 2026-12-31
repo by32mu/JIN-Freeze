@@ -724,9 +724,7 @@ public class PowerAuditActivity extends JinPanelActivity {
                 continue;
             }
             if (!query.isEmpty()) {
-                String name = b.label == null ? "" : b.label.toLowerCase(Locale.US);
-                if (!name.contains(query)
-                        && !b.pkg.toLowerCase(Locale.US).contains(query)
+                if (!com.jin.freeze.core.SearchMatch.matchesApp(b.label, b.pkg, b.uid, query)
                         && !String.valueOf(b.uid).equals(query)) {
                     continue;
                 }

@@ -1,9 +1,7 @@
 package com.jin.freeze.core;
 
-import android.app.Activity;
 import android.app.KeyguardManager;
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
 
 /**
@@ -94,10 +92,6 @@ public final class PrivacyGate {
         lastMark = System.currentTimeMillis();
     }
 
-    /** 兼容旧调用点：语义与 {@link #mark()} 相同。 */
-    public static void markVerified(Context c) {
-        mark();
-    }
 
     /**
      * 现在需不需要验证 = 开关开 且 距上次记时超过宽限时间（冰箱 {@code m0.g()}）。
@@ -110,33 +104,7 @@ public final class PrivacyGate {
         return System.currentTimeMillis() - lastMark > timeoutSec(c) * 1000L;
     }
 
-    /** 刚刚验证完（3 秒内）。保留给可能的相关调用点。 */
-    public static boolean justVerified(Context c) {
-        return lastMark > 0 && System.currentTimeMillis() - lastMark < 3000;
-    }
 
-    /**
-     * 弹系统验证界面（旧版实现残留，现已改走应用内 BiometricPrompt，正常不会被调用）。
-     *
-     * @return false 表示这台机器给不出验证界面，调用方应当**不放行**。
-     */
-    public static boolean request(Activity a, int requestCode) {
-        try {
-            KeyguardManager km =
-                    (KeyguardManager) a.getSystemService(Context.KEYGUARD_SERVICE);
-            if (km == null) {
-                return false;
-            }
-            Intent it = km.createConfirmDeviceCredentialIntent("已在凚开启隐私模式", "验证身份后才能进入");
-            if (it == null) {
-                return false;
-            }
-            a.startActivityForResult(it, requestCode);
-            return true;
-        } catch (Throwable t) {
-            return false;
-        }
-    }
 
     /** 滑块档位 → 秒数（0 档 = 立即）。 */
     public static int progressToSec(int progress) {

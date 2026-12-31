@@ -1,5 +1,9 @@
 package com.jin.freeze.core;
 
+import com.jin.freeze.core.sync.FreezeSync;
+
+import com.jin.freeze.core.lsp.SwipeFreeze;
+
 import android.content.Context;
 import android.content.Intent;
 
@@ -46,7 +50,7 @@ public final class SwitchActions {
                 PrivShell.exec("pm enable --user " + uid + " " + pkg, 20);
             }
         }
-        SwipeFreeze.syncAsync(c);
+        FreezeSync.syncAsync(c);
         notifyList(c);
         return true;
     }
@@ -54,7 +58,7 @@ public final class SwitchActions {
     /** 开关白名单保护：关闭后所有冻结通道都不再保护白名单里的应用。 */
     public static void setWhitelist(Context c, boolean on) {
         Whitelist.setEnabled(c, on);
-        SwipeFreeze.syncAsync(c);
+        FreezeSync.syncAsync(c);
         notifyList(c);
     }
 
@@ -87,7 +91,7 @@ public final class SwitchActions {
                 PrivShell.exec("pm enable --user " + uid + " " + pkg, 20);
             }
         }
-        SwipeFreeze.syncAsync(c);
+        FreezeSync.syncAsync(c);
         notifyList(c);
         return true;
     }
@@ -109,7 +113,7 @@ public final class SwitchActions {
             cur.removeAll(targets);
         }
         Whitelist.setKeys(c, cur);
-        SwipeFreeze.syncAsync(c);
+        FreezeSync.syncAsync(c);
         notifyList(c);
     }
 

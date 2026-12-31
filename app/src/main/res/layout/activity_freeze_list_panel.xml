@@ -88,6 +88,33 @@
                 android:orientation="horizontal" />
         </HorizontalScrollView>
 
+        <!-- 左下角按钮选「搜索列表应用」时显示的搜索框：样式与全屏顶部搜索框一致 -->
+        <EditText
+            android:id="@+id/search"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="26dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="27dp"
+            android:layout_marginBottom="6dp"
+            android:background="@drawable/bg_field_list"
+            android:backgroundTint="@null"
+            android:cursorVisible="false"
+            android:drawableStart="@drawable/ic_sc_search"
+            android:drawablePadding="6dp"
+            android:hint="搜索应用"
+            android:importantForAutofill="no"
+            android:inputType="text"
+            android:paddingLeft="12dp"
+            android:paddingTop="10dp"
+            android:paddingRight="12dp"
+            android:paddingBottom="10dp"
+            android:singleLine="true"
+            android:textColor="@color/text_secondary"
+            android:textColorHint="@color/text_secondary"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
         <!-- 系统应用页提示：与全屏共用同一份「不再提醒」开关，任一处关掉两边都不再显示 -->
         <LinearLayout
             android:id="@+id/sys_hint_row"

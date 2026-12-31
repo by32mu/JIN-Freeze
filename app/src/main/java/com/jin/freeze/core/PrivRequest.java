@@ -1,4 +1,7 @@
 package com.jin.freeze.core;
+import com.jin.freeze.core.dhizuku.DhizukuGate;
+import com.jin.freeze.core.dhizuku.DhizukuRequest;
+import com.jin.freeze.core.shizuku.ShizukuRequest;
 
 import android.content.Context;
 import android.os.Handler;
@@ -34,45 +37,23 @@ public final class PrivRequest {
                 });
                 return;
             }
-            final boolean shizukuReady = ShizukuGate.available(app);
+            final boolean shizukuReady = ShizukuRequest.ready(app);
             MAIN.post(() -> {
                 if (!shizukuReady) {
-                    requestDhizuku(app, cb);
+                    DhizukuRequest.request(app, cb);
                     return;
                 }
-                ShizukuGate.requestAnyway(() -> {
-                    if (ShizukuGate.authorized()) {
-                        PrivShell.reset();
-                        if (cb != null) {
-                            cb.onDone(true);
-                        }
-                    } else {
-                        // 拒绝了 Shizuku：按顺序转 Dhizuku
-                        requestDhizuku(app, cb);
+                ShizukuRequest.request(() -> {
+                    if (cb != null) {
+                        cb.onDone(true);
                     }
+                }, () -> {
+                    // 拒绝了 Shizuku：按顺序转 Dhizuku
+                    DhizukuRequest.request(app, cb);
                 });
             });
         });
     }
 
-    private static void requestDhizuku(Context app, Callback cb) {
-        if (DhizukuGate.authorized(app)) {
-            if (cb != null) {
-                cb.onDone(true);
-            }
-            return;
-        }
-        if (!DhizukuGate.available(app)) {
-            if (cb != null) {
-                cb.onDone(false);
-            }
-            return;
-        }
-        DhizukuGate.requestAnyway(() -> {
-            PrivShell.reset();
-            if (cb != null) {
-                cb.onDone(DhizukuGate.authorized(app));
-            }
-        });
-    }
+
 }

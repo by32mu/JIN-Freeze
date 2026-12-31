@@ -1,4 +1,10 @@
 package com.jin.freeze.core;
+import com.jin.freeze.core.shizuku.ShizukuLite;
+
+import com.jin.freeze.core.lsp.LspFreezePrefs;
+
+import com.jin.freeze.core.lsp.SwipeFreeze;
+
 
 import android.content.Context;
 import android.os.BatteryManager;
@@ -10,6 +16,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import com.jin.freeze.core.auth.root.RootFastLite;
 
 /**
  * 冻结保护：冻结动作发生前同步判断一次，不做常驻监听、不轮询、不补冻。
@@ -34,14 +41,9 @@ public final class FreezeProtect {
     public static final String KEY_FOREGROUND = "freeze_protect_foreground";
     public static final String KEY_VISIBLE = "freeze_protect_visible";
     public static final String KEY_MUSIC = "freeze_protect_music";
-    public static final String KEY_CALL = "freeze_protect_call";
-    public static final String KEY_RINGTONE = "freeze_protect_ringtone";
     public static final String KEY_RECORDING = "freeze_protect_recording";
-    public static final String KEY_CAMERA = "freeze_protect_camera";
     public static final String KEY_VPN = "freeze_protect_vpn";
     public static final String KEY_ACCESSIBILITY = "freeze_protect_accessibility";
-    public static final String KEY_IME = "freeze_protect_ime";
-    public static final String KEY_AUTOFILL = "freeze_protect_autofill";
     /** 功能模式偏好键，与凚列表（freeze_list）里的 geek_mode 同一份 prefs。 */
     public static final String KEY_GEEK_MODE = "geek_mode";
 
@@ -54,7 +56,7 @@ public final class FreezeProtect {
     }
 
     private static android.content.SharedPreferences prefs(Context c) {
-        return c.getSharedPreferences(SwipeFreeze.PREFS, Context.MODE_PRIVATE);
+        return c.getSharedPreferences(LspFreezePrefs.PREFS, Context.MODE_PRIVATE);
     }
 
     public static boolean chargingEnabled(Context c) {
@@ -99,35 +101,19 @@ public final class FreezeProtect {
 
     public static boolean visibleEnabled(Context c) { return boolEnabled(c, KEY_VISIBLE); }
     public static boolean musicEnabled(Context c) { return boolEnabled(c, KEY_MUSIC); }
-    public static boolean callEnabled(Context c) { return boolEnabled(c, KEY_CALL); }
-    public static boolean ringtoneEnabled(Context c) { return boolEnabled(c, KEY_RINGTONE); }
     public static boolean recordingEnabled(Context c) { return boolEnabled(c, KEY_RECORDING); }
-    public static boolean cameraEnabled(Context c) { return boolEnabled(c, KEY_CAMERA); }
     public static boolean vpnEnabled(Context c) { return boolEnabled(c, KEY_VPN); }
     public static boolean accessibilityEnabled(Context c) { return boolEnabled(c, KEY_ACCESSIBILITY); }
-    public static boolean imeEnabled(Context c) { return boolEnabled(c, KEY_IME); }
-    public static boolean autofillEnabled(Context c) { return boolEnabled(c, KEY_AUTOFILL); }
 
-    public static boolean anyExtraEnabled(Context c) {
-        return c != null && (visibleEnabled(c) || musicEnabled(c) || callEnabled(c)
-                || ringtoneEnabled(c) || recordingEnabled(c) || cameraEnabled(c)
-                || vpnEnabled(c) || accessibilityEnabled(c) || imeEnabled(c)
-                || autofillEnabled(c));
-    }
 
     public static String extraJson(Context c) {
         org.json.JSONObject o = new org.json.JSONObject();
         try {
             o.put("protectVisible", visibleEnabled(c));
             o.put("protectMusic", musicEnabled(c));
-            o.put("protectCall", callEnabled(c));
-            o.put("protectRingtone", ringtoneEnabled(c));
             o.put("protectRecording", recordingEnabled(c));
-            o.put("protectCamera", cameraEnabled(c));
             o.put("protectVpn", vpnEnabled(c));
             o.put("protectAccessibility", accessibilityEnabled(c));
-            o.put("protectIme", imeEnabled(c));
-            o.put("protectAutofill", autofillEnabled(c));
         } catch (Throwable ignored) {
         }
         return o.toString();
@@ -261,7 +247,6 @@ public final class FreezeProtect {
             Set<String> shell = shellPackages(c);
             String self = c.getPackageName();
             Set<String> out = new HashSet<>();
-            java.util.LinkedHashSet<String> vis = new java.util.LinkedHashSet<>();
             String cur = o.optString("cur", "").trim();
             String last = o.optString("lastReal", "").trim();
             String curPkg = packageOf(cur);
@@ -445,10 +430,6 @@ public final class FreezeProtect {
         return m == PrivShell.Mode.ROOT || m == PrivShell.Mode.SHIZUKU;
     }
 
-    /** 功能模式：true = 极客（全部功能不限制），false = 普通（精简部分功能）。 */
-    public static boolean geekMode(Context c) {
-        return c == null || prefs(c).getBoolean(KEY_GEEK_MODE, true);
-    }
 
     private static volatile long extraAt;
     private static volatile int extraMask;
@@ -464,7 +445,7 @@ public final class FreezeProtect {
     }
 
     /**
-     * 播放音乐 / 通话 / 铃声 / 录音 / 相机 / VPN / 无障碍 / 输入法 / 自动填充
+     * 播放音乐 / 录音 / VPN / 无障碍
      * 当前命中的应用 → 跳过原因。一次调用只起一个 shell，结果缓存 800ms。
      */
     public static Map<String, String> extraProtectReasons(Context c) {
@@ -489,13 +470,9 @@ public final class FreezeProtect {
 
     private static Map<String, String> queryExtra(Context c, int mask) {
         Map<String, String> out = new LinkedHashMap<>();
-        boolean needAudio = (mask & (1 | 2 | 4 | 8)) != 0;
-        boolean needTelecom = (mask & (2 | 4)) != 0;
-        boolean needCamera = (mask & 16) != 0;
+        boolean needAudio = (mask & (1 | 8)) != 0;
         boolean needVpn = (mask & 32) != 0;
         boolean needAcc = (mask & 64) != 0;
-        boolean needIme = (mask & 128) != 0;
-        boolean needAutofill = (mask & 256) != 0;
         boolean needPs = needVpn || needAudio;
         StringBuilder s = new StringBuilder();
         if (needPs) {
@@ -504,15 +481,7 @@ public final class FreezeProtect {
         if (needAudio) {
             s.append("echo @@AUDIO@@; _a=$(dumpsys audio 2>/dev/null); ")
                     .append("printf '%s\\n' \"$_a\" | sed -n '/^  players:/,/ducked players/p'; ")
-                    .append("printf '%s\\n' \"$_a\" | grep -E 'mode = MODE_|rec (start|update|stop)'; ");
-        }
-        if (needTelecom) {
-            s.append("echo @@TELECOM@@; dumpsys telecom 2>/dev/null | ")
-                    .append("sed -n '/^  mCalls:/,/^  mCallAudioManager:/p'; ");
-        }
-        if (needCamera) {
-            s.append("echo @@CAMERA@@; dumpsys media.camera 2>/dev/null | ")
-                    .append("sed -n '/Active Camera Clients:/,/Allowed user IDs/p'; ");
+                    .append("printf '%s\\n' \"$_a\" | grep -E 'rec (start|update|stop)'; ");
         }
         if (needVpn) {
             s.append("echo @@VPN_ON@@; settings get secure always_on_vpn_app 2>/dev/null; ")
@@ -522,13 +491,6 @@ public final class FreezeProtect {
         if (needAcc) {
             s.append("echo @@ACC@@; dumpsys accessibility 2>/dev/null | ")
                     .append("sed -n '/Bound services:/,/Client list info:/p'; ");
-        }
-        if (needIme) {
-            s.append("echo @@IME@@; dumpsys input_method 2>/dev/null | ")
-                    .append("grep -E 'mCurMethodId=|mCurId=|mEnabledInputMethodsStrCache='; ");
-        }
-        if (needAutofill) {
-            s.append("echo @@AUTOFILL@@; settings get secure autofill_service 2>/dev/null; ");
         }
         PrivShell.Result r = PrivShell.exec(s.toString(), 12);
         if (r == null || r.out == null) {
@@ -551,31 +513,15 @@ public final class FreezeProtect {
         if (needPs) {
             lookup = ProtectParse.mapLookup(ProtectParse.parsePsUidMap(text(sec, "@@PS@@")));
         }
-        Set<String> phone = phonePackages(c);
         String audio = text(sec, "@@AUDIO@@");
         if ((mask & 1) != 0) {
             for (String p : ProtectParse.musicPkgs(audio, lookup)) {
                 out.putIfAbsent(p, REASON_MUSIC);
             }
         }
-        if ((mask & 2) != 0) {
-            for (String p : ProtectParse.callPkgs(text(sec, "@@TELECOM@@"), audio, phone)) {
-                out.putIfAbsent(p, REASON_CALL);
-            }
-        }
-        if ((mask & 4) != 0) {
-            for (String p : ProtectParse.ringtonePkgs(audio, lookup, phone)) {
-                out.putIfAbsent(p, REASON_RINGTONE);
-            }
-        }
         if ((mask & 8) != 0) {
             for (String p : ProtectParse.recordingPkgs(audio)) {
                 out.putIfAbsent(p, REASON_RECORDING);
-            }
-        }
-        if ((mask & 16) != 0) {
-            for (String p : ProtectParse.cameraPkgs(text(sec, "@@CAMERA@@"))) {
-                out.putIfAbsent(p, REASON_CAMERA);
             }
         }
         if ((mask & 32) != 0) {
@@ -589,17 +535,6 @@ public final class FreezeProtect {
                 out.putIfAbsent(p, REASON_ACCESSIBILITY);
             }
         }
-        if ((mask & 128) != 0) {
-            for (String p : ProtectParse.inputMethodPkgs(text(sec, "@@IME@@"))) {
-                out.putIfAbsent(p, REASON_IME);
-            }
-        }
-        if ((mask & 256) != 0) {
-            String p = ProtectParse.autofillPkg(text(sec, "@@AUTOFILL@@"));
-            if (p != null) {
-                out.putIfAbsent(p, REASON_AUTOFILL);
-            }
-        }
         return out;
     }
 
@@ -608,30 +543,6 @@ public final class FreezeProtect {
         return b == null ? "" : b.toString();
     }
 
-    private static Set<String> phonePackages(Context c) {
-        Set<String> out = new HashSet<>();
-        out.add("com.android.phone");
-        out.add("com.android.server.telecom");
-        try {
-            android.content.pm.PackageManager pm = c.getPackageManager();
-            android.content.Intent dial = new android.content.Intent(android.content.Intent.ACTION_DIAL);
-            android.content.pm.ResolveInfo ri = pm.resolveActivity(dial,
-                    android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
-            if (ri != null && ri.activityInfo != null && ri.activityInfo.packageName != null) {
-                out.add(ri.activityInfo.packageName);
-            }
-        } catch (Throwable ignored) {
-        }
-        return out;
-    }
-
-    /**
-     * 本次冻结是否该跳过：返回 null = 放行，否则返回原因。
-     * 必须在 IO 线程调用（可能要起一次 shell 查通知 / 系统状态）。
-     */
-    public static String skipReason(Context c, String key) {
-        return skipReason(c, key, extraProtectReasons(c));
-    }
 
     public static String skipReason(Context c, String key, Map<String, String> extra) {
         if (c == null || key == null || key.isEmpty()) {
@@ -657,14 +568,9 @@ public final class FreezeProtect {
     public static final String REASON_FOREGROUND = "foreground";
     public static final String REASON_VISIBLE = "visible";
     public static final String REASON_MUSIC = "music";
-    public static final String REASON_CALL = "call";
-    public static final String REASON_RINGTONE = "ringtone";
     public static final String REASON_RECORDING = "recording";
-    public static final String REASON_CAMERA = "camera";
     public static final String REASON_VPN = "vpn";
     public static final String REASON_ACCESSIBILITY = "accessibility";
-    public static final String REASON_IME = "ime";
-    public static final String REASON_AUTOFILL = "autofill";
 
     /** 跳过原因给用户看的中文。 */
     public static String reasonText(String reason) {
@@ -673,14 +579,9 @@ public final class FreezeProtect {
         if (REASON_FOREGROUND.equals(reason)) return "当前应用";
         if (REASON_VISIBLE.equals(reason)) return "分屏/小窗/画中画";
         if (REASON_MUSIC.equals(reason)) return "正在播放";
-        if (REASON_CALL.equals(reason)) return "通话中";
-        if (REASON_RINGTONE.equals(reason)) return "播放铃声";
         if (REASON_RECORDING.equals(reason)) return "正在录音";
-        if (REASON_CAMERA.equals(reason)) return "正在使用相机";
         if (REASON_VPN.equals(reason)) return "已连接VPN";
         if (REASON_ACCESSIBILITY.equals(reason)) return "无障碍服务";
-        if (REASON_IME.equals(reason)) return "输入法服务";
-        if (REASON_AUTOFILL.equals(reason)) return "自动填充服务";
         return "";
     }
 

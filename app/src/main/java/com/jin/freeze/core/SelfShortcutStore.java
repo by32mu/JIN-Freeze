@@ -167,17 +167,6 @@ public final class SelfShortcutStore {
         return out;
     }
 
-    public static Rec find(Context c, String id) {
-        if (id == null || id.isEmpty()) {
-            return null;
-        }
-        for (Rec r : list(c)) {
-            if (r.id.equals(id)) {
-                return r;
-            }
-        }
-        return null;
-    }
 
     /** 记一条（同 id 覆盖，其余保持原顺序）；新记录排最前，刚建的一眼能看到。 */
     public static void add(Context c, Rec rec) {
@@ -270,14 +259,6 @@ public final class SelfShortcutStore {
         return String.join("、", names) + (names.size() < tags.size() ? " 等" : "");
     }
 
-    /** 便利：把 id 列表转集合（读 Intent extra 用）。 */
-    public static Set<String> toSet(List<String> ids) {
-        Set<String> out = new HashSet<>();
-        if (ids != null) {
-            out.addAll(ids);
-        }
-        return out;
-    }
 
     /** 排序后的分组数组（写 Intent extra 用，保证同一个组合得到同一个 id）。 */
     public static ArrayList<String> sortedList(Set<String> tags) {

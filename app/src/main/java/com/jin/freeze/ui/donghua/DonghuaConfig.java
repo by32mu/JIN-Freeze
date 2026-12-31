@@ -1,5 +1,7 @@
 package com.jin.freeze.ui.donghua;
 
+import android.content.Context;
+
 /**
  * 2.10.63-donghua 隔离移植开关与参数。
  *
@@ -59,6 +61,52 @@ public final class DonghuaConfig {
 
     /** 面板迟迟没画首帧时的兜底淡出时间，避免 Splash 卡死。 */
     public static final long SPLASH_WAIT_PANEL_FALLBACK_MS = 1200L;
+
+    // ===== 新版小米桌面兼容：补回「图标放大 → 蓝底大雪花」过渡 =====
+
+    /** 兼容层从欢迎页首帧起的最短展示时长，保证大雪花完整露出后再开始淡出。 */
+    public static final long LEGACY_ICON_MIN_HOLD_MS = 500L;
+
+    /** 居中大雪花尺寸相对屏幕宽度的倍率（沿用桌面图标前景 108dp 画布比例）。 */
+    public static final float LEGACY_ICON_SIZE_RATIO = 1.45f;
+
+    /** 大雪花中心所在的屏幕高度比例（位于半屏面板上方区域中央）。 */
+    public static final float LEGACY_ICON_CENTER_Y_RATIO = 0.255f;
+
+    // ===== 半屏启动优化（设置 → 界面调节，仅半屏显示） =====
+
+    /** 半屏启动动画方式：0 = 系统启动动画，1 = 凚启动动画（默认）。 */
+    public static final String PREF_PANEL_SPLASH_STYLE = "panel_splash_style";
+    public static final int SPLASH_STYLE_SYSTEM = 0;
+    public static final int SPLASH_STYLE_JIN = 1;
+    public static final int SPLASH_STYLE_DEFAULT = SPLASH_STYLE_JIN;
+
+    public static int panelSplashStyle(Context context) {
+        if (context == null) {
+            return SPLASH_STYLE_DEFAULT;
+        }
+        int v = context.getSharedPreferences(
+                        com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, Context.MODE_PRIVATE)
+                .getInt(PREF_PANEL_SPLASH_STYLE, SPLASH_STYLE_DEFAULT);
+        return v == SPLASH_STYLE_SYSTEM ? SPLASH_STYLE_SYSTEM : SPLASH_STYLE_JIN;
+    }
+
+    public static void setPanelSplashStyle(Context context, int style) {
+        if (context == null) {
+            return;
+        }
+        int v = style == SPLASH_STYLE_SYSTEM ? SPLASH_STYLE_SYSTEM : SPLASH_STYLE_JIN;
+        context.getSharedPreferences(
+                        com.jin.freeze.core.PrefKeys.PREFS_FREEZE_LIST, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(PREF_PANEL_SPLASH_STYLE, v)
+                .apply();
+    }
+
+    /** 当前是否使用凚启动动画：false = 不补画大雪花、不加 500ms，走原系统/欢迎页动画。 */
+    public static boolean useJinSplash(Context context) {
+        return panelSplashStyle(context) == SPLASH_STYLE_JIN;
+    }
 
     private DonghuaConfig() {
     }

@@ -58,6 +58,8 @@ public class ApkInstallActivity extends JinPanelActivity {
     private android.content.BroadcastReceiver pendingReceiver;
     /** 待装包的包名：权限通道安装成功后用它核对 lastUpdateTime 是否真的变了。 */
     private String pkg = "";
+    /** 待装包的 versionCode（拆分包取主包），权限通道安装时用来判断是否需要 -d 降级。 */
+    private long archiveVersionCode;
     /** 当前实际通道名：Root / Shizuku，用于按钮与提示文案。 */
     private String installChannelName = "";
 
@@ -110,6 +112,7 @@ public class ApkInstallActivity extends JinPanelActivity {
         ai.sourceDir = apk.getAbsolutePath();
         ai.publicSourceDir = apk.getAbsolutePath();
         pkg = ai.packageName == null ? "" : ai.packageName;
+        archiveVersionCode = PackageInfoCompat.getLongVersionCode(archive);
         String label = String.valueOf(ai.loadLabel(pm));
         Drawable icon = null;
         try {
@@ -339,17 +342,20 @@ public class ApkInstallActivity extends JinPanelActivity {
             cmd.append("cp ").append(quote(staged.get(i).getAbsolutePath()))
                     .append(' ').append(quote(remote.get(i))).append(" && ");
         }
+        // 只有已安装版本高于待装包时才需要 -d（允许 versionCode 降级）；升级/同版本保持原命令
+        boolean downgrade = installedVersionCode() > archiveVersionCode && archiveVersionCode > 0;
         // Android 14 起 install 直接收多个包（install-multiple 已被合并掉），更老的系统仍要 install-multiple
         boolean legacySplits = files.size() > 1
                 && android.os.Build.VERSION.SDK_INT < 34;
-        cmd.append(legacySplits ? "pm install-multiple -r -t" : "pm install -r -t");
+        String flags = downgrade ? " -r -t -d" : " -r -t";
+        cmd.append(legacySplits ? "pm install-multiple" + flags : "pm install" + flags);
         for (String p : remote) {
             cmd.append(' ').append(quote(p));
         }
         cmd.append("; r=$?; rm -rf ").append(quote(tmpDir)).append("; exit $r");
         String shell = cmd.toString();
         String ch = TextUtils.isEmpty(installChannelName) ? "权限通道" : installChannelName;
-        JinToast.show(this, "正在 " + ch + " 安装…");
+        JinToast.show(this, "正在 " + ch + (downgrade ? " 降级安装…" : " 安装…"));
         long before = updateTime(pkg);
         String pkgName = pkg;
         new Thread(() -> {
@@ -365,10 +371,26 @@ public class ApkInstallActivity extends JinPanelActivity {
                     runOnUiThread(() -> getWindow().getDecorView().postDelayed(
                             this::finish, 1200));
                 } else {
-                    JinToast.show(this, ch + " 安装失败：" + tail(out));
+                    JinToast.show(this, installFailureMessage(ch, out, downgrade));
                 }
             });
         }, "jin-silent-install").start();
+    }
+
+    /** 权限通道安装失败时的用户提示：优先识别系统错误码，再按降级场景兜底，不直接展示原始输出。 */
+    private static String installFailureMessage(String channel, String out, boolean downgrade) {
+        if (!TextUtils.isEmpty(out)) {
+            if (out.contains("INSTALL_FAILED_VERSION_DOWNGRADE")) {
+                return "当前安卓版本不支持降级安装";
+            }
+            if (out.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")) {
+                return "安装失败：签名不一致，请先卸载旧版本";
+            }
+        }
+        if (downgrade && android.os.Build.VERSION.SDK_INT >= 34) {
+            return "当前安卓版本不支持降级安装";
+        }
+        return channel + " 安装失败，请检查权限或安装包";
     }
 
     /** 插件包（Xposed zip）：文件信息 + 插件信息 + 插件作用域，只读，不给安装动作。 */
@@ -569,6 +591,16 @@ public class ApkInstallActivity extends JinPanelActivity {
             return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)));
         } catch (Throwable e) {
             return packageName;
+        }
+    }
+
+    /** 已安装包的 versionCode，没装过返回 -1。 */
+    private long installedVersionCode() {
+        try {
+            return PackageInfoCompat.getLongVersionCode(
+                    getPackageManager().getPackageInfo(pkg, 0));
+        } catch (Throwable e) {
+            return -1;
         }
     }
 

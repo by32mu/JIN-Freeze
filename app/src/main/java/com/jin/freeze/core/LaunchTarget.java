@@ -11,9 +11,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 
-import androidx.core.content.ContextCompat;
 
-import com.jin.freeze.R;
 
 import org.json.JSONObject;
 
@@ -44,11 +42,6 @@ public final class LaunchTarget {
     public static final String TYPE_SHELL = "shell";
 
     private static final String PREFS = "quick_launch";
-    private static final String SC_TYPE = "shortcut_type";
-    private static final String SC_PKG = "shortcut_pkg";
-    private static final String SC_CLS = "shortcut_cls";
-    private static final String SC_ID = "shortcut_id";
-    private static final String SC_LABEL = "shortcut_label";
     private static final String ROOT_FORCE = "root_force";
     private static final String LAUNCH_PREFIX = "launch_";
 
@@ -63,9 +56,6 @@ public final class LaunchTarget {
         /** 目标用户：0=主用户，999 等=双开/分身。 */
         public final int user;
 
-        public Target(String type, String pkg, String cls, String id, String label) {
-            this(type, pkg, cls, id, label, 0);
-        }
 
         public Target(String type, String pkg, String cls, String id, String label, int user) {
             this.type = type == null || type.isEmpty() ? TYPE_PAGE : type;
@@ -76,21 +66,12 @@ public final class LaunchTarget {
             this.user = Math.max(0, user);
         }
 
-        public Target(String pkg, String cls, String label) {
-            this(TYPE_PAGE, pkg, cls, "", label, 0);
-        }
 
-        public static Target page(String pkg, String cls, String label) {
-            return new Target(TYPE_PAGE, pkg, cls, "", label, 0);
-        }
 
         public static Target page(String pkg, String cls, String label, int user) {
             return new Target(TYPE_PAGE, pkg, cls, "", label, user);
         }
 
-        public static Target shell(String id, String label) {
-            return new Target(TYPE_SHELL, "", "", id, label);
-        }
 
         public boolean shell() {
             return TYPE_SHELL.equals(type);
@@ -159,33 +140,9 @@ public final class LaunchTarget {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    public static Target shortcut(Context c) {
-        return read(c, SC_TYPE, SC_PKG, SC_CLS, SC_ID, SC_LABEL);
-    }
 
-    private static Target read(Context c, String kType, String kPkg, String kCls,
-                               String kId, String kLabel) {
-        SharedPreferences sp = prefs(c);
-        Target t = new Target(sp.getString(kType, TYPE_PAGE),
-                sp.getString(kPkg, ""), sp.getString(kCls, ""),
-                sp.getString(kId, ""), sp.getString(kLabel, ""));
-        return t.valid() ? t : null;
-    }
 
-    public static void saveShortcut(Context c, Target t) {
-        prefs(c).edit()
-                .putString(SC_TYPE, t.type)
-                .putString(SC_PKG, t.pkg)
-                .putString(SC_CLS, t.cls)
-                .putString(SC_ID, t.id)
-                .putString(SC_LABEL, t.label)
-                .apply();
-    }
 
-    public static void clearShortcut(Context c) {
-        prefs(c).edit().remove(SC_TYPE).remove(SC_PKG).remove(SC_CLS)
-                .remove(SC_ID).remove(SC_LABEL).apply();
-    }
 
     /** Root启动开关，默认关。 */
     public static boolean rootForce(Context c) {
@@ -361,15 +318,6 @@ public final class LaunchTarget {
         }
     }
 
-    public static boolean exists(Context c, Target t) {
-        if (t == null) {
-            return false;
-        }
-        if (t.shell()) {
-            return ShellCommand.find(c, t.id) != null;
-        }
-        return exists(c, t.pkg, t.cls, t.user);
-    }
 
     /** 应用本身的启用状态（disable-user 的冻结包为 false，暂停包仍为 true）。 */
     public static boolean enabled(Context c, String pkg) {
@@ -385,18 +333,6 @@ public final class LaunchTarget {
         }
     }
 
-    /** 是否因冻结（disable-user）或暂停而暂时打不开，需要先解冻。 */
-    public static boolean blocked(Context c, String pkg) {
-        if (!enabled(c, pkg)) {
-            return true;
-        }
-        // Dhizuku-only 直接查暂停真值：不看本机缓存，谁暂停的都先解了再打开
-        if (DhizukuGate.only(c)) {
-            return Boolean.TRUE.equals(SuspendSupport.suspendedOne(pkg));
-        }
-        return SuspendSupport.cached(c).contains(pkg)
-                && Boolean.TRUE.equals(SuspendSupport.suspendedOne(pkg));
-    }
 
 
     /** 是否对外导出，可直接用普通 Intent 启动。 */
@@ -444,35 +380,7 @@ public final class LaunchTarget {
         return app + " · " + page;
     }
 
-    /** 目标的显示名：自定义名优先，其次页面名 / 指令名。 */
-    public static String labelOf(Context c, Target t) {
-        if (t == null) {
-            return "";
-        }
-        if (!t.label.isEmpty()) {
-            return t.label;
-        }
-        if (t.shell()) {
-            ShellCommand cmd = ShellCommand.find(c, t.id);
-            return cmd == null ? "Shell 指令" : cmd.name;
-        }
-        return displayName(c, t.pkg, t.cls);
-    }
 
-    /** 目标副标题：页面显示组件，指令显示类型。 */
-    public static String detail(Context c, Target t) {
-        if (t == null) {
-            return "";
-        }
-        if (t.shell()) {
-            ShellCommand cmd = ShellCommand.find(c, t.id);
-            if (cmd == null) {
-                return "Shell 指令 · 已删除";
-            }
-            return "Shell 指令 · " + (cmd.single() ? "单条型" : "切换型");
-        }
-        return t.pkg + "/" + t.cls;
-    }
 
     /** 页面图标；页面自己没声明图标时回退应用图标。 */
     public static Drawable icon(Context c, String pkg, String cls) {
@@ -501,12 +409,6 @@ public final class LaunchTarget {
         }
     }
 
-    public static Drawable icon(Context c, Target t) {
-        if (t != null && t.shell()) {
-            return ContextCompat.getDrawable(c, R.drawable.ic_shell);
-        }
-        return t == null ? null : icon(c, t.pkg, t.cls);
-    }
 
     public static Bitmap bitmap(Drawable d, int sizePx) {
         if (d == null || sizePx <= 0) {
@@ -529,10 +431,6 @@ public final class LaunchTarget {
     /** 凚列表/选择应用页发起的打开；shell am start 时也带，DoL 据此按「凚自己打开」直接解暂停。 */
     public static final String EXTRA_JIN_OPEN = "com.jin.freeze.extra.JIN_OPEN";
 
-    /** 按目标类型分派：页面走 Intent / su，Shell 指令直接执行。 */
-    public static int launch(Context c, Target t) {
-        return launch(c, t, false);
-    }
 
     public static int launch(Context c, Target t, boolean fromShortcut) {
         if (t == null || !t.valid()) {
@@ -552,15 +450,7 @@ public final class LaunchTarget {
         return launch(c, t.pkg, t.cls, t.user, fromShortcut);
     }
 
-    /** 兼容旧调用：主用户页面。 */
-    public static int launch(Context c, String pkg, String cls) {
-        return launch(c, pkg, cls, 0, false);
-    }
 
-    /** 兼容旧调用：主用户页面。 */
-    public static int launch(Context c, String pkg, String cls, boolean fromShortcut) {
-        return launch(c, pkg, cls, 0, fromShortcut);
-    }
 
     /**
      * 指定用户启动页面。分身用户必须借 shell/root 跨用户 am start 并带 JIN_OPEN 标记，

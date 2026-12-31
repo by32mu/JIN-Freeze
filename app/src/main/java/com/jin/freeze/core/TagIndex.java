@@ -1,5 +1,9 @@
 package com.jin.freeze.core;
 
+import com.jin.freeze.core.lsp.LspFreezePrefs;
+
+import com.jin.freeze.core.lsp.SwipeFreeze;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
@@ -31,7 +35,7 @@ import java.util.Set;
  */
 public final class TagIndex {
 
-    private static final String PREFS = SwipeFreeze.PREFS;
+    private static final String PREFS = LspFreezePrefs.PREFS;
     private static final String KEY_TABS = "tabs";
     private static final String KEY_APP_TABS = "app_tabs";
     private static final String KEY_PKGS = "pkgs";
@@ -204,12 +208,6 @@ public final class TagIndex {
         return out;
     }
 
-    /** 某个实例键实际命中的分组 id；没有归属时落回内置「用户应用/系统应用」。 */
-    public static List<String> tagsOfKey(Context c, String key) {
-        Map<String, List<String>> one = tagsOfKeys(c, java.util.Collections.singletonList(key));
-        List<String> hit = one.get(key);
-        return hit == null ? new ArrayList<String>() : hit;
-    }
 
     /**
      * 批量取多个实例键的分组归属：tabs / app_tabs 只解析一次，避免配置页逐应用重复解析 JSON。

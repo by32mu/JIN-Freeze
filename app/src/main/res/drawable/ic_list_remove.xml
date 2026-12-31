@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 从列表移除：一个圈 + 一个减号（线框风格，与目录关联/签名查询统一 24dp·1.8 描边） -->
+<!-- 从列表移除：一个圈 + 一个减号（线框风格，与目录关联/签名查询统一 24dp·1.8 描边；
+     外圈按与「移除并解冻」同一个 80/96 画布占比：24×24 中外径 20.0，中心半径 9.1、描边 1.8） -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -10,7 +11,7 @@
         android:strokeColor="#000000"
         android:strokeWidth="1.8"
         android:strokeLineCap="round"
-        android:pathData="M12,3.6 A8.4,8.4 0 1 0 12,20.4 A8.4,8.4 0 1 0 12,3.6 Z" />
+        android:pathData="M12,2.9 A9.1,9.1 0 1 0 12,21.1 A9.1,9.1 0 1 0 12,2.9 Z" />
     <path
         android:fillColor="#00000000"
         android:strokeColor="#000000"

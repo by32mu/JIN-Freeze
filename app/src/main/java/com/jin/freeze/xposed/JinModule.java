@@ -1,5 +1,22 @@
 package com.jin.freeze.xposed;
 
+import com.jin.freeze.xposed.hook.BackgroundFreezeHook;
+import com.jin.freeze.xposed.hook.DoLHook;
+import com.jin.freeze.xposed.hook.LauncherHideHook;
+import com.jin.freeze.xposed.hook.LockFreezeHook;
+import com.jin.freeze.xposed.hook.NotifyBlockHook;
+import com.jin.freeze.xposed.hook.QueryShield;
+import com.jin.freeze.xposed.hook.RefreezeUpdateHook;
+import com.jin.freeze.xposed.hook.ScheduleHook;
+import com.jin.freeze.xposed.hook.SwipeFreezeHook;
+import com.jin.freeze.xposed.hook.WakeupThawHook;
+import com.jin.freeze.xposed.runtime.JinHookConfig;
+import com.jin.freeze.xposed.runtime.HookKit;
+import com.jin.freeze.xposed.runtime.ProcessFreezer;
+import com.jin.freeze.xposed.runtime.HookStatusReporter;
+
+import com.jin.freeze.core.lsp.SwipeFreeze;
+
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
@@ -11,20 +28,10 @@ import java.lang.reflect.Method;
  */
 public final class JinModule extends XposedModule {
 
-    /** 每个功能模块的注入结果：key~名称~成功Hook数~失败Hook数~备注，; 分隔。 */
-    private static final java.util.List<String> FEATURES = new java.util.ArrayList<>();
-    private static final Object STATUS_LOCK = new Object();
-    private static Kit lastKit;
-    private static boolean installDone;
-
     @Override
     public void onSystemServerStarting(XposedModuleInterface.SystemServerStartingParam param) {
         Kit kit = new Kit(this);
-        lastKit = kit;
-        installDone = false;
-        synchronized (STATUS_LOCK) {
-            FEATURES.clear();
-        }
+        HookStatusReporter.beginInstall();
         final ClassLoader cl = param.getClassLoader();
         try {
             runFeature(kit, "swipe", "划卡压制", () -> SwipeFreezeHook.install(cl, kit));
@@ -38,21 +45,18 @@ public final class JinModule extends XposedModule {
             runFeature(kit, "wakeup", "跳转唤醒", () -> WakeupThawHook.install(cl, kit));
             // 在桌面显示：hook 桌面查询，把冻结中的列表应用从结果里滤掉（开关在配置里）
             runFeature(kit, "launcher", "桌面入口过滤", () -> LauncherHideHook.install(cl, kit));
-            // 禁止系统唤起冻结通知：冻结期间拦截名单内应用的通知与系统推送代发
-            runFeature(kit, "notify", "冻结通知拦截", () -> NotifyBlockHook.install(cl, kit));
             // PMS 查询层同口径过滤（冻结管家 QueryPatch 同款手法）：
             // MIUI 桌面的工作区恢复 / 补图标不走 LauncherAppsService，直接查 PMS
             runFeature(kit, "query", "入口补全（QueryShield）", () -> QueryShield.install(cl, kit));
+            // 禁止系统唤起冻结通知：在通知服务入队入口丢弃冻结名单应用的通知
+            runFeature(kit, "notify", "冻结通知拦截", () -> NotifyBlockHook.install(cl, kit));
                     } catch (Throwable t) {
             kit.fail++;
             kit.errors.append("install:").append(t).append(';');
             android.util.Log.e("JinSwipeFreeze", "install 失败", t);
         }
         // 落盘 hook 安装结果：App 诊断包和「方式不可用」提示据此判断是路径问题还是模块没装上
-        synchronized (STATUS_LOCK) {
-            installDone = true;
-            writeHookStatus(kit);
-        }
+        HookStatusReporter.finishInstall(kit.ok, kit.fail, kit.errors.toString());
         // 开机显式预热一次配置：不依赖「先打开凚做过动作」，hook 装好就按磁盘名单生效
         try {
             JinHookConfig.snapshot();
@@ -136,83 +140,12 @@ public final class JinModule extends XposedModule {
             // 说明当前系统没有可探测的入口，不算失败
             note = "不适用：当前系统没有可挂的解冻入口";
         }
-        String item = key + "~" + name + "~" + dok + "~" + dfail + "~" + cleanNote(note);
-        synchronized (STATUS_LOCK) {
-            FEATURES.add(item);
-        }
+        HookStatusReporter.addFeature(key, name, dok, dfail, note);
     }
 
     private static boolean isAsyncFeature(String key) {
         return "lock".equals(key) || "bg".equals(key)
                 || "schedule".equals(key) || "refreeze".equals(key);
-    }
-
-    /** 异步注册型功能（锁屏/后台定时/定时任务/更新重压制）注册成功时补记并重写状态文件。 */
-    static void markFeatureReady(String key, String note) {
-        synchronized (STATUS_LOCK) {
-            if (FEATURES.isEmpty()) {
-                return;
-            }
-            boolean changed = false;
-            for (int i = 0; i < FEATURES.size(); i++) {
-                String[] p = FEATURES.get(i).split("~", 5);
-                if (p.length >= 4 && key.equals(p[0])) {
-                    FEATURES.set(i, p[0] + "~" + p[1] + "~1~" + p[3] + "~" + cleanNote(note));
-                    changed = true;
-                    break;
-                }
-            }
-            if (changed && installDone && lastKit != null) {
-                writeHookStatus(lastKit);
-            }
-        }
-    }
-
-    private static String cleanNote(String s) {
-        if (s == null) {
-            return "";
-        }
-        String out = s.replace('|', '/').replace(';', '，')
-                .replace('~', ' ').replace('\n', ' ').replace('\r', ' ').trim();
-        return out.length() > 80 ? out.substring(0, 80) : out;
-    }
-
-    private static void writeHookStatus(Kit kit) {
-        try {
-            String boot = readSmall("/proc/sys/kernel/random/boot_id").trim();
-            String detail = kit.errors.length() > 1500
-                    ? kit.errors.substring(0, 1500) : kit.errors.toString();
-            StringBuilder feats = new StringBuilder();
-            for (String f : FEATURES) {
-                if (feats.length() > 0) {
-                    feats.append(';');
-                }
-                feats.append(f);
-            }
-            String line = "boot=" + boot
-                    + "|time=" + System.currentTimeMillis()
-                    + "|ok=" + kit.ok
-                    + "|fail=" + kit.fail
-                    + "|detail=" + detail.replace('|', ' ').replace('\n', ' ')
-                    + "|features=" + feats + "\n";
-            java.io.File file = new java.io.File("/data/system/jin_hook_status");
-            try (java.io.FileOutputStream out = new java.io.FileOutputStream(file, false)) {
-                out.write(line.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            }
-            //noinspection ResultOfMethodCallIgnored
-            file.setReadable(true, false);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static String readSmall(String path) {
-        try (java.io.FileInputStream in = new java.io.FileInputStream(path)) {
-            byte[] buf = new byte[256];
-            int n = in.read(buf);
-            return n <= 0 ? "" : new String(buf, 0, n, java.nio.charset.StandardCharsets.UTF_8);
-        } catch (Throwable t) {
-            return "";
-        }
     }
 
     /** 把 libxposed 的 Chain 适配成 HookKit 的回调。 */

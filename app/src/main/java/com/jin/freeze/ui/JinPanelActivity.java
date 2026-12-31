@@ -77,10 +77,6 @@ public abstract class JinPanelActivity extends BaseActivity {
     /** 分组：布局监听只挂一次，避免重复测量时叠加。 */
     private static final int TAG_CARD_METRICS_HOOKED = 0x0A1B2C50;
 
-    /** 最近一次挂起的居中卡片左边（相对窗口）；没量到过返回 -1。 */
-    public static int lastCardLeft() {
-        return cardLeftInWindow;
-    }
 
     /** 最近一次挂起的居中卡片顶边（相对窗口）；没量到过返回 -1。 */
     public static int lastCardTop() {
@@ -266,7 +262,7 @@ public abstract class JinPanelActivity extends BaseActivity {
                 back.setText("返回");
                 back.setTextSize(14);
                 back.setTypeface(null, android.graphics.Typeface.BOLD);
-                back.setTextColor(getColor(R.color.blue));
+                back.setTextColor(Ui.color(this, R.color.blue));
                 back.setGravity(Gravity.CENTER);
                 back.setFocusable(false);
                 back.setOnClickListener(v -> finishOrBack());
@@ -542,10 +538,6 @@ public abstract class JinPanelActivity extends BaseActivity {
         panel.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
     }
 
-    /** 调整面板占屏高比例（0.3 ~ 0.95）。 */
-    protected void setPanelHeightRatio(float ratio) {
-        this.heightRatio = Math.max(0.3f, Math.min(0.95f, ratio));
-    }
 
     /**
      * 指定居中卡片的宽度（px）。默认是 min(86% 屏宽, 340dp)；
@@ -555,10 +547,4 @@ public abstract class JinPanelActivity extends BaseActivity {
         this.cardWidthOverride = Math.max(0, px);
     }
 
-    /** 把内容滚到顶部（切换两级列表时用）。 */
-    protected void scrollPanelToTop() {
-        if (panelScroll != null) {
-            panelScroll.scrollTo(0, 0);
-        }
-    }
 }

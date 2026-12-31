@@ -386,9 +386,6 @@ public abstract class PageTileService extends JinTileService {
 
     /** 让系统重新拉一次磁贴状态（绑/解绑之后调用）。 */
     public static void refreshSlots(android.content.Context c) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
-            return;
-        }
         for (int i = 1; i <= TileStore.SLOTS; i++) {
             ComponentName cn = componentOf(c, i);
             if (cn == null) {

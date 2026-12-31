@@ -26,14 +26,6 @@ public final class AddToListDialog {
     private AddToListDialog() {
     }
 
-    /**
-     * @param c     页面 Context
-     * @param pkg   目标应用包名
-     * @param label 应用名（卡片副标题用）
-     */
-    public static void show(Activity c, String pkg, String label) {
-        show(c, null, pkg, label, null);
-    }
 
     /**
      * 从「应用详情卡」里点加号弹出的版本：详情卡暂时隐掉，选完 / 取消后回到那张详情卡，

@@ -2,7 +2,6 @@
 <resources>
     <string name="app_name">凚</string>
     <string name="module_description">Activate LSPosed privileged features for Jin</string>
-    <string name="zone_title">Modding Assistant</string>
     <string name="sc_open_list">Open list</string>
     <string name="sc_open_list_long">Open frozen list</string>
     <string name="sc_freeze_all">Freeze all</string>

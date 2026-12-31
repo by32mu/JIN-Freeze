@@ -34,6 +34,10 @@ public class ShortcutListActivity extends JinPanelActivity {
     private TextView summaryView;
     /** 当前展开动作区的记录 id；空串表示都收起。 */
     private String openId = "";
+    /** 搜索关键词（小写）：匹配快捷方式名、包名或组件名。 */
+    private String query = "";
+    /** 标题栏搜索入口（放大镜 ↔ 输入框）；没有标题栏时为 null。 */
+    private PanelSearchBar searchBar;
 
     @Override
     protected void buildPanel(LinearLayout body) {
@@ -41,12 +45,16 @@ public class ShortcutListActivity extends JinPanelActivity {
         // 卡片宽度与首页搜索框齐平（屏宽 - 42dp），与正在运行/应用详情等页面统一
         setCardWidthPx(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 42));
         setPanelTitle("创建快捷方式列表");
+        alignPanelTitleToContent();
+        // 与耗电审计 / 正在运行共用同一套标题栏搜索：放大镜点开就地换输入框
+        hidePanelClose();
+        searchBar = PanelSearchBar.install(this, q -> {
+            query = q == null ? "" : q.toLowerCase(java.util.Locale.US);
+            render();
+        });
 
         summaryView = Ui.text(this, "正在读取…", 12, Ui.TEXT_SECONDARY, false);
         summaryView.setLineSpacing(Ui.dp(this, 2), 1f);
-        // 标题行 paddingStart=18dp，卡片内容区左右各 14dp：
-        // 补 4dp 让这行灰色统计小字的左边缘对齐标题「快捷方式列表」的「快」字
-        summaryView.setPadding(Ui.dp(this, 4), 0, 0, 0);
         body.addView(summaryView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -58,6 +66,15 @@ public class ShortcutListActivity extends JinPanelActivity {
         body.addView(listBox, llp);
 
         render();
+    }
+
+    /** 搜索框开着时，返回键先收搜索，不关页面。 */
+    @Override
+    public void onBackPressed() {
+        if (searchBar != null && searchBar.onBack()) {
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override
@@ -104,13 +121,37 @@ public class ShortcutListActivity extends JinPanelActivity {
             listBox.addView(empty);
             return;
         }
+        int shown = 0;
         for (ShortcutStore.Rec r : list) {
+            if (!matchesQuery(r)) {
+                continue;
+            }
+            shown++;
             boolean onDesktop = pinned.contains(r.id);
             listBox.addView(row(r, onDesktop));
             if (r.id.equals(openId)) {
                 listBox.addView(actionBox(r, onDesktop));
             }
         }
+        if (shown == 0) {
+            TextView empty = Ui.text(this, "没有匹配的快捷方式",
+                    12, Ui.TEXT_SECONDARY, false);
+            empty.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 18));
+            listBox.addView(empty);
+        }
+    }
+
+    /** 搜索匹配：名称、包名、完整/短组件名任一命中即可。 */
+    private boolean matchesQuery(ShortcutStore.Rec r) {
+        if (query.isEmpty()) {
+            return true;
+        }
+        String name = r.name == null ? "" : r.name;
+        String pkg = r.pkg == null ? "" : r.pkg.toLowerCase(java.util.Locale.US);
+        String cls = r.cls == null ? "" : r.cls.toLowerCase(java.util.Locale.US);
+        String shortCls = shortCls(r.cls).toLowerCase(java.util.Locale.US);
+        return com.jin.freeze.core.SearchMatch.matchesText(name, query)
+                || pkg.contains(query) || cls.contains(query) || shortCls.contains(query);
     }
 
     /** 主行：图标 + 名称 + 组件名，右侧是状态和展开箭头，点一行展开动作。 */

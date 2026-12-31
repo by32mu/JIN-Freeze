@@ -25,6 +25,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 检查更新里下载完更新包后拉起系统安装界面 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 仅 Dhizuku 时拉起系统卸载框（ACTION_DELETE） -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.REORDER_TASKS" />
         <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -114,7 +116,7 @@
              默认 enabled=false，先在设置「特殊功能 → 免解中继」打开开关才出现在系统打开/分享列表；
              选中后匹配凚的冻结列表，解冻并转发原 Intent。 -->
         <activity
-            android:name=".ui.RelayActivity"
+            android:name=".ui.relay.RelayActivity"
             android:label="凚·分享免解冻结应用"
             android:enabled="false"
             android:exported="true"
@@ -191,7 +193,7 @@
             android:name=".ui.RelayAlipayBridge"
             android:enabled="false"
             android:exported="true"
-            android:targetActivity=".ui.RelayActivity">
+            android:targetActivity=".ui.relay.RelayActivity">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -334,6 +336,12 @@
              走 Root / Shizuku shell（PrivShell），纯免 root 与 Dhizuku 不支持 -->
         <activity
             android:name=".ui.PermissionManageActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Jin.Panel" />
+
+        <!-- 设置 → 特殊功能 → 卸载恢复：只列临时卸载的系统预装应用 -->
+        <activity
+            android:name=".ui.UninstallRestoreActivity"
             android:exported="false"
             android:theme="@style/Theme.Jin.Panel" />
 
@@ -579,6 +587,16 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- API 32 及以下由 AppCompat 自动保存/恢复应用语言，避免退出重开回到中文 -->
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data
+                android:name="autoStoreLocales"
+                android:value="true" />
+        </service>
     </application>
 
 </manifest>

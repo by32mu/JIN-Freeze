@@ -49,7 +49,7 @@
             android:orientation="horizontal"
             android:paddingStart="18dp"
             android:paddingTop="2dp"
-            android:paddingEnd="6dp"
+            android:paddingEnd="0dp"
             android:paddingBottom="2dp">
 
             <TextView
@@ -63,13 +63,17 @@
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
+            <!-- 与设置页标题栏同款：48×34dp 槽位、9dp/16dp 内边距，X 图标约 16dp -->
             <ImageButton
                 android:id="@+id/panel_close"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="48dp"
+                android:layout_height="34dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="关闭"
-                android:padding="11dp"
+                android:paddingStart="16dp"
+                android:paddingTop="9dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="9dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_close"
                 android:tint="@color/text_secondary" />

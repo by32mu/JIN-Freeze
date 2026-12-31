@@ -253,6 +253,13 @@ public class LiquidBgView extends View {
             }
         }
         // 10fps 慢速漂移：肉眼几乎看不出跳帧，绘制开销远低于 60fps。
+        // 羊年皮肤：在柔光层之上叠低透明度 2027 / 羊形徽章，正文和卡片仍由上层控件遮盖。
+        if (Skin.get(getContext()) == Skin.GOAT) {
+            GoatBg.drawWatermark(canvas, width, height, night);
+            // 日期水印暂先隐藏，保留 GoatBg.drawDateMark 以便后续恢复
+            // GoatBg.drawDateMark(canvas, width, height, night,
+            //         getResources().getDisplayMetrics().density);
+        }
         // 经典静态底、深色光影无色团、省电档、页面退后台 / 被盖住、息屏，任一命中就停表
         if (clockRunning(classic)) {
             postInvalidateDelayed(FRAME_DELAY_MS);

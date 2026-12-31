@@ -1,5 +1,9 @@
 package com.jin.freeze.core;
 
+import com.jin.freeze.core.sync.FreezeSync;
+
+import com.jin.freeze.core.lsp.SwipeFreeze;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
@@ -35,6 +39,10 @@ public final class FreezeListStore {
     private static final String KEY_CUSTOM = "custom_order";
     /** ROM 拒绝 shell 停用的系统应用：列表里挂「禁停」角标，说明不是没生效、是系统不让。 */
     private static final String KEY_ROM_LOCKED = "rom_locked";
+    /** ROM 拒绝暂停的系统应用：只能保持冻结，进入列表自动迁移时直接跳过。 */
+    private static final String KEY_FREEZE_ONLY = "freeze_only_pkgs";
+    /** 本轮模式转换已经失败/提示过：进列表自动迁移不再重复尝试；下次主动模式转换时清掉。 */
+    private static final String KEY_MIGRATE_MUTED = "migrate_cycle_muted";
 
     private FreezeListStore() {
     }
@@ -80,14 +88,46 @@ public final class FreezeListStore {
         }
     }
 
-    /**
-     * 加入冻结名单：三份数据一起写，并通知模块同步（划卡/锁屏等名单立即生效）。
-     *
-     * @return true = 本次新加入；false = 本来就在名单里
-     */
-    public static boolean add(Context c, String pkg) {
-        return add(c, pkg, null);
+    /** 系统拒绝暂停、只能保持冻结的应用。 */
+    public static Set<String> freezeOnlyKeys(Context c) {
+        return new HashSet<>(prefs(c).getStringSet(KEY_FREEZE_ONLY, new HashSet<>()));
     }
+
+    public static void markFreezeOnly(Context c, java.util.Collection<String> pkgs) {
+        if (c == null || pkgs == null || pkgs.isEmpty()) {
+            return;
+        }
+        SharedPreferences sp = prefs(c);
+        Set<String> cur = new HashSet<>(sp.getStringSet(KEY_FREEZE_ONLY, new HashSet<>()));
+        if (cur.addAll(pkgs)) {
+            sp.edit().putStringSet(KEY_FREEZE_ONLY, cur).apply();
+        }
+    }
+
+    /** 暂停真的成功了 / ROM 放开了暂停：撤掉「只能冻结」标记。 */
+    public static void clearFreezeOnly(Context c, String pkg) {
+        if (c == null || pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        SharedPreferences sp = prefs(c);
+        Set<String> cur = new HashSet<>(sp.getStringSet(KEY_FREEZE_ONLY, new HashSet<>()));
+        if (cur.remove(pkg)) {
+            sp.edit().putStringSet(KEY_FREEZE_ONLY, cur).apply();
+        }
+    }
+
+    /** 本轮模式转换已结束（失败或用户选了本次不再提醒）：进列表自动检查不再重复处理。 */
+    public static boolean isMigrateMuted(Context c) {
+        return c != null && prefs(c).getBoolean(KEY_MIGRATE_MUTED, false);
+    }
+
+    public static void setMigrateMuted(Context c, boolean muted) {
+        if (c == null) {
+            return;
+        }
+        prefs(c).edit().putBoolean(KEY_MIGRATE_MUTED, muted).apply();
+    }
+
 
     /**
      * 指定分组加入名单：app_tabs 存的是「包名 → 分组 id 数组」，与列表页口径一致。
@@ -117,7 +157,7 @@ public final class FreezeListStore {
         } catch (Exception ignored) {
         }
         ed.apply();
-        SwipeFreeze.syncAsync(c);
+        FreezeSync.syncAsync(c);
         return true;
     }
 
@@ -142,7 +182,7 @@ public final class FreezeListStore {
         } catch (Exception ignored) {
         }
         ed.apply();
-        SwipeFreeze.syncAsync(c);
+        FreezeSync.syncAsync(c);
     }
 
     /** 系统应用落「系统应用」分组，其余落「用户应用」。 */

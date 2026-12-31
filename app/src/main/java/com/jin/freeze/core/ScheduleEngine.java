@@ -1,4 +1,15 @@
 package com.jin.freeze.core;
+import com.jin.freeze.core.shizuku.ShizukuLite;
+
+import com.jin.freeze.core.sync.FreezeSync;
+
+import com.jin.freeze.core.lsp.LspConfigSync;
+
+import com.jin.freeze.xposed.hook.ScheduleHook;
+
+import com.jin.freeze.core.lsp.SwipeFreeze;
+
+
 
 import android.app.AlarmManager;
 import android.app.PendingIntent;
@@ -12,6 +23,8 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import com.jin.freeze.core.auth.root.RootFastLite;
+import com.jin.freeze.core.auth.root.RootFreeze;
 
 /**
  * 计划任务执行引擎（App 侧）。
@@ -28,7 +41,6 @@ public final class ScheduleEngine {
     public static final String ACTION_ALARM = "com.jin.freeze.action.PLAN_ALARM";
     /** 通知 system_server 的 LSPosed 模块：计划配置变了，重新读配置并重排闹钟。 */
     public static final String ACTION_REFRESH = "com.jin.freeze.action.PLAN_REFRESH";
-    public static final String ACTION_DONE = "com.jin.freeze.action.PLAN_DONE";
 
     private static final int REQ_ALARM = 0x9A11;
     /** 判定「到点」的窗口：闹钟可能晚到几十秒。 */
@@ -49,7 +61,7 @@ public final class ScheduleEngine {
                 cancelAlarm(app);
                 // LSPosed 优先：计划由 system_server 的 ScheduleHook 负责
                 try {
-                    SwipeFreeze.sync(app);
+                    LspConfigSync.sync(app);
                 } catch (Throwable ignored) {
                 }
                 notifyModule(app);
@@ -296,8 +308,8 @@ public final class ScheduleEngine {
                 continue;
             }
             if (freeze) {
-                PrivShell.exec("pm disable-user --user " + userId + " " + pkg
-                        + " >/dev/null 2>&1", 30);
+                RootFreeze.execPm(c, pkg, userId, true,
+                        "pm disable-user --user " + userId + " " + pkg, 30);
             } else {
                 PrivShell.exec("pm unsuspend --user " + userId + " " + pkg
                         + " >/dev/null 2>&1; pm enable --user " + userId + " " + pkg
@@ -325,8 +337,8 @@ public final class ScheduleEngine {
             StringBuilder cmd = new StringBuilder();
             List<String> labels = new ArrayList<>();
             for (String pkg : disableTodo) {
-                cmd.append("pm disable-user --user 0 ").append(pkg)
-                        .append(" >/dev/null 2>&1 & ");
+                cmd.append(RootFreeze.backgroundFreezeJob(c, pkg, 0,
+                        "pm disable-user --user 0 " + pkg));
                 labels.add(pkg);
             }
             cmd.append("wait");
@@ -378,7 +390,7 @@ public final class ScheduleEngine {
             FreezeStyle.set(c, pkg, FreezeStyle.FREEZE);
             SuspendSupport.forget(c, pkg);
         }
-        SwipeFreeze.syncAsync(c);
+        FreezeSync.syncAsync(c);
     }
 
     private static void unfreezeMain(Context c, List<String> main) {

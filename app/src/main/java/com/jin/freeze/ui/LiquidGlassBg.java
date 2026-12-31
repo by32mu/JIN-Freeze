@@ -64,10 +64,6 @@ public final class LiquidGlassBg {
         return night ? 0x0A0C1422 : 0x0CFFFFFF;
     }
 
-    /** 面板最底下一层：极淡中性色，只保证有底，主要靠半透盖面透出背后。 */
-    public static int paneFill(boolean night) {
-        return night ? 0x1C16233A : 0x18FFFFFF;
-    }
 
     /**
      * 左上椭圆高光：光影模式同款，但要淡得多——光晕中心必须保持透明，
@@ -104,10 +100,6 @@ public final class LiquidGlassBg {
         return night ? 0x163C5A80 : 0x40FFFFFF;
     }
 
-    /** 上沿高光基色（保留给可能的亮线复用；当前边缘模式下只由 paneSpecular 出高光）。 */
-    public static int specular(boolean night) {
-        return night ? 0x99FFFFFF : 0xF2FFFFFF;
-    }
 
     /** 圆形按钮 / 卡片底色：半透明蓝黑，让背后的深蓝黑渐变透出来。 */
     public static int fabBgTop(boolean night) {
@@ -136,19 +128,7 @@ public final class LiquidGlassBg {
     // ---------- 以下为早期「边缘折射 / RGB 色散」方案的配色，光影边缘模式下不再使用 ----------
     // 保留常量只是为了避免改动历史调用点；LiquidGlassPane 已不读取它们。
 
-    public static int edgeInner(boolean night) {
-        return night ? 0x20FFFFFF : 0x3CFFFFFF;
-    }
 
-    public static int edgeOuter(boolean night) {
-        return night ? 0x7AFFFFFF : 0xB4FFFFFF;
-    }
 
-    public static int aberrationWarm(boolean night) {
-        return night ? 0x28FF7A52 : 0x38FF9C6B;
-    }
 
-    public static int aberrationCool(boolean night) {
-        return night ? 0x284FA8FF : 0x3868D4FF;
-    }
 }

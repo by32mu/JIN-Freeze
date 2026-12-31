@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
  * 启动最早期先对固定锁文件 tryLock，拿不到锁说明已有实例在跑，当前进程立即退出，
  * 避免重复守护各自持有 JinLiteService（每个约 180MB）把系统内存耗尽。
  */
-public final class DaemonGuard {
+final class DaemonGuard {
 
     /** 静态持有，保证锁与文件描述符在进程存活期间不被回收。 */
     private static volatile FileOutputStream lockOut;
@@ -23,7 +23,7 @@ public final class DaemonGuard {
     private DaemonGuard() {
     }
 
-    public static boolean acquire(String dirPath, String lockName, String processName) {
+    static boolean acquire(String dirPath, String lockName, String processName) {
         try {
             File dir = new File(dirPath);
             if (!dir.exists()) {

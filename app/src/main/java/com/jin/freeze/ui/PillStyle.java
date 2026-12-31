@@ -28,10 +28,6 @@ public final class PillStyle {
     private PillStyle() {
     }
 
-    /** 胶囊底：选中 / 未选中，圆角按 {@link #RADIUS_DP}。 */
-    public static Drawable bg(Context c, boolean selected) {
-        return bg(c, selected, Ui.dp(c, RADIUS_DP), false);
-    }
 
     /**
      * 加深一档的选中底：小页面上（自身快捷方式这类）胶囊就那么两三颗、
@@ -42,15 +38,7 @@ public final class PillStyle {
         return bg(c, selected, Ui.dp(c, RADIUS_DP), true);
     }
 
-    /** 同 {@link #bgStrong(Context, boolean)}，圆角自定（选择应用页的筛选胶囊是 22dp 同一档）。 */
-    public static Drawable bgStrong(Context c, boolean selected, int radiusPx) {
-        return bg(c, selected, radiusPx, true);
-    }
 
-    /** 胶囊底，指定圆角像素（卡片用 16dp、胶囊用 22dp，同一套玻璃口径）。 */
-    public static Drawable bg(Context c, boolean selected, int radiusPx) {
-        return bg(c, selected, radiusPx, false);
-    }
 
     /**
      * @param strong 选中态是否加深一档（见 {@link #bgStrong}）

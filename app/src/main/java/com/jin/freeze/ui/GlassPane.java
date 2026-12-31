@@ -54,9 +54,6 @@ public class GlassPane extends Drawable {
         this(context, night, radiusPx, 1f, false);
     }
 
-    public GlassPane(Context context, boolean night, float radiusPx, float strength) {
-        this(context, night, radiusPx, strength, false);
-    }
 
     public GlassPane(Context context, boolean night, float radiusPx, float strength, boolean fab) {
         this.night = night;

@@ -34,6 +34,7 @@ public final class LiteDaemon {
     }
 
     public static void main(String[] args) {
+        // 与 RootFastDaemon 同一套单实例保护：拿不到锁立即退出，避免重复守护累积占用内存。
         if (!DaemonGuard.acquire(DIR, "daemon.lock", "jin_lite")) {
             return;
         }
@@ -141,6 +142,8 @@ public final class LiteDaemon {
             core.syncShortcut(root.optBoolean("shortcutOn", false),
                     root.has("shortcutRefreeze")
                             ? root.optInt("shortcutRefreeze", 0) : 0);
+            core.syncInstantStop(root.optBoolean("instantOn", false),
+                    readArray(root, "instantTargets"));
         } catch (Throwable t) {
             android.util.Log.w("JinLite", "daemon 读配置失败: " + t);
         }
@@ -182,6 +185,31 @@ public final class LiteDaemon {
                 String info = core.foregroundInfo();
                 byte[] outBytes = (nonce + "|" + (info == null ? "" : info)).getBytes("UTF-8");
                 writeAck(ack, outBytes);
+                return;
+            }
+            if (parts.length >= 2 && "r".equals(parts[0])) {
+                String nonce = parts[1];
+                core.releaseAllInstantStopped();
+                writeAck(ack, (nonce + "|ok").getBytes("UTF-8"));
+                return;
+            }
+            if (parts.length >= 3 && "c".equals(parts[0])) {
+                String nonce = parts[1];
+                core.clearInstantThawStats(parts[2]);
+                writeAck(ack, (nonce + "|ok").getBytes("UTF-8"));
+                return;
+            }
+            if (parts.length >= 4 && "i".equals(parts[0])) {
+                String nonce = parts[1];
+                String pkg = parts[2];
+                int userId;
+                try {
+                    userId = Integer.parseInt(parts[3]);
+                } catch (Throwable t) {
+                    userId = 0;
+                }
+                String res = core.thawInstant(pkg, userId);
+                writeAck(ack, (nonce + "|" + (res == null ? "" : res)).getBytes("UTF-8"));
                 return;
             }
             if (parts.length < 4 || !"u".equals(parts[0])) {

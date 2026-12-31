@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.Window;
@@ -39,6 +40,8 @@ public class DonghuaSplashActivity extends AppCompatActivity implements DonghuaL
     private DonghuaSplashView splash;
     private boolean fading;
     private boolean panelStarted;
+    private boolean jinSplash;
+    private long firstFrameUptime;
 
     private final Runnable startPanelRunnable = new Runnable() {
         @Override
@@ -63,8 +66,9 @@ public class DonghuaSplashActivity extends AppCompatActivity implements DonghuaL
             overridePendingTransition(0, 0);
             return;
         }
+        jinSplash = DonghuaConfig.useJinSplash(this);
         applyWindow();
-        splash = new DonghuaSplashView(this);
+        splash = new DonghuaSplashView(this, jinSplash);
         setContentView(splash);
         DonghuaLaunch.setSplashCallback(this);
         // 第三版：必须等蓝底 Splash 真正画出首帧后再拉起面板，这样系统的“图标→圆角卡展开”
@@ -80,6 +84,7 @@ public class DonghuaSplashActivity extends AppCompatActivity implements DonghuaL
                     return;
                 }
                 fired = true;
+                firstFrameUptime = SystemClock.uptimeMillis();
                 final ViewTreeObserver.OnDrawListener self = this;
                 // 不在 onDraw 分发过程中直接 remove/add listener：先 post 到下一消息再移除，
                 // 避免个别 ROM 的 ViewTreeObserver 在分发中改列表导致异常闪退。
@@ -153,6 +158,16 @@ public class DonghuaSplashActivity extends AppCompatActivity implements DonghuaL
         startActivity(intent);
         // 禁止系统默认切页动画，面板透明窗口直接叠在蓝色 Splash 上
         overridePendingTransition(0, 0);
+    }
+
+    /** 兼容新版桌面：欢迎页首帧起至少展示这么久，再把压暗/淡出一起放行。 */
+    @Override
+    public long panelRevealDelayMs() {
+        if (!jinSplash || firstFrameUptime <= 0L) {
+            return 0L;
+        }
+        long elapsed = SystemClock.uptimeMillis() - firstFrameUptime;
+        return Math.max(0L, DonghuaConfig.LEGACY_ICON_MIN_HOLD_MS - elapsed);
     }
 
     /** 由半屏面板画完首帧后经 {@link DonghuaLaunch} 回调（主线程）。 */

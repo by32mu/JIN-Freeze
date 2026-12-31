@@ -4,7 +4,6 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.view.animation.DecelerateInterpolator;
 import android.app.Activity;
-import android.content.Context;
 import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
@@ -441,7 +440,6 @@ public final class AppLock {
         if (!(content instanceof ViewGroup)) {
             return;
         }
-        final ViewGroup root = (ViewGroup) content;
         final View box = COVER_OF.get(a);
         float down = a.getResources().getDisplayMetrics().heightPixels * 0.12f;
         if (box == null) {
@@ -471,7 +469,6 @@ public final class AppLock {
         if (!(content instanceof ViewGroup)) {
             return;
         }
-        ViewGroup root = (ViewGroup) content;
         View box = COVER_OF.get(a);
         if (box != null) {
             restoreHidden(box, false);
@@ -493,16 +490,4 @@ public final class AppLock {
         }
     }
 
-    /** 万一有页面没走生命周期（极少），供外部强制摘罩。 */
-    public static void clearCovers(Context c) {
-        for (View v : new ArrayList<>(COVERS)) {
-            ViewGroup parent = v.getParent() instanceof ViewGroup ? (ViewGroup) v.getParent() : null;
-            if (parent != null) {
-                restoreHidden(v, false);
-                parent.removeView(v);
-            }
-        }
-        COVERS.clear();
-        COVER_OF.clear();
-    }
 }

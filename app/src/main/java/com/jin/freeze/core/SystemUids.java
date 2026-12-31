@@ -84,8 +84,4 @@ public final class SystemUids {
         }
     }
 
-    /** 是否是多个系统组件共用的 uid（不是某个具体应用）。 */
-    public static boolean shared(int uid) {
-        return uid > 0 && uid < 10000;
-    }
 }

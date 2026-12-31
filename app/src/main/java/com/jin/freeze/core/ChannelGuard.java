@@ -1,5 +1,6 @@
 package com.jin.freeze.core;
 
+import com.jin.freeze.core.dhizuku.DhizukuGate;
 import android.content.Context;
 import android.content.SharedPreferences;
 

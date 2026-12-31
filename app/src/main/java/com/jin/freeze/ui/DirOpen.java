@@ -127,7 +127,8 @@ final class DirOpen {
     /** 路径指向 apk 文件时，取它所在的目录。 */
     private static String dirOf(String path) {
         String lower = path.toLowerCase(Locale.ROOT);
-        if (lower.endsWith(".apk") || lower.endsWith(".apks") || lower.endsWith(".xapk")) {
+        if (lower.endsWith(".apk") || lower.endsWith(".apks") || lower.endsWith(".xapk")
+                || lower.endsWith(".zip")) {
             int cut = path.lastIndexOf('/');
             if (cut > 0) {
                 return path.substring(0, cut);

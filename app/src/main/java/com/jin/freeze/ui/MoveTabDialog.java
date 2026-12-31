@@ -47,6 +47,18 @@ public final class MoveTabDialog {
 
     public static void show(android.content.Context c, CharSequence appLabel, Drawable icon,
                             List<Tab> tabs, OnPick onPick) {
+        show(c, appLabel, icon, tabs, "移动到分组", onPick, null);
+    }
+
+    /** 可选自定义提示文案，例如选择应用页的「添加到分组」。 */
+    public static void show(android.content.Context c, CharSequence appLabel, Drawable icon,
+                            List<Tab> tabs, String hintText, OnPick onPick) {
+        show(c, appLabel, icon, tabs, hintText, onPick, null);
+    }
+
+    /** 可选关闭回调，例如列表多选取消分组弹窗时退出多选态。 */
+    public static void show(android.content.Context c, CharSequence appLabel, Drawable icon,
+                            List<Tab> tabs, String hintText, OnPick onPick, Runnable onDismiss) {
         final Dialog dialog = new Dialog(c);
         // 规矩：点空白处不关弹窗，只认按钮 / 返回手势（用户 15:54）
         dialog.setCanceledOnTouchOutside(false);
@@ -77,7 +89,8 @@ public final class MoveTabDialog {
         nameLp.rightMargin = Ui.dp(c, 16);
         root.addView(name, nameLp);
 
-        TextView hint = Ui.text(c, "移动到分组", 12, Ui.TEXT_SECONDARY, false);
+        TextView hint = Ui.text(c, TextUtils.isEmpty(hintText) ? "移动到分组" : hintText,
+                12, Ui.TEXT_SECONDARY, false);
         hint.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -102,6 +115,9 @@ public final class MoveTabDialog {
         root.addView(done, doneLp);
 
         dialog.setContentView(root);
+        if (onDismiss != null) {
+            dialog.setOnDismissListener(d -> onDismiss.run());
+        }
         dialog.show();
         Ui.roundDialog(dialog, root, 40);
         if (dialog.getWindow() != null) {

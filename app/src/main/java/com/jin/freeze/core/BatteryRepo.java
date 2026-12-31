@@ -3,10 +3,6 @@ package com.jin.freeze.core;
 import android.content.Context;
 import android.os.BatteryManager;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 
 /**
  * 电池信息（快面板「设备电量」小卡）：只读 /sys/class/power_supply/battery 与 BatteryManager，
@@ -17,37 +13,11 @@ public final class BatteryRepo {
 
     private static final String NODE = "/sys/class/power_supply/battery/";
 
-    /** CPU 温度缓存：30 秒有效（避免每 5 秒一帧都去起 shell 读 thermal）。 */
-    private static volatile long cpuTempMilli;
     /** 循环次数缓存：sysfs 只有 root 读得到，走特权通道读一次缓存 30 秒（读不到则 60 秒后再试）。 */
     private static volatile long cycleCountCache = -1;
     private static volatile long cycleCountAt;
 
-    /** 连续采样 4 次（约 0.5s）取均值，避免充电脉冲跳动。 */
-    private static final String CMD =
-            "i=0; while [ $i -lt 4 ]; do "
-                    + "v=$(cat " + NODE + "voltage_now 2>/dev/null); "
-                    + "c=$(cat " + NODE + "current_now 2>/dev/null); "
-                    + "p=$(cat " + NODE + "power_now 2>/dev/null); "
-                    + "printf 'S%s=%s|%s|%s\\n' \"$i\" \"$v\" \"$c\" \"$p\"; "
-                    + "i=$((i+1)); sleep 0.12; done; "
-                    + "for f in status capacity temp cycle_count charge_full charge_full_design charge_counter; do "
-                    + "printf '%s=%s\\n' \"$f\" \"$(cat " + NODE + "$f 2>/dev/null)\"; done; "
-                    + "mx=-1; for z in /sys/class/thermal/thermal_zone*; do "
-                    + "IFS= read -r t < \"$z/type\" 2>/dev/null || continue; "
-                    + "case \"$t\" in *cpu*|*soc*|*ap*) "
-                    + "IFS= read -r v < \"$z/temp\" 2>/dev/null || continue; "
-                    + "if [ -n \"$v\" ] && [ \"$v\" -gt 10000 ] && [ \"$v\" -lt 150000 ] && [ \"$v\" -gt \"$mx\" ]; then mx=$v; fi;; "
-                    + "esac; done; printf 'cpu_temp=%s\\n' \"$mx\"";
 
-    /** 只补 CPU 温度：Shizuku / root 通道在时用它兜底（thermal_zone 应用 uid 常常读不到）。 */
-    private static final String CMD_CPU_TEMP =
-            "mx=-1; for z in /sys/class/thermal/thermal_zone*; do "
-                    + "IFS= read -r t < \"$z/type\" 2>/dev/null || continue; "
-                    + "case \"$t\" in *cpu*|*soc*|*ap*) "
-                    + "IFS= read -r v < \"$z/temp\" 2>/dev/null || continue; "
-                    + "if [ -n \"$v\" ] && [ \"$v\" -gt 10000 ] && [ \"$v\" -lt 150000 ] && [ \"$v\" -gt \"$mx\" ]; then mx=$v; fi;; "
-                    + "esac; done; printf 'cpu_temp=%s\\n' \"$mx\"";
 
     public static final class Info {
         public boolean ok;
@@ -59,43 +29,28 @@ public final class BatteryRepo {
         /** 功率（µW），优先 power_now，没有则电压×电流。 */
         public long powerUw;
         public long tempTenths;
-        public long cpuTempMilli = -1;
         public long chargeFull = -1;
-        public long chargeFullDesign = -1;
         public long chargeCounter = -1;
         /** 电池循环次数（sysfs 有就显示，没有就是 -1）。 */
         public long cycleCount = -1;
         /** 是否在充电（含充满）：未充电时功率显示成负数，表示在放电。 */
         public boolean charging;
 
-        public int level() {
-            return capacity;
-        }
 
         public double tempC() {
             return tempTenths / 10.0;
         }
 
-        public double cpuTempC() {
-            return cpuTempMilli > 0 ? cpuTempMilli / 1000.0 : -1;
-        }
 
         public double voltageV() {
             return voltageUv / 1_000_000.0;
         }
 
-        public double currentMa() {
-            return Math.abs(currentUa) / 1000.0;
-        }
 
         public double powerW() {
             return Math.abs(powerUw) / 1_000_000.0;
         }
 
-        /** 电流是否流入电池（充电）：内核约定本机充电上报负值。 */
-        public boolean chargingFlow() {
-            return currentUa < 0;
-        }
     }
 
     private BatteryRepo() {
@@ -214,9 +169,6 @@ public final class BatteryRepo {
         if (info.chargeFull <= 0) {
             info.chargeFull = readNodeLong(NODE + "charge_full", -1);
         }
-        if (info.chargeFullDesign <= 0) {
-            info.chargeFullDesign = readNodeLong(NODE + "charge_full_design", -1);
-        }
         if (info.cycleCount <= 0) {
             // 循环次数：多数机型只暴露在 battery / bms 的 cycle_count 上，读不到就留 -1 显示「—」
             long cyc = readNodeLong(NODE + "cycle_count", -1);
@@ -249,25 +201,6 @@ public final class BatteryRepo {
         }
     }
 
-    /** thermal_zone 里 cpu / soc / ap 的最高值（毫摄氏度）。 */
-
-    private static String readNodeText(java.io.File f) {
-        java.io.BufferedReader br = null;
-        try {
-            br = new java.io.BufferedReader(new java.io.FileReader(f));
-            String line = br.readLine();
-            return line == null ? null : line.trim();
-        } catch (Throwable e) {
-            return null;
-        } finally {
-            if (br != null) {
-                try {
-                    br.close();
-                } catch (Throwable ignored) {
-                }
-            }
-        }
-    }
 
     /**
      * 循环次数兜底：`battery/cycle_count` 在本机是 root-only（应用/普通 shell 都读不到），
@@ -324,116 +257,8 @@ public final class BatteryRepo {
         }
     }
 
-    /** 解析电池节点输出。 */
-    public static Info parse(Context context, String rawIn) {
-        String raw = rawIn == null ? "" : rawIn;
-        Info info = new Info();
-        Map<String, String> map = new HashMap<>();
-        List<Long> volts = new ArrayList<>();
-        List<Long> currents = new ArrayList<>();
-        List<Long> powers = new ArrayList<>();
-        List<Long> samplePowers = new ArrayList<>();
 
-        for (String line : raw.split("\n")) {
-            int eq = line.indexOf('=');
-            if (eq <= 0) {
-                continue;
-            }
-            String key = line.substring(0, eq).trim();
-            String value = line.substring(eq + 1).trim();
-            if (key.startsWith("S")) {
-                String[] parts = value.split("\\|", -1);
-                if (parts.length == 3) {
-                    Long v = toLong(parts[0]);
-                    Long c = toLong(parts[1]);
-                    Long p = toLong(parts[2]);
-                    if (v != null) {
-                        volts.add(v);
-                    }
-                    if (c != null) {
-                        currents.add(c);
-                        if (v != null) {
-                            samplePowers.add(Math.abs(v * Math.abs(c)) / 1_000_000L);
-                        }
-                    }
-                    if (p != null) {
-                        powers.add(Math.abs(p));
-                    }
-                }
-            } else {
-                map.put(key, value);
-            }
-        }
-        if (map.isEmpty() && volts.isEmpty()) {
-            info.error = raw.trim().isEmpty()
-                    ? "读取电池节点失败（无 root 或节点不存在）"
-                    : "读取电池节点失败：" + raw.trim();
-        }
-        info.capacity = parseInt(map.get("capacity"), -1);
-        info.tempTenths = parseLong(map.get("temp"), 0);
-        info.chargeFull = parseLong(map.get("charge_full"), -1);
-        info.chargeFullDesign = parseLong(map.get("charge_full_design"), -1);
-        info.chargeCounter = parseLong(map.get("charge_counter"), -1);
-        info.cpuTempMilli = parseLong(map.get("cpu_temp"), -1);
 
-        info.voltageUv = mean(volts, 0);
-        info.currentUa = mean(currents, 0);
-        long powerNow = mean(powers, 0);
-        if (powerNow <= 0) {
-            powerNow = mean(samplePowers, 0);
-        }
-        if (powerNow > 0) {
-            info.powerUw = powerNow;
-        } else if (info.voltageUv > 0 && info.currentUa != 0) {
-            info.powerUw = Math.abs(info.voltageUv * info.currentUa) / 1_000_000L;
-        }
 
-        BatteryManager bm = (BatteryManager) context.getSystemService(Context.BATTERY_SERVICE);
-        if (bm != null && info.capacity < 0) {
-            info.capacity = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-        }
-        if (info.currentUa == 0 && bm != null) {
-            long ua = bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
-            info.currentUa = Math.abs(ua) < 20000 ? ua * 1000 : ua;
-            if (info.powerUw == 0 && info.voltageUv > 0) {
-                info.powerUw = Math.abs(info.voltageUv * info.currentUa) / 1_000_000L;
-            }
-        }
-        info.ok = info.capacity >= 0;
-        return info;
-    }
 
-    private static long mean(List<Long> xs, long def) {
-        if (xs == null || xs.isEmpty()) {
-            return def;
-        }
-        long sum = 0;
-        int n = 0;
-        for (long x : xs) {
-            sum += x;
-            n++;
-        }
-        return n == 0 ? def : sum / n;
-    }
-
-    private static Long toLong(String s) {
-        try {
-            if (s == null || s.trim().isEmpty()) {
-                return null;
-            }
-            return Long.parseLong(s.trim());
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private static int parseInt(String s, int def) {
-        Long v = toLong(s);
-        return v == null ? def : v.intValue();
-    }
-
-    private static long parseLong(String s, long def) {
-        Long v = toLong(s);
-        return v == null ? def : v;
-    }
 }

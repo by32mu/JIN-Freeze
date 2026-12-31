@@ -57,4 +57,13 @@ interface IJinLite {
      * 按 refreezeSeconds（-1 不回冻 / 0 立即 / 1-300 秒）在目标退后台时自动回冻。
      */
     void syncShortcut(boolean enabled, int refreezeSeconds) = 11;
+
+    /** 即停(Shizuku)：只对列表内尚未冻结、且已解析命中的主用户包生效。 */
+    void syncInstantStop(boolean enabled, in String[] targetPkgs) = 12;
+
+    /** 从凚列表点击打开前，同步撤掉该包的即停进程冻结；未处于即停则返回 skip。 */
+    String thawInstant(in String pkg, int userId) = 13;
+
+    /** 清除某个实例键的系统解冻计数（对应「忽略且重新测算」）。 */
+    void clearInstantThawStats(in String key) = 14;
 }

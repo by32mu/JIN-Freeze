@@ -20,7 +20,7 @@ import com.jin.freeze.R;
  * 两者占同一个位置、不额外占一行。
  *
  * <p>外观与交互照搬「创建快捷方式」页（ShortcutCreateActivity#addSearchButton）：
- * 40dp 方框、11dp 内边距、18dp 图形、text_secondary 着色，输入框 132×28dp。
+ * 40dp 方框、11dp 内边距、18dp 图形、text_secondary 着色，输入框 129×25dp。
  * 耗电审计 / 正在运行这类列表页直接 install 一个即可。
  */
 final class PanelSearchBar {
@@ -62,6 +62,12 @@ final class PanelSearchBar {
             return false;
         }
         final ViewGroup bar = (ViewGroup) title.getParent();
+        // 放大镜按钮 40dp、输入框 25dp：按钮隐藏换成输入框时如果不锁最小高度，
+        // 标题栏整行会从 40dp 缩到 25dp，标题和搜索框一起往上跳。
+        int barMinH = Ui.dp(host, 40) + bar.getPaddingTop() + bar.getPaddingBottom();
+        if (bar.getMinimumHeight() < barMinH) {
+            bar.setMinimumHeight(barMinH);
+        }
 
         input = new EditText(host);
         input.setSingleLine(true);
@@ -117,20 +123,52 @@ final class PanelSearchBar {
                 android.R.attr.selectableItemBackgroundBorderless, tv, true)) {
             button.setBackgroundResource(tv.resourceId);
         }
-        int box = Ui.dp(host, 40);
-        int pad = Ui.dp(host, 11);
-        button.setPadding(pad, pad, pad, pad);
+        // 有关闭 X 的页面（创建快捷方式、组件）与设置页标题栏完全同款：
+        // 48×34dp 槽位、33.25/10.25/1.25/10.25dp 内边距（放大镜约 13.5dp）、右移 6dp，
+        // 与设置页的搜索标识、X 大小和间距一致。没有 X 的页面保持原 40dp 方框避免贴边裁切。
+        final View close = host.findViewById(R.id.panel_close);
+        final boolean hasClose = close != null && close.getVisibility() == View.VISIBLE;
+        int boxW;
+        int boxH;
+        if (hasClose) {
+            boxW = Ui.dp(host, 48);
+            boxH = Ui.dp(host, 34);
+            button.setPadding(Ui.dp(host, 33.25f), Ui.dp(host, 10.25f),
+                    Ui.dp(host, 1.25f), Ui.dp(host, 10.25f));
+            button.setTranslationX(Ui.dp(host, 6));
+        } else {
+            boxW = Ui.dp(host, 40);
+            boxH = Ui.dp(host, 40);
+            int pad = Ui.dp(host, 11);
+            button.setPadding(pad, pad, pad, pad);
+        }
         button.setOnClickListener(v -> toggle());
 
         // 关闭按钮是这一行的最后一个，放大镜与输入框都插在它前面
         final int index = Math.max(0, bar.getChildCount() - 1);
-        bar.addView(button, index, new LinearLayout.LayoutParams(box, box));
+        bar.addView(button, index, new LinearLayout.LayoutParams(boxW, boxH));
 
         LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
                 Ui.dp(host, 129), Ui.dp(host, 25));
         inputLp.gravity = Gravity.CENTER_VERTICAL;
-        inputLp.rightMargin = Ui.dp(host, 3);
+        // 没有关闭按钮的页面右侧留出 14dp，避免搜索框顶到卡片圆角；
+        // 有 X 的页面保持紧邻 X 的原有间距。
+        inputLp.setMarginEnd(Ui.dp(host, hasClose ? 6 : 14));
         bar.addView(input, index + 1, inputLp);
+
+        if (hasClose) {
+            // 放大镜右移 6dp 后最右约 4.75dp 落在 X 槽位左缘；与设置页一样，
+            // X 左侧 16dp 的空白点击转发给搜索，避免点到放大镜边缘误把页面关掉。
+            final int hitLeft = Ui.dp(host, 16);
+            close.setOnTouchListener((v, e) -> {
+                if (e.getAction() == android.view.MotionEvent.ACTION_DOWN
+                        && e.getX() < hitLeft && button.getVisibility() == View.VISIBLE) {
+                    button.performClick();
+                    return true;
+                }
+                return false;
+            });
+        }
 
         // 搜索时按返回：系统先把键盘收掉、这一次不会走到 onBackPressed。
         // 监听窗口高度变化：键盘一收起就把搜索框一起收回去，用户按一次就回到列表。
@@ -184,6 +222,19 @@ final class PanelSearchBar {
         bg = bg.mutate();
         bg.setAlpha(51);
         input.setBackground(bg);
+    }
+
+    /** 把标题栏右上角搜索标识（含输入框）整体向左挪指定 dp。 */
+    void shiftLeft(int dp) {
+        int px = Ui.dp(host, dp);
+        if (button != null) {
+            button.setTranslationX(button.getTranslationX() - px);
+        }
+        if (input != null && input.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) input.getLayoutParams();
+            lp.setMarginEnd(lp.getMarginEnd() + px);
+            input.setLayoutParams(lp);
+        }
     }
 
     /** 放大镜 ↔ 输入框就地切换。 */

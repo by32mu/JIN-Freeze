@@ -257,4 +257,3 @@ public class OpenApkActivity extends Activity {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
 }
-

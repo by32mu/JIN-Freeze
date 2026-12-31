@@ -1,5 +1,11 @@
 package com.jin.freeze.core;
 
+import com.jin.freeze.core.lsp.SwipeFreezeTags;
+
+import com.jin.freeze.core.lsp.SwipeFreeze;
+
+import com.jin.freeze.core.lsp.LspStatus;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 
@@ -330,7 +336,7 @@ public final class PlanStore {
                 // Root 与 LSPosed 同时激活时以 LSPosed 为准；但只有真正支持计划调度的
                 // LSPosed 模块（写过程序化心跳）才算激活，旧模块/未重启的模块回退到 Root。
                 try {
-                    if (SwipeFreeze.moduleActive() && SwipeFreeze.scheduleActive()) {
+                    if (LspStatus.moduleActive() && LspStatus.scheduleActive()) {
                         return CH_LSPOSED;
                     }
                 } catch (Throwable ignored) {
@@ -362,7 +368,7 @@ public final class PlanStore {
                 java.util.LinkedHashSet<String> keys = new java.util.LinkedHashSet<>();
                 if (p.byTags()) {
                     if (p.tags != null && !p.tags.isEmpty()) {
-                        keys.addAll(SwipeFreeze.packagesForTags(c, new java.util.HashSet<>(p.tags)));
+                        keys.addAll(SwipeFreezeTags.packagesForTags(c, new java.util.HashSet<>(p.tags)));
                     }
                 } else if (p.apps != null) {
                     keys.addAll(p.apps);

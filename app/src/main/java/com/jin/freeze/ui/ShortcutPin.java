@@ -92,18 +92,6 @@ public final class ShortcutPin {
         request(a, key, name, icon, null);
     }
 
-    /**
-     * 页面级快捷方式（应用管理 → 创建快捷方式）：
-     * 目标由 LaunchTarget 的 key 描述（可到具体 Activity，也能是非导出页面），
-     * 点开时走 QuickLaunchActivity 取回真实目标再启动，冻结/暂停中的包会先解冻。
-     *
-     * @param shortcutId 固定快捷方式的 ID，必须只含字母数字下划线，且同一页面要稳定
-     * @param icon       页面自己的图标（没有则回退应用图标）
-     */
-    public static void pinTarget(android.app.Activity a, String pkg, String launchKey,
-                                 String shortcutId, CharSequence name, Drawable icon) {
-        pinTarget(a, pkg, launchKey, shortcutId, name, icon, "");
-    }
 
     /**
      * 同上，另外可以带一个用户上传的图标（本地文件路径）。
@@ -148,14 +136,26 @@ public final class ShortcutPin {
         pinRaw(a, shortcutId, label, bmp, intent, null);
     }
 
-    /**
-     * 原地刷新一个已固定快捷方式的名字 / 图标（自身快捷方式重复创建同名同分组时用）。
-     * 与 {@link #updatePinned} 的差别是图标由调用方给定位图：那套按包名取应用图标，
-     * 对「一键冻结」这种没有目标应用的快捷方式会错拿成凚自己的图标。
-     */
-    public static boolean updatePinnedBitmap(Context c, String shortcutId,
-                                             CharSequence name, Bitmap bmp) {
-        return updatePinnedBitmap(c, shortcutId, name, bmp, null);
+
+    private static android.content.pm.ShortcutManager shortcutManager(Context c, String shortcutId) {
+        if (c == null || shortcutId == null || shortcutId.isEmpty()
+                || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return null;
+        }
+        return c.getSystemService(android.content.pm.ShortcutManager.class);
+    }
+
+    private static android.content.pm.ShortcutInfo findPinned(
+            android.content.pm.ShortcutManager sm, String shortcutId) {
+        if (sm == null) {
+            return null;
+        }
+        for (android.content.pm.ShortcutInfo si : sm.getPinnedShortcuts()) {
+            if (si != null && shortcutId.equals(si.getId())) {
+                return si;
+            }
+        }
+        return null;
     }
 
     /**
@@ -167,23 +167,15 @@ public final class ShortcutPin {
      */
     public static boolean updatePinnedBitmap(Context c, String shortcutId,
                                              CharSequence name, Bitmap bmp, Intent newIntent) {
-        if (c == null || shortcutId == null || shortcutId.isEmpty()
-                || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return false;
         }
-        android.content.pm.ShortcutManager sm =
-                c.getSystemService(android.content.pm.ShortcutManager.class);
+        android.content.pm.ShortcutManager sm = shortcutManager(c, shortcutId);
         if (sm == null) {
             return false;
         }
         try {
-            android.content.pm.ShortcutInfo old = null;
-            for (android.content.pm.ShortcutInfo si : sm.getPinnedShortcuts()) {
-                if (si != null && shortcutId.equals(si.getId())) {
-                    old = si;
-                    break;
-                }
-            }
+            android.content.pm.ShortcutInfo old = findPinned(sm, shortcutId);
             if (old == null || old.getIntent() == null) {
                 return false;
             }
@@ -213,12 +205,10 @@ public final class ShortcutPin {
      * 这条路径不要改成本地记录直接删 —— 删了就再也恢复不了了。
      */
     public static void removePinned(Context c, String shortcutId) {
-        if (c == null || shortcutId == null || shortcutId.isEmpty()
-                || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             return;
         }
-        android.content.pm.ShortcutManager sm =
-                c.getSystemService(android.content.pm.ShortcutManager.class);
+        android.content.pm.ShortcutManager sm = shortcutManager(c, shortcutId);
         if (sm == null) {
             return;
         }
@@ -237,42 +227,25 @@ public final class ShortcutPin {
      */
     /** 是否有一条仍然启用、当前就在桌面的快捷方式（停用置灰的不算，需重新发起固定）。 */
     private static boolean hasEnabledPinned(Context c, String shortcutId) {
-        if (c == null || shortcutId == null || shortcutId.isEmpty()
-                || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        android.content.pm.ShortcutManager sm = shortcutManager(c, shortcutId);
+        if (sm == null) {
             return false;
         }
         try {
-            android.content.pm.ShortcutManager sm =
-                    c.getSystemService(android.content.pm.ShortcutManager.class);
-            if (sm == null) {
-                return false;
-            }
-            for (android.content.pm.ShortcutInfo si : sm.getPinnedShortcuts()) {
-                if (si != null && shortcutId.equals(si.getId()) && si.isEnabled()) {
-                    return true;
-                }
-            }
+            android.content.pm.ShortcutInfo si = findPinned(sm, shortcutId);
+            return si != null && si.isEnabled();
         } catch (Throwable ignored) {
         }
         return false;
     }
 
     public static boolean hasPinned(Context c, String shortcutId) {
-        if (c == null || shortcutId == null || shortcutId.isEmpty()
-                || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return false;
-        }
-        android.content.pm.ShortcutManager sm =
-                c.getSystemService(android.content.pm.ShortcutManager.class);
+        android.content.pm.ShortcutManager sm = shortcutManager(c, shortcutId);
         if (sm == null) {
             return false;
         }
         try {
-            for (android.content.pm.ShortcutInfo si : sm.getPinnedShortcuts()) {
-                if (si != null && shortcutId.equals(si.getId())) {
-                    return true;
-                }
-            }
+            return findPinned(sm, shortcutId) != null;
         } catch (Throwable ignored) {
         }
         return false;
@@ -338,12 +311,10 @@ public final class ShortcutPin {
      * @return true 表示 ID 还在系统里、已重新启用；false 表示这条已经没了（用户把图标删了）
      */
     public static boolean restorePinned(Context c, String shortcutId) {
-        if (c == null || shortcutId == null || shortcutId.isEmpty()
-                || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             return false;
         }
-        android.content.pm.ShortcutManager sm =
-                c.getSystemService(android.content.pm.ShortcutManager.class);
+        android.content.pm.ShortcutManager sm = shortcutManager(c, shortcutId);
         if (sm == null) {
             return false;
         }
@@ -365,23 +336,15 @@ public final class ShortcutPin {
      */
     public static boolean updatePinned(Context c, String shortcutId, String pkg,
                                       CharSequence name, String iconPath) {
-        if (c == null || shortcutId == null || shortcutId.isEmpty()
-                || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return false;
         }
-        android.content.pm.ShortcutManager sm =
-                c.getSystemService(android.content.pm.ShortcutManager.class);
+        android.content.pm.ShortcutManager sm = shortcutManager(c, shortcutId);
         if (sm == null) {
             return false;
         }
         try {
-            android.content.pm.ShortcutInfo old = null;
-            for (android.content.pm.ShortcutInfo si : sm.getPinnedShortcuts()) {
-                if (si != null && shortcutId.equals(si.getId())) {
-                    old = si;
-                    break;
-                }
-            }
+            android.content.pm.ShortcutInfo old = findPinned(sm, shortcutId);
             if (old == null || old.getIntent() == null) {
                 return false;
             }

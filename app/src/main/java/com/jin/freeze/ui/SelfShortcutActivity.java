@@ -70,6 +70,8 @@ public class SelfShortcutActivity extends JinPanelActivity {
     private final Map<String, TextView> tagPills = new LinkedHashMap<>();
     private TextView tagNote;
     private LinearLayout listBox;
+    private TextView tileTitle;
+    private LinearLayout tileBox;
 
     /** 命名 + 换图标：与设置页「创建快捷方式列表 / 添加到桌面」共用同一个弹窗。 */
     private final ShortcutPrompt prompt = new ShortcutPrompt(this);
@@ -178,6 +180,14 @@ public class SelfShortcutActivity extends JinPanelActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rlp.topMargin = Ui.dp(this, 18);
         body.addView(createRow, rlp);
+
+        // 3.6 已绑定磁贴：解除自身快捷方式所占的 QS 槽位，避免只能覆盖不能清理
+        tileTitle = section("已绑定磁贴");
+        body.addView(tileTitle);
+        tileBox = new LinearLayout(this);
+        tileBox.setOrientation(LinearLayout.VERTICAL);
+        body.addView(tileBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 4. 已创建
         body.addView(section("已创建"));
@@ -360,6 +370,7 @@ public class SelfShortcutActivity extends JinPanelActivity {
         Bitmap bmp = PageTileService.boundBitmap(this, TileStore.slot(this, slot));
         PageTileService.requestAdd(this, slot, finalName, bmp);
         JinToast.show(this, "已绑定到磁贴 " + slot + "，确认后生效");
+        renderTiles();
     }
 
     /**
@@ -414,6 +425,7 @@ public class SelfShortcutActivity extends JinPanelActivity {
             return;
         }
         listBox.removeAllViews();
+        renderTiles();
         List<SelfShortcutStore.Rec> all = SelfShortcutStore.list(this);
         if (all.isEmpty()) {
             TextView empty = Ui.text(this, "还没有创建过。上面选好动作，点「创建到桌面」或「创建到磁贴」就行。",
@@ -427,6 +439,87 @@ public class SelfShortcutActivity extends JinPanelActivity {
         for (SelfShortcutStore.Rec r : all) {
             listBox.addView(recRow(r, pinned.contains(r.id)));
         }
+    }
+
+    /** 已绑定磁贴：只列「凚自身快捷方式」占用的槽位，并提供解绑入口。 */
+    private void renderTiles() {
+        if (tileBox == null) {
+            return;
+        }
+        tileBox.removeAllViews();
+        List<TileStore.Slot> bound = new java.util.ArrayList<>();
+        for (int i = 1; i <= TileStore.SLOTS; i++) {
+            TileStore.Slot s = TileStore.slot(this, i);
+            if (s != null && TileStore.SELF_PKG.equals(s.pkg)) {
+                bound.add(s);
+            }
+        }
+        boolean has = !bound.isEmpty();
+        if (tileTitle != null) {
+            tileTitle.setVisibility(has ? View.VISIBLE : View.GONE);
+        }
+        tileBox.setVisibility(has ? View.VISIBLE : View.GONE);
+        for (TileStore.Slot s : bound) {
+            tileBox.addView(tileRow(s));
+        }
+    }
+
+    private View tileRow(final TileStore.Slot s) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        row.setBackgroundResource(R.drawable.bg_menu_item);
+
+        TextView slot = Ui.text(this, "磁贴 " + s.slot, 12, Ui.BLUE, true);
+        row.addView(slot);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        String title = s.name == null || s.name.trim().isEmpty()
+                ? SelfShortcutStore.actionLabel(s.cls) : s.name;
+        TextView name = Ui.text(this, title, 14, Ui.TEXT_PRIMARY, false);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(name);
+        String subText = SelfShortcutStore.actionLabel(s.cls);
+        if (SelfShortcutStore.usesTags(s.cls)) {
+            Set<String> tags = new HashSet<>();
+            if (s.key != null && !s.key.isEmpty()) {
+                for (String id : s.key.split(",")) {
+                    if (!id.isEmpty()) {
+                        tags.add(id);
+                    }
+                }
+            }
+            subText = subText + " · " + SelfShortcutStore.tagsText(this, tags);
+        }
+        TextView sub = Ui.text(this, subText, 11, Ui.TEXT_SECONDARY, false);
+        sub.setSingleLine(true);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sub.setPadding(0, Ui.dp(this, 3), 0, 0);
+        texts.addView(sub);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = Ui.dp(this, 10);
+        row.addView(texts, tlp);
+
+        TextView unbind = Ui.text(this, "解绑", 12, 0xFFD64545, false);
+        unbind.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+        android.util.TypedValue tv = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true);
+        unbind.setBackgroundResource(tv.resourceId);
+        unbind.setOnClickListener(v -> unbindTile(s.slot));
+        row.addView(unbind, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return row;
+    }
+
+    private void unbindTile(int slot) {
+        TileStore.free(this, slot);
+        PageTileService.refreshSlots(this);
+        JinToast.show(this, "已解绑磁贴 " + slot + "，快捷设置里可长按移除");
+        renderTiles();
     }
 
     /** 已创建的一行：图标 + 名称 + 动作（+ 分组）+ 桌面状态 + 删除。 */
@@ -495,6 +588,23 @@ public class SelfShortcutActivity extends JinPanelActivity {
     private void remove(SelfShortcutStore.Rec r) {
         ShortcutPin.removePinned(this, r.id);
         SelfShortcutStore.remove(this, r.id);
+        // 同一个动作 + 分组对应的磁贴槽位一并解绑，避免残留无法清理的槽位
+        String key = "";
+        if (SelfShortcutStore.usesTags(r.action)) {
+            key = android.text.TextUtils.join(",", new java.util.TreeSet<>(r.tags));
+        }
+        boolean tileFreed = false;
+        for (int i = 1; i <= TileStore.SLOTS; i++) {
+            TileStore.Slot s = TileStore.slot(this, i);
+            if (s != null && TileStore.SELF_PKG.equals(s.pkg)
+                    && r.action.equals(s.cls) && key.equals(s.key)) {
+                TileStore.free(this, i);
+                tileFreed = true;
+            }
+        }
+        if (tileFreed) {
+            PageTileService.refreshSlots(this);
+        }
         IconPick.delete(r.iconPath);
         JinToast.show(this, "已删除；桌面图标如有会变灰，长按可删");
         renderList();

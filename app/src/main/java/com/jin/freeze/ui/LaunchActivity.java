@@ -68,13 +68,6 @@ public class LaunchActivity extends androidx.appcompat.app.AppCompatActivity {
         finish();
     }
 
-    /**
-     * 走人，而且不在最近任务里留下空壳。
-     * 入口壳与目标页同属默认 task，finish() 后任务里还有目标页，不会产生空卡。
-     */
-    private void leaveAndForget() {
-        leaveAndForget(false);
-    }
 
     private void leaveAndForget(boolean donghuaSlide) {
         finish();

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 多选：两个错位的圆角方框 + 前框里一个勾（用户 2026-12-13 给的参考图）。
      后框被前框挡住的部分不画，靠断口表现前后关系，避免两条描边交叉；
-     线宽 3 与其它菜单标识同一粗细；描边统一黑色，实际颜色由调用方 tint 决定。 -->
+     仅方框描边按要求调为 3.5（96px 画布口径 7px），勾保持 3.6 不变；描边统一黑色，实际颜色由调用方 tint 决定。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="48dp"
     android:height="48dp"
@@ -15,7 +15,7 @@
         android:strokeColor="#FF000000"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:strokeWidth="3" />
+        android:strokeWidth="3.5" />
 
     <!-- 前框 -->
     <path
@@ -24,7 +24,7 @@
         android:strokeColor="#FF000000"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:strokeWidth="3" />
+        android:strokeWidth="3.5" />
 
     <!-- 前框里的勾：比描边略粗一档，小尺寸也压得住 -->
     <path

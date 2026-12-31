@@ -38,7 +38,8 @@
             android:text="应用冻结" />
 
         <!-- 右上角：与全屏页「加号」同一位置（14dp 内边距 + 44dp 触摸区）；
-             勾选应用后显示打勾确定。列表/宫格标识移到状态分段那一行右端 -->
+             选择应用页只保留一个会变化的文字按钮：全选 / 反选 / 取消全选。
+             确认移到页面底部单独的「完成（已选 N）」主按钮，避免和全选误触 -->
         <LinearLayout
             android:id="@+id/pick_actions"
             android:layout_width="wrap_content"
@@ -48,35 +49,13 @@
             android:orientation="horizontal"
             android:paddingEnd="14dp">
 
-            <ImageButton
+            <TextView
                 android:id="@+id/pick_all"
-                style="@style/PageHeaderActionIcon"
-                android:layout_width="44dp"
+                style="@style/PageHeaderAction"
+                android:layout_width="76dp"
                 android:layout_marginEnd="0dp"
-                android:contentDescription="全选"
-                android:padding="10dp"
-                android:src="@drawable/ic_pick_all"
-                android:tint="@color/text_primary"
-                android:visibility="gone" />
-
-            <ImageButton
-                android:id="@+id/pick_invert"
-                style="@style/PageHeaderActionIcon"
-                android:layout_width="44dp"
-                android:layout_marginEnd="-13dp"
-                android:contentDescription="反选"
-                android:padding="10dp"
-                android:src="@drawable/ic_pick_invert"
-                android:tint="@color/text_primary"
-                android:visibility="gone" />
-
-            <ImageButton
-                android:id="@+id/pick_done"
-                style="@style/PageHeaderActionIcon"
-                android:layout_marginEnd="0dp"
-                android:contentDescription="完成添加至列表"
-                android:src="@drawable/ic_pick_done"
-                android:tint="@color/blue"
+                android:singleLine="true"
+                android:text="全选"
                 android:visibility="gone" />
 
             <TextView
@@ -304,6 +283,7 @@
                 android:layout_height="wrap_content"
                 android:paddingStart="8dp"
                 android:paddingTop="2dp"
+                android:paddingEnd="2dp"
                 android:paddingBottom="2dp"
                 android:text="不再提示"
                 android:textColor="@color/blue"
@@ -343,14 +323,48 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 选择应用：已选图标条，与下方大图标同列宽、左右边缘对齐，可折行 -->
-    <LinearLayout
-        android:id="@+id/pick_strip"
+    <!-- 选择应用：已选图标条，与下方大图标同列宽、左右边缘对齐，可折行；
+         右上角固定悬浮「完成」小胶囊，第一行小图标避开该位置 -->
+    <FrameLayout
+        android:id="@+id/pick_strip_host"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:orientation="vertical"
-        android:visibility="gone" />
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/pick_strip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/pick_finish_bar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="1dp"
+            android:layout_marginEnd="27dp"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/pick_finish"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_btn_blue"
+                android:gravity="center"
+                android:paddingStart="14dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="5dp"
+                android:text="添加"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
 
     <ScrollView
         android:layout_width="match_parent"

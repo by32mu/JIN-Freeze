@@ -1,6 +1,5 @@
 package com.jin.freeze.ui;
 
-import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -161,8 +160,4 @@ public class BaseActivity extends AppCompatActivity {
         controller.setAppearanceLightNavigationBars(!night);
     }
 
-    /** 供子类快速取应用上下文。 */
-    protected Context ctx() {
-        return getApplicationContext();
-    }
 }

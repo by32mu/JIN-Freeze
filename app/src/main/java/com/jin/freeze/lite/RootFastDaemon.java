@@ -33,6 +33,8 @@ public final class RootFastDaemon {
     private static final String DIR = "/data/system/jin_fast";
     private static final String CONFIG = DIR + "/config.json";
     private static final String STATUS = DIR + "/status.txt";
+    /** 不让 root 进程调用 context.getFilesDir() 创建/接管 App 私有目录；路径固定为主用户 App files。 */
+    private static final String APP_FILES = "/data/user/0/com.jin.freeze/files";
 
     private static final String WAKE_ACTION = "com.jin.freeze.action.ROOTFAST_PLAN_WAKE";
     private static final int WAKE_REQ = 0x9A23;
@@ -139,6 +141,7 @@ public final class RootFastDaemon {
     }
 
     public static void main(String[] args) {
+        // 必须在任何 Context/服务初始化之前抢锁：已有实例在跑时直接退出，不占 180MB 堆外/堆内存。
         if (!DaemonGuard.acquire(DIR, "daemon.lock", "jin_fast")) {
             return;
         }
@@ -149,8 +152,9 @@ public final class RootFastDaemon {
             Context context = createContext();
             final JinLiteService core = new JinLiteService(context);
             final Handler handler = new Handler(Looper.getMainLooper());
-            final File reqFile = new File(context.getFilesDir(), "jin_fast_req");
-            final File ackFile = new File(context.getFilesDir(), "jin_fast_ack");
+            final File filesDir = new File(APP_FILES);
+            final File reqFile = new File(filesDir, "jin_fast_req");
+            final File ackFile = new File(filesDir, "jin_fast_ack");
             final int[] tickCount = new int[]{0};
             Runnable tick = new Runnable() {
                 @Override
@@ -177,7 +181,7 @@ public final class RootFastDaemon {
             // 守护用 FileObserver 立即醒来，在 root 进程内直接调 IPackageManager 解冻并回执。
             try {
                 android.os.FileObserver watcher = new android.os.FileObserver(
-                        context.getFilesDir().getAbsolutePath(),
+                        filesDir.getAbsolutePath(),
                         android.os.FileObserver.CLOSE_WRITE
                                 | android.os.FileObserver.MOVED_TO) {
                     @Override
@@ -197,7 +201,14 @@ public final class RootFastDaemon {
         }
     }
 
-    /** 处理凚写入的极速请求：u|nonce|pkg|userId → nonce|ok；q|nonce → nonce|前台 JSON。 */
+    /**
+     * 处理凚写入的极速请求：
+     * u|nonce|pkg|userId → nonce|ok（极速解冻）
+     * q|nonce → nonce|前台 JSON
+     * i|nonce|pkg|userId → nonce|ok/skip/err（列表点击前撤即停）
+     * c|nonce|key → nonce|ok（清系统解冻统计）
+     * r|nonce → nonce|ok（释放全部即停）
+     */
     private static void handleFastRequest(JinLiteService core, File reqFile, File ackFile) {
         try {
             if (!reqFile.exists()) {
@@ -221,15 +232,34 @@ public final class RootFastDaemon {
             in.close();
             String text = new String(data, 0, off, "UTF-8").trim();
             reqFile.delete();
-            String[] parts = text.split("\\|");
+            String[] parts = text.split("\\|", -1);
             if (parts.length >= 2 && "q".equals(parts[0])) {
                 String nonce = parts[1];
                 String info = core.foregroundInfo();
-                byte[] ack = (nonce + "|" + (info == null ? "" : info)).getBytes("UTF-8");
-                FileOutputStream out = new FileOutputStream(ackFile);
-                out.write(ack);
-                out.flush();
-                out.close();
+                writeAck(ackFile, (nonce + "|" + (info == null ? "" : info)).getBytes("UTF-8"));
+                return;
+            }
+            if (parts.length >= 2 && "r".equals(parts[0])) {
+                String nonce = parts[1];
+                core.releaseAllInstantStopped();
+                writeAck(ackFile, (nonce + "|ok").getBytes("UTF-8"));
+                return;
+            }
+            if (parts.length >= 3 && "c".equals(parts[0])) {
+                String nonce = parts[1];
+                core.clearInstantThawStats(parts[2]);
+                writeAck(ackFile, (nonce + "|ok").getBytes("UTF-8"));
+                return;
+            }
+            if (parts.length >= 4 && "i".equals(parts[0])) {
+                String nonce = parts[1];
+                int uid = 0;
+                try {
+                    uid = Integer.parseInt(parts[3]);
+                } catch (Throwable ignored) {
+                }
+                String result = core.thawInstant(parts[2], uid);
+                writeAck(ackFile, (nonce + "|" + (result == null ? "" : result)).getBytes("UTF-8"));
                 return;
             }
             if (parts.length < 4 || !"u".equals(parts[0])) {
@@ -242,13 +272,39 @@ public final class RootFastDaemon {
             } catch (Throwable ignored) {
             }
             String result = core.fastUnfreeze(parts[2], uid);
-            byte[] ack = (nonce + "|" + result).getBytes("UTF-8");
-            FileOutputStream out = new FileOutputStream(ackFile);
-            out.write(ack);
-            out.flush();
-            out.close();
+            writeAck(ackFile, (nonce + "|" + result).getBytes("UTF-8"));
         } catch (Throwable t) {
             android.util.Log.w("JinFast", "极速请求处理失败: " + t);
+        }
+    }
+
+    /** 原子写回执，并让 App 进程能读（目录归属 App，文件本身默认 root:root 600）。 */
+    private static void writeAck(File ackFile, byte[] bytes) throws Exception {
+        File tmp = new File(ackFile.getParentFile(), ackFile.getName() + ".tmp");
+        FileOutputStream out = new FileOutputStream(tmp, false);
+        out.write(bytes);
+        out.flush();
+        out.close();
+        makeAckReadable(tmp);
+        if (!tmp.renameTo(ackFile)) {
+            FileOutputStream direct = new FileOutputStream(ackFile, false);
+            direct.write(bytes);
+            direct.flush();
+            direct.close();
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+        }
+        makeAckReadable(ackFile);
+    }
+
+    /** root 进程写出的回执要让 App 进程能读（目录归属 App，文件本身默认 root:root 600）。 */
+    private static void makeAckReadable(File f) {
+        try {
+            //noinspection ResultOfMethodCallIgnored
+            f.setReadable(true, false);
+            //noinspection ResultOfMethodCallIgnored
+            f.setWritable(true, false);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -317,6 +373,8 @@ public final class RootFastDaemon {
                             ? root.optInt("shortcutRefreeze", 0) : 0);
             core.syncRefreezeUpdate(root.optBoolean("refreezeOnUpdate", false),
                     root.optJSONObject("refreezeSnapshot"));
+            core.syncInstantStop(root.optBoolean("instantOn", false),
+                    readArray(root, "instantTargets"));
         } catch (Throwable t) {
             android.util.Log.w("JinFast", "root daemon 读配置失败: " + t);
         }
@@ -348,4 +406,3 @@ public final class RootFastDaemon {
         }
     }
 }
-

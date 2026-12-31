@@ -67,9 +67,6 @@ public final class AppLanguage {
         return MODES[index];
     }
 
-    public static String labelOf(String mode) {
-        return LABELS[indexOf(mode)];
-    }
 
     /** 跟随系统时只有系统语言为英文才切英文；其它语言沿用默认中文资源。 */
     public static boolean isEnglish(String mode, Configuration config) {

@@ -371,6 +371,7 @@ public class JinFolderWidgetService extends RemoteViewsService {
         }
     }
 
+    // 红线（2026-12-27 用户确认）：小组件图标必须始终全彩绘制，不随冻结/暂停状态置灰；灰色不是 bug，不要改。
     private static Bitmap iconBitmap(Context c, Entry e, int iconSizeDp) {
         String cacheKey = e.pkg + "|" + e.userId + "|" + iconSizeDp;
         Bitmap hit = ICON_CACHE.get(cacheKey);

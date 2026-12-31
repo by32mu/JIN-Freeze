@@ -1,4 +1,7 @@
 package com.jin.freeze.core;
+import com.jin.freeze.core.dhizuku.DhizukuGate;
+import com.jin.freeze.core.dhizuku.DhizukuSuspendRouting;
+import com.jin.freeze.core.shizuku.ShizukuPause;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -55,6 +58,15 @@ public final class SuspendSupport {
                 || low.contains("cannot disable system packages");
     }
 
+    /** 系统拒绝暂停（Non Disableable / rejected）：这类应用只能保持冻结。 */
+    public static boolean suspendBlocked(String out) {
+        String low = out == null ? "" : out.toLowerCase(Locale.ROOT);
+        return low.contains("non disableable")
+                || low.contains("non-disableable")
+                || low.contains("cannot suspend")
+                || low.contains("rejected:");
+    }
+
     /**
      * 暂停一个包，并尽量把系统暂停提示框换成凚自己的文案。
      *
@@ -77,17 +89,18 @@ public final class SuspendSupport {
         if (userId != 0) {
             return suspendAsUser(c, pkg, label, userId);
         }
-        if (DhizukuGate.only(c)) {
-            return DhizukuGate.suspend(c, pkg, label);
+        PrivShell.Result dhizukuResult = DhizukuSuspendRouting.trySuspendMain(c, pkg, label);
+        if (dhizukuResult != null) {
+            return dhizukuResult;
         }
-        // 手动选了 Dhizuku 时不允许悄悄改用 Shizuku 对话框通道
-        if (AuthMode.isDhizuku(c)) {
-            return new PrivShell.Result(-1, "Dhizuku 暂不可用，请重新授权", false);
+        PrivShell.Result rootResult = null;
+        if (PrivShell.rootLike()) {
+            rootResult = rootSuspendResult(c, pkg, label, 0);
+            if (rootResult.code == 0) {
+                return rootResult;
+            }
         }
-        if (PrivShell.rootLike() && rootSuspend(c, pkg, label)) {
-            return new PrivShell.Result(0, "", false);
-        }
-        if (SuspendDialog.suspend(c, pkg, label)) {
+        if (ShizukuPause.suspend(c, pkg, label)) {
             // binder 转发没有 shell 输出，成败由调用方按 dumpsys 真值复核
             return new PrivShell.Result(0, "", false);
         }
@@ -96,7 +109,7 @@ public final class SuspendSupport {
             // 用户点灰色图标时系统界面取不到它的资源直接崩溃（Package root does not exist!）。
             // 宁可这次失败，也绝不降级到 pm。
             Log.w("JinPm", "root suspend failed and no dialog channel: " + pkg);
-            return new PrivShell.Result(-1, "suspend failed", false);
+            return rootResult != null ? rootResult : new PrivShell.Result(-1, "suspend failed", false);
         }
         // 不静默降级：对话框通道失败必须留痕，便于区分「ROM 不支持」和「我们没传对」
         Log.w("JinPm", "dialog channel failed for " + pkg + ", fallback to pm suspend (message only)");
@@ -110,7 +123,7 @@ public final class SuspendSupport {
      */
     private static PrivShell.Result suspendAsUser(Context c, String pkg, String label, int userId) {
         // Dhizuku 的 DPM 暂停只作用主用户
-        if (DhizukuGate.only(c) || AuthMode.isDhizuku(c)) {
+        if (DhizukuSuspendRouting.rejectsSubUser(c)) {
             return new PrivShell.Result(-1, "Dhizuku 只作用于主用户", false);
         }
         if (PrivShell.rootLike() && rootSuspend(c, pkg, label, userId)) {
@@ -121,11 +134,7 @@ public final class SuspendSupport {
         return PrivShell.exec(suspendCommand(pkg, label, userId), 20);
     }
 
-    private static boolean rootSuspend(Context c, String pkg, String label) {
-        return rootSuspend(c, pkg, label, 0);
-    }
-
-    private static boolean rootSuspend(Context c, String pkg, String label, int userId) {
+    private static PrivShell.Result rootSuspendResult(Context c, String pkg, String label, int userId) {
         try {
             String b64 = Base64.encodeToString(
                     (label == null ? "" : label).getBytes(StandardCharsets.UTF_8),
@@ -133,14 +142,22 @@ public final class SuspendSupport {
             PrivShell.Result r = PrivShell.exec(
                     cliCommand(c, pkg, b64, null, null, userId), 20);
             if (r.code == 0 && r.out != null && r.out.contains("JIN_SUSPEND_OK")) {
-                return true;
+                return new PrivShell.Result(0, "", false);
             }
             Log.w("JinPm", "root suspend failed: code=" + r.code + " out=" + r.out);
-            return false;
+            return r;
         } catch (Throwable t) {
             Log.w("JinPm", "root suspend error: " + t);
-            return false;
+            return new PrivShell.Result(-1, String.valueOf(t), false);
         }
+    }
+
+    private static boolean rootSuspend(Context c, String pkg, String label) {
+        return rootSuspend(c, pkg, label, 0);
+    }
+
+    private static boolean rootSuspend(Context c, String pkg, String label, int userId) {
+        return rootSuspendResult(c, pkg, label, userId).code == 0;
     }
 
     /**
@@ -382,13 +399,6 @@ public final class SuspendSupport {
         }
     }
 
-    /**
-     * pm 撤不掉时按候选 suspender 再撤一次：系统只允许 suspendingPackage 一致的调用撤销，
-     * 所以逐个试 shell / 凚 / root（JinLite 服务以 shell 身份暂停、旧版本 CLI 以凚身份暂停）。
-     */
-    private static boolean rootUnsuspend(Context c, String pkg) {
-        return rootUnsuspend(c, pkg, 0);
-    }
 
     private static boolean rootUnsuspend(Context c, String pkg, int userId) {
         for (String caller : new String[]{"com.android.shell", "com.jin.freeze", "root"}) {
@@ -403,11 +413,6 @@ public final class SuspendSupport {
         return false;
     }
 
-    /** app_process CLI 命令：CLASSPATH=<apk> app_process /system/bin <SuspendCli> pkg userId label [u] [caller]。 */
-    private static String cliCommand(Context c, String pkg, String labelB64,
-                                     String mode, String caller) {
-        return cliCommand(c, pkg, labelB64, mode, caller, 0);
-    }
 
     private static String cliCommand(Context c, String pkg, String labelB64,
                                      String mode, String caller, int userId) {
@@ -440,7 +445,7 @@ public final class SuspendSupport {
             return "pm suspend --user " + userId + " " + pkg;
         }
         return "pm suspend --user " + userId + " --dialogMessage "
-                + shellQuote(SuspendDialog.message(label)) + " " + pkg;
+                + shellQuote(ShizukuPause.message(label)) + " " + pkg;
     }
 
     /** POSIX shell 单引号转义：' → '\''。 */
@@ -468,17 +473,14 @@ public final class SuspendSupport {
             }
             return r;
         }
-        if (AuthMode.isDhizuku(appCtx)) {
-            // 手动 Dhizuku：只走一次 DPM 调用，不再先跑 dhizukuOnly() 的完整 ready 检查
-            return DhizukuGate.unsuspend(appCtx, pkg);
-        }
-        if (dhizukuOnly()) {
-            return DhizukuGate.unsuspend(appCtx, pkg);
+        PrivShell.Result dhizukuResult = DhizukuSuspendRouting.tryUnsuspendMain(appCtx, pkg);
+        if (dhizukuResult != null) {
+            return dhizukuResult;
         }
         // Shizuku 直接走 binder 撤销并核对真值，避免再 spawn pm 进程；
         // 旧记录挂在 com.jin.freeze/root 名下时也会逐个候选 suspender 试。
         if (PrivShell.mode() == PrivShell.Mode.SHIZUKU && appCtx != null
-                && SuspendDialog.unsuspend(appCtx, pkg, userId)) {
+                && ShizukuPause.unsuspend(appCtx, pkg, userId)) {
             return new PrivShell.Result(0, "", false);
         }
         PrivShell.Result r = PrivShell.exec("pm unsuspend --user 0 " + pkg, 20);
@@ -513,7 +515,7 @@ public final class SuspendSupport {
         // 不能像 root 那样只跑一次 shell CLI 就信 JIN_SUSPEND_OK（suspender 不一致时实际没撤掉）。
         if (userId == 0 && !dhizukuOnly() && !AuthMode.isDhizuku(appCtx)
                 && PrivShell.prefersShizuku() && appCtx != null
-                && SuspendDialog.unsuspend(appCtx, pkg, userId)) {
+                && ShizukuPause.unsuspend(appCtx, pkg, userId)) {
             return new PrivShell.Result(0, "", false);
         }
         if (userId == 0 && !dhizukuOnly() && !AuthMode.isDhizuku(appCtx)
@@ -542,7 +544,7 @@ public final class SuspendSupport {
             return false;
         }
         Context ctx = appCtx != null ? appCtx : c;
-        return SuspendDialog.setEnabled(ctx, pkg, true, userId);
+        return ShizukuPause.setEnabled(ctx, pkg, true, userId);
     }
 
     /**
@@ -555,7 +557,7 @@ public final class SuspendSupport {
         }
         if (!dhizukuOnly() && !AuthMode.isDhizuku(appCtx)
                 && PrivShell.prefersShizuku() && appCtx != null
-                && SuspendDialog.setEnabled(appCtx, pkg, true, userId)) {
+                && ShizukuPause.setEnabled(appCtx, pkg, true, userId)) {
             return true;
         }
         PrivShell.Result r = PrivShell.execFast("pm enable --user " + userId + " " + pkg, 20);
@@ -577,7 +579,7 @@ public final class SuspendSupport {
         // Shizuku（包括 shell 身份）也能通过 binder 撤销自己或其他可撤销的暂停记录，
         // 不再只有 root 模式才能兜底。
         if (PrivShell.mode() == PrivShell.Mode.SHIZUKU
-                && SuspendDialog.unsuspend(appCtx, pkg, userId)) {
+                && ShizukuPause.unsuspend(appCtx, pkg, userId)) {
             return true;
         }
         if (!PrivShell.rootLike()) {

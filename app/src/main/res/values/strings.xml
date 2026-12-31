@@ -2,7 +2,6 @@
 <resources>
     <string name="app_name">凚</string>
     <string name="module_description">为凚激活LSPosed特权功能</string>
-    <string name="zone_title">搞机助手</string>
     <!-- 「打开方式」列表里显示的名称 -->
     <!-- 桌面静态快捷方式 -->
     <string name="sc_open_list">打开列表</string>

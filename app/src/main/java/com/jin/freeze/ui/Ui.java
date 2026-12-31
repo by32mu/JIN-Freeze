@@ -18,8 +18,6 @@ import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.WindowManager;
-import android.view.inputmethod.InputMethodManager;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -198,12 +196,19 @@ public final class Ui {
         final ViewGroup container;
         final View scrim;
         final java.util.ArrayList<Object> tokens = new java.util.ArrayList<>(2);
+        Runnable pendingRemove;
 
         ScrimLayer(ViewGroup container, View scrim) {
             this.container = container;
             this.scrim = scrim;
         }
     }
+
+    /**
+     * 弹窗切换时遮罩的保留时长：旧弹窗 dismiss 后先不撤层，紧接着 show 出来的新弹窗
+     * 直接复用同一层 scrim。否则「撤掉 → 重建」会在切换二级弹窗的瞬间闪一下。
+     */
+    private static final long SCRIM_RELEASE_GRACE_MS = 200L;
 
     /** 登记一个要连带压暗的浮层（设置页 / 快面板），cardRoot 用它的父容器承载 scrim。 */
     public static void registerSheetCard(Dialog host, View cardRoot) {
@@ -485,6 +490,11 @@ public final class Ui {
                 layer = new ScrimLayer(container, scrim);
                 SCRIM_LAYERS.put(container, layer);
                 added = true;
+            } else if (layer.pendingRemove != null) {
+                // 上一个弹窗刚关、下一个已经接上：取消延迟撤层，原地复用这层遮罩
+                layer.scrim.removeCallbacks(layer.pendingRemove);
+                layer.pendingRemove = null;
+                layer.scrim.setClickable(true);
             }
             if (!layer.tokens.contains(token)) {
                 layer.tokens.add(token);
@@ -524,12 +534,37 @@ public final class Ui {
                 if (!layer.tokens.isEmpty()) {
                     continue;
                 }
-                SCRIM_LAYERS.remove(container);
-                try {
-                    container.removeView(layer.scrim);
-                } catch (Throwable ignored) {
-                    // 容器已经跟着窗口一起销毁
+                if (layer.pendingRemove != null) {
+                    continue;
                 }
+                // 先只放开触摸，遮罩保留一小段宽限期；期间有新弹窗复用就不闪，
+                // 没有新弹窗再接上才真正撤掉。
+                layer.scrim.setClickable(false);
+                final ViewGroup target = container;
+                final ScrimLayer targetLayer = layer;
+                layer.pendingRemove = new Runnable() {
+                    @Override
+                    public void run() {
+                        synchronized (SCRIM_LOCK) {
+                            if (targetLayer.pendingRemove != this) {
+                                return;
+                            }
+                            targetLayer.pendingRemove = null;
+                            if (!targetLayer.tokens.isEmpty()) {
+                                return;
+                            }
+                            if (SCRIM_LAYERS.get(target) == targetLayer) {
+                                SCRIM_LAYERS.remove(target);
+                            }
+                            try {
+                                target.removeView(targetLayer.scrim);
+                            } catch (Throwable ignored) {
+                                // 容器已经跟着窗口一起销毁
+                            }
+                        }
+                    }
+                };
+                layer.scrim.postDelayed(layer.pendingRemove, SCRIM_RELEASE_GRACE_MS);
             }
         }
     }
@@ -583,18 +618,6 @@ public final class Ui {
         return t;
     }
 
-    public static LinearLayout card(Context c, int bgRes) {
-        LinearLayout ll = new LinearLayout(c);
-        ll.setOrientation(LinearLayout.VERTICAL);
-        ll.setBackgroundResource(bgRes);
-        int p = dp(c, 12);
-        ll.setPadding(p, p, p, p);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(c, 8);
-        ll.setLayoutParams(lp);
-        return ll;
-    }
 
     public static TextView sectionTitle(Context c, String s) {
         TextView t = text(c, s, 14, BLUE, true);
@@ -607,54 +630,7 @@ public final class Ui {
         return t;
     }
 
-    /** 状态卡片：左侧标题/说明，右侧若干胶囊按钮。 */
-    public static LinearLayout statusCard(Context c, TextView title, TextView subtitle, TextView[] buttons) {
-        LinearLayout card = card(c, R.drawable.bg_status);
-        // 状态条按参考稿固定：左右 16dp、整体 55dp 高，内容在条内垂直居中
-        card.setPadding(dp(c, 16), dp(c, 8), dp(c, 16), dp(c, 8));
-        card.setMinimumHeight(dp(c, 55));
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout row = new LinearLayout(c);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
 
-        LinearLayout left = new LinearLayout(c);
-        left.setOrientation(LinearLayout.VERTICAL);
-        title.setTextSize(17);
-        title.setTextColor(resolve(c, TEXT_PRIMARY));
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        subtitle.setTextSize(12);
-        subtitle.setTextColor(resolve(c, TEXT_SECONDARY));
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(c, 4);
-        left.addView(title);
-        left.addView(subtitle, subLp);
-        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        row.addView(left, leftLp);
-
-        for (TextView b : buttons) {
-            stylePill(c, b);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.leftMargin = dp(c, 8);
-            row.addView(b, lp);
-        }
-        card.addView(row);
-        return card;
-    }
-
-    public static void stylePill(Context c, TextView b) {
-        b.setBackgroundResource(R.drawable.bg_btn_white);
-        b.setTextColor(resolve(c, BLUE));
-        b.setTextSize(13);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        int px = dp(c, 14);
-        int py = dp(c, 7);
-        b.setPadding(px, py, px, py);
-        b.setGravity(Gravity.CENTER);
-    }
 
     /** 胶囊下拉的选中回调：参数是选项下标。 */
     public interface ChipPick {
@@ -725,75 +701,8 @@ public final class Ui {
         }
     }
 
-    /** 统计卡：左侧分组 + 右侧大数字。 */
-    public static LinearLayout statCard(Context c, String label, TextView value, View.OnClickListener click) {
-        LinearLayout card = card(c, R.drawable.bg_card);
-        if (click != null) {
-            card.setClickable(true);
-            card.setOnClickListener(click);
-        }
-        LinearLayout row = new LinearLayout(c);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView l = text(c, label, 15, TEXT_PRIMARY, false);
-        row.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        value.setTextSize(24);
-        value.setTextColor(resolve(c, BLUE));
-        value.setTypeface(Typeface.DEFAULT_BOLD);
-        row.addView(value);
-        card.addView(row);
-        return card;
-    }
 
-    /** 列表项：标题 + 说明 + 右侧箭头。 */
-    public static LinearLayout itemCard(Context c, String title, String subtitle, View.OnClickListener click) {
-        LinearLayout card = card(c, R.drawable.bg_card);
-        card.setClickable(true);
-        card.setOnClickListener(click);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
 
-        LinearLayout left = new LinearLayout(c);
-        left.setOrientation(LinearLayout.VERTICAL);
-        left.addView(text(c, title, 16, TEXT_PRIMARY, false));
-        if (subtitle != null && !subtitle.isEmpty()) {
-            TextView sub = text(c, subtitle, 12, TEXT_SECONDARY, false);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(c, 5);
-            left.addView(sub, lp);
-        }
-        card.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        ImageView arrow = new ImageView(c);
-        arrow.setImageResource(R.drawable.ic_chevron);
-        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(c, 20), dp(c, 20));
-        al.leftMargin = dp(c, 8);
-        card.addView(arrow, al);
-        return card;
-    }
-
-    public static void addCard(LinearLayout container, View v) {
-        container.addView(v);
-    }
-
-    /** 弹窗输入框统一处理：打开即聚焦并弹出输入法，键盘不遮挡输入框。 */
-    public static void focusInputWhenShown(Dialog dialog, EditText input) {
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setSoftInputMode(
-                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
-                            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        }
-        input.setFocusableInTouchMode(true);
-        input.requestFocus();
-        input.postDelayed(() -> {
-            InputMethodManager imm = (InputMethodManager) input.getContext()
-                    .getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null) {
-                imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
-            }
-        }, 200);
-    }
 
     /** 提示类弹窗的统一圆角（dp），与 bg_dialog 共用同一个 dimen。 */
     public static int promptRadius(Context c) {
@@ -924,7 +833,7 @@ public final class Ui {
                 }
                 Activity a = unwrapActivity(host.getContext());
                 if (a == null || a.isFinishing()
-                        || (Build.VERSION.SDK_INT >= 17 && a.isDestroyed())) {
+                        || a.isDestroyed()) {
                     return;
                 }
                 try {
@@ -947,6 +856,7 @@ public final class Ui {
         return null;
     }
 
+    /** 直接指定宽度（px）的版本，给需要收窄的小弹窗用。 */
     /** 字体缩放基准字号（px），统一挂在 TextView 的 tag 上，重复应用不会叠加缩放。 */
     public static final int TAG_BASE_TEXT_SIZE = 0x0A1B2C69;
 
@@ -995,7 +905,6 @@ public final class Ui {
         applyFontScale(root, uiFontPct(root.getContext()) / 100f);
     }
 
-    /** 直接指定宽度（px）的版本，给需要收窄的小弹窗用。 */
     public static void roundDialogWidth(Dialog dialog, View root, int widthPx, int heightPx) {
         Window w = dialog.getWindow();
         if (w == null) {
@@ -1038,35 +947,6 @@ public final class Ui {
         return wallpaperWithScrim(bmp, WallpaperSource.globalBrightness(c));
     }
 
-    /**
-     * 当前皮肤的整页背景：有「同步全局」壁纸就用壁纸，否则按皮肤/深浅取页面底渐变色。
-     * 半屏浮层页用它整页铺底，替代原来那层压暗主界面的透黑遮罩。
-     */
-    public static android.graphics.drawable.Drawable pageBg(Context c) {
-        android.graphics.drawable.Drawable wp = globalWallpaperBg(c);
-        if (wp != null) {
-            return wp;
-        }
-        boolean night = Skin.night(c);
-        int family = Skin.glassFamily(c);
-        int top, bottom;
-        if (Skin.liquidGlass(c)) {
-            top = LiquidGlassBg.bgTop(night);
-            bottom = LiquidGlassBg.bgBottom(night);
-        } else if (family >= 0) {
-            top = GlassPalettes.bgTop(family, night);
-            bottom = GlassPalettes.bgBottom(family, night);
-        } else if (Skin.classic(c)) {
-            top = ClassicBg.bgTop(night);
-            bottom = ClassicBg.bgBottom(night);
-        } else {
-            top = LiquidThemes.bgTop(Skin.theme(c), night);
-            bottom = LiquidThemes.bgBottom(Skin.theme(c), night);
-        }
-        return new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{top, bottom});
-    }
 
     /**
      * 全应用统一的一套壁纸底：明暗度 0–100 叠黑（100 = 原图），
@@ -1180,6 +1060,11 @@ public final class Ui {
      * 「设置页与快面板透明度」只认这一层（不去猜 decor 里哪个容器是卡片）。
      */
     public static final int TAG_PANEL_CARD = 0x0A1B2C60;
+
+    /** 标记「设置页卡片」：羊年皮肤据此只在设置页叠加「羊年大吉」图案。 */
+    public static final int TAG_SETTINGS_GREETING = 0x0A1B2C61;
+    /** 标记页面类面板：羊年皮肤保留完整水印（2027+小字+羊形徽章）；未标记的弹窗只画 2027。 */
+    public static final int TAG_GOAT_FULL_WATERMARK = 0x0A1B2C62;
 
     /**
      * 弹窗/面板底板：开了「同步全局」就用壁纸做底，否则默认 bg_dialog。
@@ -1304,6 +1189,21 @@ public final class Ui {
         // 配色由 GlassPalettes 按皮肤分发（FROST / GLASS / ABYSS 各取各的 bgTop / bgBottom）。
         if (Skin.glassFamily(c) >= 0) {
             int family = Skin.glassFamily(c);
+            if (family == Skin.GOAT) {
+                boolean settingGreeting = Boolean.TRUE.equals(v.getTag(TAG_SETTINGS_GREETING));
+                boolean fullWatermark = Boolean.TRUE.equals(v.getTag(TAG_GOAT_FULL_WATERMARK));
+                v.setBackground(new GoatPanelDrawable(c, night, radius, false, settingGreeting,
+                        !fullWatermark));
+                final float r = radius;
+                v.setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
+                    }
+                });
+                v.setClipToOutline(true);
+                return;
+            }
             GradientDrawable g = new GradientDrawable();
             g.setShape(GradientDrawable.RECTANGLE);
             g.setCornerRadius(radius);
@@ -1729,12 +1629,6 @@ public final class Ui {
                 : wallpaperFg(bmp, WallpaperSource.globalBrightness(c));
     }
 
-    /** 富文本在壁纸底上的次要色：与主色同一套明暗判断。 */
-    public static int wpSecondary(Context c) {
-        android.graphics.Bitmap bmp = Skin.flowing(c) ? null : WallpaperSource.globalBitmap(c);
-        return bmp == null ? color(c, R.color.text_secondary)
-                : wallpaperFgSecondary(bmp, WallpaperSource.globalBrightness(c));
-    }
 
     /** 弹窗卡片是否已套过阴影壳（避免重复 wrap）。 */
     private static final int TAG_SHADOW_SHELL = 0x0A1B2C3F;
@@ -2001,10 +1895,34 @@ public final class Ui {
     }
 
     public static int color(Context c, int id) {
+        if (c != null && Skin.get(c) == Skin.GOAT) {
+            boolean night = Skin.night(c);
+            if (id == R.color.blue) {
+                return GoatBg.accent(night);
+            }
+            if (id == R.color.text_primary) {
+                return GoatBg.textPrimary(night);
+            }
+            if (id == R.color.text_secondary) {
+                return GoatBg.textSecondary(night);
+            }
+            if (id == R.color.accent_surface_bg) {
+                return night ? 0xFF2E1518 : 0xFFFFF8EE;
+            }
+            if (id == R.color.accent_surface_stroke) {
+                return GoatBg.accent(night);
+            }
+            if (id == R.color.accent_surface_stroke_soft) {
+                return night ? 0xFF5A3A2A : 0xFFE2C79A;
+            }
+            if (id == R.color.page_bg) {
+                return night ? 0xFF2E1518 : 0xFFFFF8EE;
+            }
+            if (id == R.color.divider_bar) {
+                return night ? 0xFF5A3A2A : 0xFFE2C79A;
+            }
+        }
         return ContextCompat.getColor(c, id);
     }
 
-    public static int white() {
-        return Color.WHITE;
-    }
 }

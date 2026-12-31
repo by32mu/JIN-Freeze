@@ -1,11 +1,9 @@
 package com.jin.freeze.ui;
 
 import android.content.Context;
-import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.WindowManager;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -23,9 +21,6 @@ public final class FrozenTip {
     private FrozenTip() {
     }
 
-    public static void show(Context c) {
-        show(c, "已冻结");
-    }
 
     /** 同一套自绘提示，只换文案（例如「无需冻结」），字号/尺寸/位置/圆角/时长保持一致。 */
     public static void show(Context c, String text) {
@@ -53,88 +48,6 @@ public final class FrozenTip {
         // 红框目标约 116dp，故下调 26dp 到 102dp。与 JinToast 同高。
         t.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, dp(app, 102));
         t.show();
-    }
-
-    /** 可手动收起的提示窗口：先弹出来一直显示，操作完毕再 dismiss。 */
-    public static final class Tip {
-        private TextView view;
-        private WindowManager wm;
-        private boolean dismissed;
-
-        /** 改文案（例如整批失败时改成「冻结失败」）。 */
-        public void setText(final String text) {
-            runOnMain(() -> {
-                if (view != null) {
-                    view.setText(text);
-                }
-            });
-        }
-
-        /** 收起提示。可以在任意线程调用。 */
-        public void dismiss() {
-            runOnMain(() -> {
-                if (dismissed) {
-                    return;
-                }
-                dismissed = true;
-                if (wm != null && view != null) {
-                    try {
-                        wm.removeView(view);
-                    } catch (Exception ignored) {
-                    }
-                }
-                view = null;
-                wm = null;
-            });
-        }
-
-        private static void runOnMain(Runnable r) {
-            new android.os.Handler(android.os.Looper.getMainLooper()).post(r);
-        }
-    }
-
-    /**
-     * 快捷方式批量提示：TYPE_TOAST 窗口，不需要「显示在其他应用上层」权限，
-     * 也不受系统 Toast 的前台/后台压制。调用后立刻挂出，操作结束再 {@link Tip#dismiss()}。
-     */
-    public static Tip showToastWindow(Context c, String text) {
-        final Tip tip = new Tip();
-        if (muted(c)) {
-            return tip;
-        }
-        Context app = c.getApplicationContext();
-        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
-            try {
-                WindowManager wm = (WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
-                TextView tv = buildView(app, text);
-                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                        WindowManager.LayoutParams.WRAP_CONTENT,
-                        WindowManager.LayoutParams.WRAP_CONTENT,
-                        WindowManager.LayoutParams.TYPE_TOAST,
-                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                                | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                        PixelFormat.TRANSLUCENT);
-                lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-                lp.y = dp(app, 128);
-                wm.addView(tv, lp);
-                tip.view = tv;
-                tip.wm = wm;
-                if (tip.dismissed) {
-                    // 还没挂出来就已经被要求收起（整批一开始就失败）
-                    try {
-                        wm.removeView(tv);
-                    } catch (Exception ignored) {
-                    }
-                }
-            } catch (Exception e) {
-                // TYPE_TOAST 被 ROM 拒绝：退回自绘提示（同样带凚 logo），
-                // 不能用系统 Toast——Android 12 起它会在文字左边塞一个应用图标，
-                // 取不到时就显示成「未知图标」。showToastWindow 已判过 muted，这里走 showAlways
-                JinToast.showAlways(app, text);
-            }
-        });
-        return tip;
     }
 
     private static TextView buildView(Context app, String text) {

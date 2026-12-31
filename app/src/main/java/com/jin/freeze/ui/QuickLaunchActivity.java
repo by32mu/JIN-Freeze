@@ -1,5 +1,9 @@
 package com.jin.freeze.ui;
 
+import com.jin.freeze.core.sync.FreezeSync;
+
+import com.jin.freeze.core.relay.RelayConfig;
+
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -9,17 +13,18 @@ import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.SystemClock;
 
-import com.jin.freeze.core.DhizukuGate;
+import com.jin.freeze.core.dhizuku.DhizukuGate;
 import com.jin.freeze.core.LaunchTarget;
 import com.jin.freeze.core.PrivShell;
 import com.jin.freeze.core.SuspendSupport;
-import com.jin.freeze.core.SwipeFreeze;
+import com.jin.freeze.core.lsp.SwipeFreeze;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import com.jin.freeze.core.auth.root.RootFreeze;
 
 /**
  * 桌面快捷方式的启动中转：快捷方式 Intent 只带 key，这里取回真实目标再启动。
@@ -554,7 +559,7 @@ public class QuickLaunchActivity extends Activity {
         if (!wasBlocked || pkg == null || pkg.isEmpty()) {
             return;
         }
-        if (!SwipeFreeze.relayJumpEnabled(this)) {
+        if (!RelayConfig.relayJumpEnabled(this)) {
             return;
         }
         final Context app = getApplicationContext();
@@ -1173,8 +1178,12 @@ public class QuickLaunchActivity extends Activity {
         if (!todo.isEmpty() && !dhizuku && !cliSuspend) {
             // 暂停组（非 root）：pm suspend；冻结组：pm disable-user；解冻：unsuspend + enable
             for (String p : (freeze ? disableTodo : todo)) {
-                cmd.append("pm ").append(freeze ? "disable-user" : "enable")
-                        .append(" --user 0 ").append(p).append(" >/dev/null 2>&1 & ");
+                if (freeze) {
+                    cmd.append(com.jin.freeze.core.auth.root.RootFreeze.backgroundFreezeJob(this, p, 0,
+                            "pm disable-user --user 0 " + p));
+                } else {
+                    cmd.append("pm enable --user 0 ").append(p).append(" >/dev/null 2>&1 & ");
+                }
             }
             for (String p : pauseTodo) {
                 cmd.append("pm suspend --user 0 ").append(p).append(" >/dev/null 2>&1 & ");
@@ -1197,8 +1206,8 @@ public class QuickLaunchActivity extends Activity {
             String pkg = packagePart(key);
             int userId = userIdPart(key);
             if (freeze) {
-                cmd.append("pm disable-user --user ").append(userId).append(' ').append(pkg)
-                        .append(" >/dev/null 2>&1 & ");
+                cmd.append(com.jin.freeze.core.auth.root.RootFreeze.backgroundFreezeJob(this, pkg, userId,
+                        "pm disable-user --user " + userId + " " + pkg));
             } else {
                 // 两条命令都放进同一组里整体后台执行，避免 ; 把 & 只绑到后半句
                 cmd.append("{ pm unsuspend --user ").append(userId).append(' ').append(pkg)
@@ -1306,7 +1315,7 @@ public class QuickLaunchActivity extends Activity {
         }
         // 本轮写入的冻结方式偏好同步给 Xposed 层（锁屏/划卡/后台定时读取）
         if (freeze) {
-            com.jin.freeze.core.SwipeFreeze.syncAsync(this);
+            com.jin.freeze.core.sync.FreezeSync.syncAsync(this);
         }
         if (!cloneRun.isEmpty()) {
             Map<String, boolean[]> cloneAfter = cloneStates(cloneRun);
@@ -1323,9 +1332,11 @@ public class QuickLaunchActivity extends Activity {
                 if (!stuck.isEmpty()) {
                     StringBuilder retry = new StringBuilder();
                     for (String key : stuck) {
-                        retry.append("pm disable-user --user ").append(userIdPart(key))
-                                .append(" ").append(packagePart(key))
-                                .append(" >/dev/null 2>&1; ");
+                        int uid = userIdPart(key);
+                        String pkg = packagePart(key);
+                        String base = "pm disable-user --user " + uid + " " + pkg;
+                        retry.append(com.jin.freeze.core.auth.root.RootFreeze.batchFreezeCommand(
+                                this, pkg, uid, base)).append(" ; ");
                     }
                     PrivShell.exec(retry.toString(), 60);
                     cloneAfter = cloneStates(cloneRun);

@@ -17,6 +17,8 @@ public final class Pinyin {
     private static Method hanTransliterate;
     /** 单字转写缓存：整串转写拿不到音节分隔时按字兜底，避免重复转写同一个字。 */
     private static final Map<Character, String> CHAR_CACHE = new HashMap<>();
+    private static final Map<String, String> INITIALS_CACHE = new HashMap<>();
+    private static final Map<String, String> FULL_CACHE = new HashMap<>();
 
     private Pinyin() {
     }
@@ -26,14 +28,55 @@ public final class Pinyin {
         if (text == null || text.isEmpty()) {
             return "";
         }
+        synchronized (INITIALS_CACHE) {
+            String cached = INITIALS_CACHE.get(text);
+            if (cached != null) {
+                return cached;
+            }
+        }
         String latin = transliterate(text);
+        String out;
         if (latin == null || latin.isEmpty()) {
+            out = "";
+        } else {
+            out = firstLetters(stripTones(latin));
+            // 整串结果的音节分隔不可靠时（多字却只得到一个字母），逐字兜底
+            if (hanCount(text) >= 2 && out.length() < 2) {
+                out = perChar(text);
+            }
+        }
+        synchronized (INITIALS_CACHE) {
+            INITIALS_CACHE.put(text, out);
+        }
+        return out;
+    }
+
+    /** 返回小写连续全拼（去掉声调与空格）：「微信」→ weixin，「QQ音乐」→ qqyinyue。 */
+    public static String full(String text) {
+        if (text == null || text.isEmpty()) {
             return "";
         }
-        String out = firstLetters(stripTones(latin));
-        // 整串结果的音节分隔不可靠时（多字却只得到一个字母），逐字兜底
-        if (hanCount(text) >= 2 && out.length() < 2) {
-            out = perChar(text);
+        synchronized (FULL_CACHE) {
+            String cached = FULL_CACHE.get(text);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        String latin = transliterate(text);
+        String out = "";
+        if (latin != null && !latin.isEmpty()) {
+            String plain = stripTones(latin);
+            StringBuilder sb = new StringBuilder(plain.length());
+            for (int i = 0; i < plain.length(); i++) {
+                char c = plain.charAt(i);
+                if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                    sb.append(c);
+                }
+            }
+            out = sb.toString();
+        }
+        synchronized (FULL_CACHE) {
+            FULL_CACHE.put(text, out);
         }
         return out;
     }

@@ -66,17 +66,9 @@ public class ShortcutCreateActivity extends JinPanelActivity {
     private String openKey = "";
     /** 标题下方那行「应用名 · 选一个页面建快捷方式」。 */
     private TextView headView;
-    /** 标题栏里的放大镜与输入框：两者同位置互相切换。 */
-    private ImageView searchItem;
-    private EditText searchInput;
+    /** 标题栏搜索入口（与耗电审计 / 正在运行共用 PanelSearchBar）。 */
+    private PanelSearchBar searchBar;
     private String query = "";
-
-    /** 搜索框是否处于展开状态（返回键、失焦收起都以它为准）。 */
-    private boolean searching;
-    /** 键盘是否刚刚是展开的：用来区分「返回关了键盘」和「本来就没开键盘」。 */
-    private boolean imeWasOpen;
-    /** 最近一次「键盘收起顺带收了搜索框」的时间，用来吞掉同一次返回。 */
-    private long imeCollapseAt;
 
     /** 命名 + 换图标的卡片：和设置页的快捷方式列表共用同一套弹窗。 */
     private final ShortcutPrompt prompt = new ShortcutPrompt(this);
@@ -121,44 +113,6 @@ public class ShortcutCreateActivity extends JinPanelActivity {
         body.addView(headView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 搜索框不放正文里：和标题栏的放大镜共用同一个位置（点一下按钮换成输入框），
-        // 正文从头到尾就只有列表，不因为开搜索而上下跳
-        searchInput = new EditText(this);
-        searchInput.setSingleLine(true);
-        searchInput.setHint("搜索");
-        searchInput.setTextSize(12);
-        searchInput.setMaxLines(1);
-        searchInput.setTextColor(Ui.resolve(this, Ui.TEXT_PRIMARY));
-        searchInput.setHintTextColor(Ui.color(this, R.color.text_secondary));
-        searchInput.setBackgroundResource(R.drawable.bg_field_list);
-        searchInput.setBackgroundTintList(null);
-        // 底板压到 80% 不透明，和首页壁纸下卡片的口径一致（同一套 mutate().setAlpha）
-        applyFieldAlpha();
-        searchInput.setCompoundDrawablesRelativeWithIntrinsicBounds(
-                R.drawable.ic_sc_search, 0, 0, 0);
-        searchInput.setCompoundDrawablePadding(Ui.dp(this, 6));
-        searchInput.setCompoundDrawableTintList(
-                ColorStateList.valueOf(Ui.color(this, R.color.text_secondary)));
-        searchInput.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
-        searchInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        searchInput.setVisibility(View.GONE);
-        searchInput.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int a, int b, int c) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                query = s == null ? "" : s.toString();
-                render();
-            }
-        });
-
         listBox = new LinearLayout(this);
         listBox.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
@@ -166,145 +120,20 @@ public class ShortcutCreateActivity extends JinPanelActivity {
         llp.topMargin = Ui.dp(this, 6);
         body.addView(listBox, llp);
 
-        addSearchButton();
-        load();
-    }
-
-    /** 标题栏右上角（关闭按钮左边）挂一个放大镜：点开就在标题下方展开搜索框。 */
-    private void addSearchButton() {
-        View title = findViewById(R.id.panel_title);
-        if (title == null || !(title.getParent() instanceof ViewGroup)) {
-            return;
-        }
-        final ViewGroup bar = (ViewGroup) title.getParent();
-        ImageView search = new ImageView(this);
-        search.setImageResource(R.drawable.ic_search);
-        search.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        // 和右边的关闭 × 完全对齐：同 40dp 方框、同 11dp 内边距（图形 18dp）、同 text_secondary 色
-        search.setImageTintList(ColorStateList.valueOf(Ui.resolve(this, Ui.TEXT_SECONDARY)));
-        android.util.TypedValue tv = new android.util.TypedValue();
-        if (getTheme().resolveAttribute(
-                android.R.attr.selectableItemBackgroundBorderless, tv, true)) {
-            search.setBackgroundResource(tv.resourceId);
-        }
-        int box = Ui.dp(this, 40);
-        int pad = Ui.dp(this, 11);
-        search.setPadding(pad, pad, pad, pad);
-        final LinearLayout.LayoutParams buttonLp = new LinearLayout.LayoutParams(box, box);
-        // 关掉按钮是这一行的最后一个，插在它前面
-        final int index = Math.max(0, bar.getChildCount() - 1);
-        bar.addView(search, index, buttonLp);
-
-        // 输入框和放大镜占同一个位置：宽 132dp、高 28dp（和放大镜同高会显得笨），点放大镜就换成它
-        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
-                Ui.dp(this, 132), Ui.dp(this, 28));
-        inputLp.gravity = android.view.Gravity.CENTER_VERTICAL;
-        inputLp.rightMargin = Ui.dp(this, 3);
-        bar.addView(searchInput, index + 1, inputLp);
-
-        searchItem = search;
-        search.setOnClickListener(v -> toggleSearch());
-
-        // 搜索时按返回，系统先把键盘收掉、这一次不会走到 onBackPressed。
-        // 监听窗口高度变化：键盘一收起，就把搜索框一起收回去，用户按一次就回到列表。
-        final View root = getWindow() == null ? null : getWindow().getDecorView();
-        if (root != null) {
-            root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-                if (!searching) {
-                    return;
-                }
-                android.graphics.Rect r = new android.graphics.Rect();
-                root.getWindowVisibleDisplayFrame(r);
-                int hidden = root.getRootView().getHeight() - r.bottom;
-                boolean imeOpen = hidden > root.getRootView().getHeight() * 0.15f;
-                if (imeOpen) {
-                    imeWasOpen = true;
-                } else if (imeWasOpen) {
-                    imeWasOpen = false;
-                    imeCollapseAt = android.os.SystemClock.elapsedRealtime();
-                    collapseSearch();
-                }
-            });
-        }
-        // 失焦且没输内容时自动收回去，省得一直占着标题栏。
-        // 只在「已经在搜索」之后才认这个事件：输入框刚显示时的那次失焦不能算。
-        searchInput.setOnFocusChangeListener((v, hasFocus) -> {
-            applyFieldAlpha();
-            if (!hasFocus && searching && (searchInput.getText() == null
-                    || searchInput.getText().toString().trim().isEmpty())) {
-                collapseSearch();
-            }
+        searchBar = PanelSearchBar.install(this, q -> {
+            query = q == null ? "" : q.trim().toLowerCase(Locale.US);
+            render();
         });
-    }
-
-    /** 搜索框底板按 80% 不透明：和首页壁纸下半透明底板同一口径（255 * 80 / 100）。 */
-    private void applyFieldAlpha() {
-        if (searchInput == null) {
-            return;
-        }
-        android.graphics.drawable.Drawable bg = searchInput.getBackground();
-        if (bg == null) {
-            return;
-        }
-        bg = bg.mutate();
-        bg.setAlpha(Math.round(255f * 80f / 100f));
-        searchInput.setBackground(bg);
-    }
-
-    /** 放大镜 ↔ 输入框就地切换（参考「创作」页的搜索：两者同位置，不额外占一行）。 */
-    private void toggleSearch() {
-        if (searchInput == null || searchItem == null) {
-            return;
-        }
-        if (searchInput.getVisibility() == View.VISIBLE) {
-            collapseSearch();
-            return;
-        }
-        searching = true;
-        imeWasOpen = false;
-        searchItem.setVisibility(View.GONE);
-        searchInput.setVisibility(View.VISIBLE);
-        applyFieldAlpha();
-        // 等这一帧布局完成再抢焦点，否则刚变 VISIBLE 的子 View 拿不到焦点
-        searchInput.postDelayed(() -> {
-            searchInput.requestFocus();
-            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            if (imm != null) {
-                imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT);
-            }
-        }, 80);
+        load();
     }
 
     /** 返回键：搜索框开着就先收起来，而不是直接把整个面板关掉。 */
     @Override
     public void onBackPressed() {
-        // 同一次返回：键盘刚收起时已经顺手把搜索框收了，不要再关一层页面
-        if (android.os.SystemClock.elapsedRealtime() - imeCollapseAt < 500) {
-            return;
-        }
-        if (searchInput != null && searchInput.getVisibility() == View.VISIBLE) {
-            collapseSearch();
+        if (searchBar != null && searchBar.onBack()) {
             return;
         }
         super.onBackPressed();
-    }
-
-    private void collapseSearch() {
-        if (searchInput == null || searchItem == null) {
-            return;
-        }
-        searching = false;
-        searchInput.setVisibility(View.GONE);
-        searchItem.setVisibility(View.VISIBLE);
-        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
-        }
-        if (!query.isEmpty()) {
-            query = "";
-            searchInput.setText("");
-            render();
-        }
     }
 
     private void load() {
@@ -403,11 +232,11 @@ public class ShortcutCreateActivity extends JinPanelActivity {
         }
     }
 
-    /** 搜索命中：页面名、Activity 短名、完整组件名都算。 */
+    /** 搜索命中：页面名（含拼音首字母/全拼）、Activity 短名、完整组件名都算。 */
     private boolean matches(Page p, String q) {
-        String title = p.label == null ? "" : p.label.toLowerCase(Locale.US);
         String cls = p.cls == null ? "" : p.cls.toLowerCase(Locale.US);
-        return title.contains(q) || cls.contains(q) || shortCls(p.cls).toLowerCase(Locale.US).contains(q);
+        return com.jin.freeze.core.SearchMatch.matchesText(p.label, q)
+                || cls.contains(q) || shortCls(p.cls).toLowerCase(Locale.US).contains(q);
     }
 
     /** 当前特权通道叫法（Root / Shizuku / Dhizuku）；没有通道返回空串。 */

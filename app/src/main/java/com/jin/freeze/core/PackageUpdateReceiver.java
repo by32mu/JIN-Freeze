@@ -1,5 +1,13 @@
 package com.jin.freeze.core;
 
+import com.jin.freeze.core.dhizuku.DhizukuGate;
+import com.jin.freeze.core.sync.FreezeSync;
+
+import com.jin.freeze.core.lsp.SwipeFreeze;
+
+import com.jin.freeze.core.lsp.LspStatus;
+
+
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.BroadcastReceiver;
@@ -27,6 +35,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import com.jin.freeze.core.auth.root.RootFastLite;
+import com.jin.freeze.core.auth.root.RootFreeze;
 
 /**
  * 应用更新后重新压制：列表里原本处于冻结/暂停状态的应用被覆盖安装后，
@@ -44,6 +54,7 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
     public static final String KEY_ENABLED = "refreeze_on_update";
     /** 已压制快照：JSON，key=实例键，value=上次记录时的 package lastUpdateTime。 */
     private static final String KEY_SNAPSHOT = "refreeze_suppressed_times";
+
     private static final String KEY_SNAPSHOT_DIRTY = "refreeze_snapshot_dirty";
     private static final String KEY_LAST_MAINTAIN = "refreeze_last_maintain";
     private static final String KEY_LAST_KEYS = "refreeze_last_keys";
@@ -83,7 +94,7 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
             on = false; // Dhizuku 下禁止开启
         }
         prefs(app).edit().putBoolean(KEY_ENABLED, on).apply();
-        com.jin.freeze.core.SwipeFreeze.syncAsync(app);
+        com.jin.freeze.core.sync.FreezeSync.syncAsync(app);
         if (on) {
             registerReceiverIfNeeded(app);
             scheduleJob(app);
@@ -214,7 +225,7 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
             if (!cur.equals(next)) {
                 saveSnapshotLocked(app, next);
                 sMutationSeq++;
-                com.jin.freeze.core.SwipeFreeze.syncAsync(app);
+                com.jin.freeze.core.sync.FreezeSync.syncAsync(app);
             }
         }
     }
@@ -334,7 +345,7 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
                 m.put(key, t);
                 saveSnapshotLocked(c, m);
                 sMutationSeq++;
-                com.jin.freeze.core.SwipeFreeze.syncAsync(c);
+                com.jin.freeze.core.sync.FreezeSync.syncAsync(c);
             }
         }
     }
@@ -348,7 +359,7 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
             if (m.remove(key) != null) {
                 saveSnapshotLocked(c, m);
                 sMutationSeq++;
-                com.jin.freeze.core.SwipeFreeze.syncAsync(c);
+                com.jin.freeze.core.sync.FreezeSync.syncAsync(c);
             }
         }
     }
@@ -548,10 +559,10 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
         if (pending.isEmpty()) {
             return false;
         }
-        if (com.jin.freeze.core.SwipeFreeze.refreezeUpdateActive()) {
+        if (com.jin.freeze.core.lsp.LspStatus.refreezeUpdateActive()) {
             return false; // LSPosed system_server hook 已在原生处理，不再走 shell 补压
         }
-        if (com.jin.freeze.core.RootFastLite.rootFlashDaemonRefreezeActive(c)) {
+        if (com.jin.freeze.core.auth.root.RootFastLite.rootFlashDaemonRefreezeActive(c)) {
             return false; // RootFlash 守护进程已接管更新监听与补压
         }
         boolean globalPause = prefs(c).getBoolean(KEY_KEEP_LAUNCHER_ICON, false);
@@ -568,8 +579,8 @@ public final class PackageUpdateReceiver extends BroadcastReceiver {
                     ok = r == null || r.code == 0;
                 } else {
                     int userId = userIdPart(key);
-                    PrivShell.Result r = PrivShell.exec(
-                            "pm disable-user --user " + userId + " " + pkg, 20);
+                    String base = "pm disable-user --user " + userId + " " + pkg;
+                    PrivShell.Result r = RootFreeze.execPm(c, pkg, userId, true, base, 20).result;
                     if (r != null && r.code == 0 && !SuspendSupport.romBlocked(r.out)) {
                         FreezeListStore.clearRomLocked(c, pkg);
                         ok = true;

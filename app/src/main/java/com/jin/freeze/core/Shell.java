@@ -23,14 +23,8 @@ public final class Shell {
             this.timeout = timeout;
         }
 
-        public boolean ok() {
-            return code == 0;
-        }
     }
 
-    public static Result exec(String cmd) {
-        return exec(cmd, 20);
-    }
 
     public static Result exec(String cmd, int timeoutSeconds) {
         return run(new String[]{"su", "-c", cmd}, timeoutSeconds);
@@ -84,9 +78,4 @@ public final class Shell {
         }
     }
 
-    /** 命令是否可用（例如 magisk / ksud）。 */
-    public static boolean commandExists(String name) {
-        Result r = exec("command -v " + name + " >/dev/null 2>&1; echo $?", 10);
-        return "0".equals(r.out.trim());
-    }
 }

@@ -178,11 +178,18 @@ public final class ShortcutPrompt {
         input.setHint("名称");
         input.setTextColor(Ui.color(host, R.color.text_primary));
         input.setHintTextColor(Ui.color(host, R.color.text_secondary));
-        input.setPadding(0, Ui.dp(host, 8), 0, Ui.dp(host, 8));
+        // 与设置页搜索框同款圆角描边底板；不设背景会退回系统默认下划线（只有 1dp 细线）
+        input.setBackgroundResource(R.drawable.bg_settings_search);
+        input.setBackgroundTintList(null);
+        input.setGravity(Gravity.CENTER_VERTICAL);
+        input.setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 12), 0);
+        input.setMinimumHeight(Ui.dp(host, 36));
         input.setText(defaultName);
         input.setSelection(input.getText().length());
-        card.addView(input, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        inputLp.topMargin = Ui.dp(host, 6);
+        card.addView(input, inputLp);
 
         final int[] chosen = {presetSlot};
         if (withSlots) {

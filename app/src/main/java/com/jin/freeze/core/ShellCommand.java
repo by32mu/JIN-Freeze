@@ -8,8 +8,6 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.Random;
 
 /**
  * 用户自定义的 Shell 指令。
@@ -43,37 +41,8 @@ public final class ShellCommand {
         return mode == MODE_SINGLE;
     }
 
-    /** 保存前校验；返回 null 表示可以保存。 */
-    public String problem() {
-        if (name.trim().isEmpty()) {
-            return "名称不能为空";
-        }
-        if (onCommand.trim().isEmpty()) {
-            return single() ? "命令不能为空" : "开命令不能为空";
-        }
-        if (!single() && offCommand.trim().isEmpty()) {
-            return "关命令不能为空";
-        }
-        return null;
-    }
 
-    /** 列表副标题：当前状态 + 当前会执行的那条命令。 */
-    public String summary() {
-        String tail = silent ? " · 静默" : "";
-        if (single()) {
-            return "单条命令 · " + firstLine(onCommand) + tail;
-        }
-        return (state ? "已开启" : "已关闭") + " · " + firstLine(state ? onCommand : offCommand) + tail;
-    }
 
-    private static String firstLine(String s) {
-        String t = s == null ? "" : s.trim();
-        int nl = t.indexOf('\n');
-        if (nl >= 0) {
-            t = t.substring(0, nl);
-        }
-        return t.length() > 60 ? t.substring(0, 60) + "…" : t;
-    }
 
     // ==================== 存取 ====================
 
@@ -157,20 +126,7 @@ public final class ShellCommand {
         save(c, all);
     }
 
-    public static void remove(Context c, String id) {
-        List<ShellCommand> all = list(c);
-        for (int i = 0; i < all.size(); i++) {
-            if (all.get(i).id.equals(id)) {
-                all.remove(i);
-                break;
-            }
-        }
-        save(c, all);
-    }
 
-    public static String newId() {
-        return String.format(Locale.US, "%08x", new Random().nextInt());
-    }
 
     // ==================== 执行 ====================
 

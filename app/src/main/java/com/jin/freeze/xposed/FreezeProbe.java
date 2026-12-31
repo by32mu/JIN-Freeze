@@ -1,5 +1,8 @@
 package com.jin.freeze.xposed;
 
+import com.jin.freeze.xposed.runtime.HookKit;
+import com.jin.freeze.xposed.runtime.ThawStats;
+
 import java.lang.reflect.Method;
 import java.util.Locale;
 
@@ -13,7 +16,7 @@ import java.util.Locale;
  *
  * GreezeManagerService#thaw 的回调喂给 ThawStats，作为「系统解冻次数」的唯一数据源。
  */
-final class FreezeProbe {
+public final class FreezeProbe {
 
     private static boolean installed;
 
