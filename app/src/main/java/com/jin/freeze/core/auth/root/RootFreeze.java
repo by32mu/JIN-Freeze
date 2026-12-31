@@ -60,7 +60,8 @@ public final class RootFreeze {
             return false;
         }
         try {
-            ApplicationInfo ai = c.getPackageManager().getApplicationInfo(pkg, 0);
+            ApplicationInfo ai = c.getPackageManager().getApplicationInfo(pkg,
+                    PackageManager.MATCH_UNINSTALLED_PACKAGES);
             return (ai.flags & (ApplicationInfo.FLAG_SYSTEM
                     | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
         } catch (PackageManager.NameNotFoundException | RuntimeException e) {

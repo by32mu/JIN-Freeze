@@ -37,6 +37,7 @@ public final class HideSupport {
     public static final String PREFS = "freeze_list";
     public static final String KEY_MODE = "hide_mode";
     public static final String KEY_KEYS = "hide_keys";
+    private static final String KEY_CLONE_PRE_DISABLED = "hide_clone_pre_disabled";
 
     /** ApplicationInfo.PRIVATE_FLAG_HIDDEN */
     private static final int PRIVATE_FLAG_HIDDEN = 1;
@@ -310,7 +311,11 @@ public final class HideSupport {
     private static Result apply(Context c, String pkg, int userId, boolean hidden, boolean keepIntent) {
         PrivShell.Mode mode = PrivShell.mode();
         Result r;
-        if (mode == PrivShell.Mode.ROOT) {
+        if (userId != 0 && (mode == PrivShell.Mode.ROOT || mode == PrivShell.Mode.SHIZUKU)) {
+            // 双开/分身走 pm hide --user 999 会被部分 ROM 当成移除双开（直接卸载分身），
+            // 改用与冻结相同的 disable-user 通道实现隐藏：桌面不显示但仍保留双开与数据。
+            r = cloneApply(c, pkg, userId, hidden, keepIntent, mode);
+        } else if (mode == PrivShell.Mode.ROOT) {
             r = rootApply(c, pkg, userId, hidden);
         } else if (mode == PrivShell.Mode.SHIZUKU) {
             r = ShizukuHide.apply(c, pkg, userId, hidden);
@@ -323,6 +328,68 @@ public final class HideSupport {
             remember(c, pkg, userId, hidden);
         }
         return r;
+    }
+
+    /** 双开/分身专用隐藏：不走 pm hide，改用 disable-user 停用/启用，避免被 ROM 当成卸载双开。 */
+    private static Result cloneApply(Context c, String pkg, int userId, boolean hidden,
+                                     boolean keepIntent, PrivShell.Mode mode) {
+        String channel = mode == PrivShell.Mode.ROOT ? "root" : "shizuku";
+        String key = key(pkg, userId);
+        if (hidden) {
+            if (isDisabledForUser(pkg, userId)) {
+                Set<String> markers = clonePreDisabled(c);
+                if (markers.add(key)) {
+                    prefs(c).edit().putStringSet(KEY_CLONE_PRE_DISABLED, markers).apply();
+                }
+            }
+            return execClonePm("pm disable-user --user " + userId + " " + pkg, channel);
+        }
+        Result r = execClonePm("pm enable --user " + userId + " " + pkg, channel);
+        if (!r.ok) {
+            return r;
+        }
+        if (!keepIntent) {
+            Set<String> markers = clonePreDisabled(c);
+            if (markers.remove(key)) {
+                prefs(c).edit().putStringSet(KEY_CLONE_PRE_DISABLED, markers).apply();
+                // 隐藏前本来就处于冻结态：取消隐藏后恢复冻结，不悄悄解冻
+                PrivShell.exec("pm disable-user --user " + userId + " " + pkg
+                        + " >/dev/null 2>&1", 20);
+            }
+        }
+        return r;
+    }
+
+    private static Result execClonePm(String cmd, String channel) {
+        PrivShell.Result r = PrivShell.exec(cmd, 20);
+        if (r == null) {
+            return new Result(false, "命令没有返回", channel, cmd);
+        }
+        String out = r.out == null ? "" : r.out;
+        boolean bad = out.contains("Exception") || out.contains("Error:") || out.contains("error:");
+        if (r.code != 0 || bad) {
+            return new Result(false, firstLine(out), channel, cmd);
+        }
+        return new Result(true, "", channel, cmd);
+    }
+
+    private static boolean isDisabledForUser(String pkg, int userId) {
+        PrivShell.Result r = PrivShell.exec("pm list packages -d --user " + userId, 20);
+        if (r == null || r.out == null) {
+            return false;
+        }
+        String target = "package:" + pkg;
+        for (String line : r.out.split("\\n")) {
+            if (target.equals(line.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Set<String> clonePreDisabled(Context c) {
+        Set<String> old = prefs(c).getStringSet(KEY_CLONE_PRE_DISABLED, null);
+        return old == null ? new HashSet<>() : new HashSet<>(old);
     }
 
     private static Result rootApply(Context c, String pkg, int userId, boolean hidden) {
@@ -340,6 +407,11 @@ public final class HideSupport {
         boolean bad = out.contains("Exception") || out.contains("Error:") || out.contains("error:");
         if (r.code != 0 || bad) {
             return new Result(false, firstLine(out), "root", cmd);
+        }
+        // 分身用户的隐藏位系统不对外暴露，不能用账本反查校验（账本要成功后才会写入）；
+        // 命令成功即视为成功，避免取消隐藏也被误判成「系统未接受隐藏状态变更」。
+        if (userId != 0) {
+            return new Result(true, "", "root", cmd);
         }
         // 只看系统隐藏位：账本里的「隐藏意图」不参与这次真值校验，
         // 否则带意图的应用永远撤不掉（会被误判成系统没接受）

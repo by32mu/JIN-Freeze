@@ -349,6 +349,12 @@ public final class QueryShield {
             if (!isDisabledByUser(pkg, userId)) {
                 continue;
             }
+            // 桌面始终显示按分组执行：桌面扫描只补回勾选分组命中的应用，
+            // 未命中的冻结应用保持隐藏；隐藏项永远不补回桌面，网页免解链/定向链接不受限制。
+            if (desktopScan && (JinHookConfig.hiddenIntent(pkg, userId)
+                    || !JinHookConfig.launcherShowFor(pkg, userId))) {
+                continue;
+            }
             ArrayList<Object> group = groups.get(pkg);
             if (group == null) {
                 group = new ArrayList<>(1);
@@ -588,8 +594,13 @@ public final class QueryShield {
         }
         if (isLauncherScan(intent) && !(intent != null && intent.getPackage() != null
                 && JinHookConfig.linkThawEnabled())) {
-            // 桌面：显示开关开 → 伪造启用态；关 → 保持 2.10.44 的隐藏语义（返回 null）
+            // 桌面：显示开关开 → 仅对勾选分组命中的应用伪造启用态，未命中保持隐藏；
+            // 关 → 保持 2.10.44 的隐藏语义（返回 null）
             if (JinHookConfig.launcherShowEnabled()) {
+                if (JinHookConfig.hiddenIntent(pkg, userId)
+                        || !JinHookConfig.launcherShowFor(pkg, userId)) {
+                    return null;
+                }
                 if (isDisabledByUser(pkg, userId)) {
                     QueryShieldInfo.fakeEnabled(result);
                 }

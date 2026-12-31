@@ -431,10 +431,12 @@ public final class LauncherHideHook {
         java.util.Set<Integer> remove = new java.util.TreeSet<>();
         for (Map.Entry<String, List<Integer>> e : managed.entrySet()) {
             List<Integer> idxs = e.getValue();
-            // 整包剔除（在桌面隐藏）只作用于已暂停的名单应用：
-            // disable-user 的应用桌面本来就查不到，无需过滤；按分组执行时只放行勾选分组命中的应用
-            if ((!show || !JinHookConfig.launcherShowFor(e.getKey(), userId))
-                    && isManagedFrozen(e.getKey(), userId)) {
+            // 整包剔除（在桌面隐藏）作用于已暂停或已停用的名单应用：
+            // 按分组执行时只放行勾选分组命中的应用；未命中的即使走 disable-user 冻结也要隐藏
+            if ((JinHookConfig.hiddenIntent(e.getKey(), userId)
+                    || !show || !JinHookConfig.launcherShowFor(e.getKey(), userId))
+                    && (isManagedFrozen(e.getKey(), userId)
+                    || isDisabledForUser(e.getKey(), userId))) {
                 remove.addAll(idxs);
                 continue;
             }
@@ -492,7 +494,10 @@ public final class LauncherHideHook {
      * 名单匹配用实例键（pkg / pkg@uid），主用户纯包名即可命中。
      */
     private static boolean shouldHide(String pkg, int userId) {
-        return !JinHookConfig.launcherShowFor(pkg, userId) && isManagedFrozen(pkg, userId);
+        return (JinHookConfig.hiddenIntent(pkg, userId)
+                || !JinHookConfig.launcherShowFor(pkg, userId))
+                && (isManagedFrozen(pkg, userId)
+                || (isManaged(pkg, userId) && isDisabledForUser(pkg, userId)));
     }
 
     /** 在凚名单里（不看冻结方式）：入口去重对这个交集无条件生效。 */

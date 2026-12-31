@@ -2413,6 +2413,8 @@ if ("running_cpu".equals(id) || "running_mem".equals(id)) {
                 __jinHost.autoOpt675_1(ai, hidden, it, key, pkg, pm, suspended, userId);
             } catch (Exception e) {
                 it.label = pkg;
+                it.system = (ai.flags & (ApplicationInfo.FLAG_SYSTEM
+                        | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
                 it.hidden = hidden.contains(key);
                 it.hiddenOn = HideSupport.systemHiddenOne(__jinHost, pkg, userId, ai);
                 it.frozen = it.hidden && it.hiddenOn;

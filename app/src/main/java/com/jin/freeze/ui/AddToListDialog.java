@@ -147,8 +147,10 @@ public final class AddToListDialog {
     private static boolean isSystemApp(Context c, String pkg) {
         try {
             android.content.pm.ApplicationInfo ai = c.getPackageManager()
-                    .getApplicationInfo(pkg, 0);
-            return (ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+                    .getApplicationInfo(pkg,
+                            android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES);
+            return (ai.flags & (android.content.pm.ApplicationInfo.FLAG_SYSTEM
+                    | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
         } catch (Exception e) {
             return false;
         }

@@ -114,8 +114,10 @@ public final class SwipeFreezeTags {
 
     public static boolean isSystemApp(Context context, String pkg) {
         try {
-            return (context.getPackageManager().getApplicationInfo(pkg, 0).flags
-                    & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+            return (context.getPackageManager().getApplicationInfo(pkg,
+                    android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES).flags
+                    & (android.content.pm.ApplicationInfo.FLAG_SYSTEM
+                    | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
         } catch (Throwable t) {
             return false;
         }

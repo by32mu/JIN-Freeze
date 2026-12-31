@@ -1420,7 +1420,8 @@ public class FreezeListActivity extends BaseActivity {
                     for (String key : normalized) {
                         boolean system = false;
                         try {
-                            ApplicationInfo ai = pm.getApplicationInfo(packagePart(key), 0);
+                            ApplicationInfo ai = pm.getApplicationInfo(packagePart(key),
+                                    PackageManager.MATCH_UNINSTALLED_PACKAGES);
                             system = (ai.flags & (ApplicationInfo.FLAG_SYSTEM
                                     | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
                         } catch (Exception ignored) {
@@ -5358,7 +5359,8 @@ public class FreezeListActivity extends BaseActivity {
     /** 系统给的应用名（不含分身后缀）；取不到时退回包名。 */
     String systemLabel(String pkgKey) {
         try {
-            ApplicationInfo ai = getPackageManager().getApplicationInfo(packagePart(pkgKey), 0);
+            ApplicationInfo ai = getPackageManager().getApplicationInfo(packagePart(pkgKey),
+                    PackageManager.MATCH_UNINSTALLED_PACKAGES);
             return getPackageManager().getApplicationLabel(ai).toString();
         } catch (Exception e) {
             return packagePart(pkgKey);
@@ -11324,7 +11326,8 @@ public class FreezeListActivity extends BaseActivity {
             return custom + suffix;
         }
         try {
-            ApplicationInfo ai = getPackageManager().getApplicationInfo(packagePart(key), 0);
+            ApplicationInfo ai = getPackageManager().getApplicationInfo(packagePart(key),
+                    PackageManager.MATCH_UNINSTALLED_PACKAGES);
             return getPackageManager().getApplicationLabel(ai) + suffix;
         } catch (Exception ignored) {
         }
@@ -12916,7 +12919,8 @@ public class FreezeListActivity extends BaseActivity {
             return false;
         }
         try {
-            ApplicationInfo ai = getPackageManager().getApplicationInfo(pkg, 0);
+            ApplicationInfo ai = getPackageManager().getApplicationInfo(pkg,
+                    PackageManager.MATCH_UNINSTALLED_PACKAGES);
             return (ai.flags & (ApplicationInfo.FLAG_SYSTEM
                     | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
         } catch (Throwable t) {

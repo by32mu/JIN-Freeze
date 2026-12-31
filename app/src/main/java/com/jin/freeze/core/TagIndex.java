@@ -255,7 +255,7 @@ public final class TagIndex {
     static boolean isSystemApp(Context c, String pkg) {
         try {
             ApplicationInfo ai = c.getPackageManager()
-                    .getApplicationInfo(pkg, PackageManager.MATCH_DISABLED_COMPONENTS);
+                    .getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES);
             return (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0
                     || (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
         } catch (Throwable t) {
