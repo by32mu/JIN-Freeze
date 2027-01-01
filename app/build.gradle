@@ -11,7 +11,7 @@ android {
         minSdk 24
         targetSdk 34
         versionCode 2701
-        versionName "V27.1-1"
+        versionName "27.1-1"
         // 只保留中英：凚自身只有中文，裁掉库里用不到的小语种，减小安装包
         resourceConfigurations += ['zh-rCN', 'zh-rTW', 'zh-rHK', 'en']
     }

@@ -42,7 +42,8 @@ import java.util.Map;
  *    且只在桌面扫描时追加——第三方桌面的全量查询靠这一步才补得到停用包
  *    （2.10.46 只补空结果，Nova 类桌面因此永远补不到，2026-12-09 回归）；
  * 2. 名单先行——先过凚名单（{@link LauncherHideHook#isManaged}），绝不探测第三方包；
- * 3. userId 只认 UserHandle.myUserId()，不从查询参数里猜。
+ * 3. userId 按本次查询参数取最后一个 int（与 LauncherHideHook 同口径），
+ *    主用户仍为 0，双开实例为 999 等。
  *
  * 失败安全：任何一步出错都维持原结果；凚名单为空直接放行（绝大多数查询零开销）。
  *
@@ -338,8 +339,8 @@ public final class QueryShield {
         if (items == null || items.isEmpty()) {
             return result;
         }
-        // 闸二：名单先行。闸三：userId 只认当前用户。
-        int userId = currentUserId();
+        // 闸二：名单先行。闸三：按本次查询参数取 userId（双开实例为 999 等）。
+        int userId = LauncherHideHook.argsUserId(args);
         LinkedHashMap<String, ArrayList<Object>> groups = new LinkedHashMap<>();
         for (Object item : items) {
             String pkg = QueryShieldInfo.itemPackage(item);
@@ -567,7 +568,7 @@ public final class QueryShield {
                 return null;
             }
             String pkg0 = QueryShieldInfo.itemPackage(second);
-            int userId = currentUserId();
+            int userId = LauncherHideHook.argsUserId(args);
             if (pkg0 == null || !LauncherHideHook.isManaged(pkg0, userId)
                     || !isDisabledByUser(pkg0, userId)) {
                 nResolveReject++;
@@ -588,7 +589,7 @@ public final class QueryShield {
         if (pkg == null) {
             return result;
         }
-        int userId = currentUserId();
+        int userId = LauncherHideHook.argsUserId(args);
         if (!LauncherHideHook.isManaged(pkg, userId)) {
             return result;
         }
@@ -690,21 +691,6 @@ public final class QueryShield {
             return false;
         }
     }
-
-    /**
-     * 当前用户 id：冻结管家这里调 UserHandle.myUserId()。绝不从查询参数里的 int 猜——
-     * vc267 就是拿错了 userId，getApplicationEnabledSetting 对普通包也回 3，
-     * 143 个正常包被判成冻结，整表重建直接把桌面搞崩。
-     */
-    private static int currentUserId() {
-        try {
-            Object r = Class.forName("android.os.UserHandle").getMethod("myUserId").invoke(null);
-            return r instanceof Integer ? (Integer) r : 0;
-        } catch (Throwable t) {
-            return 0;
-        }
-    }
-
 
     /** 桌面扫描意图 + 返回列表里做名单过滤（方向一）。 */
     private static void filter(Object result, Object[] args) {
