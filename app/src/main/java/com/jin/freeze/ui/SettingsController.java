@@ -1436,7 +1436,7 @@ final class SettingsController {
         // 底部冻结按钮模糊度：只在设了自定义壁纸时有意义。
         // 0 = 不模糊（清晰壁纸块），越大越模糊；底板透明度由「透明度」滑块单独控制
         TextView fabBlurLabel = __jinHost.createSecondaryTextLabel();
-        fabBlurLabel.setText("底部按钮模糊度：" + __jinHost.fabWpBlurPct() + "%");
+        fabBlurLabel.setText("底栏调节模糊度：" + __jinHost.fabWpBlurPct() + "%");
         SeekBar fabBlurBar = __jinHost.createSeekBarWithMax(100);
         fabBlurBar.setProgress(__jinHost.fabWpBlurPct());
         __jinHost.autoOpt695_4(fabBlurBar, fabBlurLabel);
@@ -2699,19 +2699,19 @@ final class SettingsController {
 
         TextView fabTitle = new TextView(__jinHost);
         // 暂停模式（保留桌面图标）下这块调的是暂停按钮，标题与图标一起换（2026-12-12 用户口径）
-        fabTitle.setText("底部按钮");
+        fabTitle.setText("底栏调节");
         fabTitle.setTextSize(12);
         fabTitle.setTextColor(Ui.color(__jinHost, R.color.text_primary));
         fabTitle.setPadding(0, Ui.dp(__jinHost, 12), 0, Ui.dp(__jinHost, 2));
 
         TextView xValue = __jinHost.createSecondaryTextLabel();
         TextView sizeValue = __jinHost.createSecondaryTextLabel();
-        sizeValue.setText("按钮大小：" + __jinHost.fabSizeDp + "dp");
+        sizeValue.setText("压制按钮大小：" + __jinHost.fabSizeDp + "dp");
         SeekBar fabSizeBar = __jinHost.createFabSizeSlider(sizeValue);
         TextView yValue = __jinHost.createSecondaryTextLabel();
         final Runnable refreshFabLabels = () -> {
-            xValue.setText("左右偏移：" + (__jinHost.fabDx > 0 ? "+" : "") + __jinHost.fabDx + "dp");
-            yValue.setText("距底部：" + __jinHost.fabDy + "dp");
+            xValue.setText("压制按钮左右偏移：" + (__jinHost.fabDx > 0 ? "+" : "") + __jinHost.fabDx + "dp");
+            yValue.setText("压制按钮距底部：" + __jinHost.fabDy + "dp");
         };
         SeekBar xBar = __jinHost.createFabXSlider(xValue, xMinDp, xMaxDp, refreshFabLabels);
         SeekBar yBar = __jinHost.createFabYSlider(yValue, maxLiftDp, refreshFabLabels);
@@ -4061,15 +4061,10 @@ label.setOnTouchListener(null);
 
         // 「长按列表空白处手势」已移进「手势调节」卡片里（2026-12-13 21:30 用户口径），
         // 开关本身还在 personalBody 里建，建好后挪进 gestureBody 顶部。
-        // 长按底栏打开快面板：默认关闭，关掉后长按底栏不弹面板
-        LinearLayout quickPanelBox = __jinHost.buildQuickPanelToggleRow();
+        // 「长按底栏打开快面板」已移到「底栏调节」区域。
         // 「全局美化同步」已移到「主题界面」，改名「美化同步：全局/独立」（2026-12-21）；
         // 行本身在主题界面 wpBody 里创建（globalSyncStateView 指向那里的状态字）
-        // 两个开关都进了 gestureBody（长按手势第 0 行、长按底栏第 1 行），
         // personalBody 里只放栏目头与正文
-        // 「长按底栏打开快面板」排在「长按列表空白处手势」上面（2026-12-13 21:33）
-        gestureBody.removeView(quickPanelBox);
-        gestureBody.addView(quickPanelBox, 0);
         // 「手势调节」是独立栏目（2026-12-13 21:43 用户口径）：不再挂在个性设置的正文里，
         // 否则个性设置一收，它跟着消失。这里先只留引用，等 box 里的顺序排好再单独挂上去。
         if (gestureAdjustHead.getParent() instanceof android.view.ViewGroup) {
@@ -5083,7 +5078,7 @@ __jinHost.privilegeSettingsController.showAuthModePicker(__jinHost.privTitleRefr
 
     View[] buildGestureDownSlider() {
         TextView downLabel = __jinHost.createSecondaryLabel();
-        downLabel.setText("下滑手势触发距离：" + __jinHost.gestureDownDp + "dp");
+        downLabel.setText("下滑半屏手势触发距离：" + __jinHost.gestureDownDp + "dp");
 
         SeekBar downBar = new SeekBar(__jinHost);
         __jinHost.attachSliderPreview(downBar);   // 与「搜索框透明度」同一套：按下透出、只剩这条滑块
@@ -5097,7 +5092,7 @@ __jinHost.privilegeSettingsController.showAuthModePicker(__jinHost.privTitleRefr
                 }
                 __jinHost.gestureDownDp = p;
                 __jinHost.prefs().edit().putInt(__jinHost.KEY_GESTURE_DOWN, p).apply();
-                downLabel.setText("下滑手势触发距离：" + p + "dp");
+                downLabel.setText("下滑半屏手势触发距离：" + p + "dp");
                 // 调节时在屏幕下方显示对应高度的触发区
                 __jinHost.showGestureZone("down", p);
             }
@@ -5116,7 +5111,7 @@ __jinHost.privilegeSettingsController.showAuthModePicker(__jinHost.privTitleRefr
 
     View[] buildGestureUpSlider() {
         TextView upLabel = __jinHost.createSecondaryLabel();
-        upLabel.setText("上滑手势触发距离：" + __jinHost.gestureUpDp + "dp");
+        upLabel.setText("上滑全屏手势触发距离：" + __jinHost.gestureUpDp + "dp");
 
         SeekBar upBar = new SeekBar(__jinHost);
         __jinHost.attachSliderPreview(upBar);   // 与「搜索框透明度」同一套：按下透出、只剩这条滑块
@@ -5130,7 +5125,7 @@ __jinHost.privilegeSettingsController.showAuthModePicker(__jinHost.privTitleRefr
                 }
                 __jinHost.gestureUpDp = p;
                 __jinHost.prefs().edit().putInt(__jinHost.KEY_GESTURE_UP, p).apply();
-                upLabel.setText("上滑手势触发距离：" + p + "dp");
+                upLabel.setText("上滑全屏手势触发距离：" + p + "dp");
                 // 调节时在屏幕上方显示对应高度的触发区
                 __jinHost.showGestureZone("up", p);
             }
@@ -5514,7 +5509,7 @@ __jinHost.privilegeSettingsController.showAuthModePicker(__jinHost.privTitleRefr
                 if (!fromUser) {
                     return;
                 }
-                fabBlurLabel.setText("底部按钮模糊度：" + p + "%");
+                fabBlurLabel.setText("底栏调节模糊度：" + p + "%");
                 __jinHost.prefs().edit().putInt(__jinHost.lk(__jinHost.KEY_FAB_WP_BLUR), p).apply();
                 // 拖动时实时重建磨砂底并刷新按钮
                 __jinHost.buildFabBlurSource();
@@ -5715,7 +5710,7 @@ __jinHost.privilegeSettingsController.showAuthModePicker(__jinHost.privTitleRefr
                 if (__jinHost.prefs().getBoolean(__jinHost.KEY_GLOBAL_THEME, true)) {
                     __jinHost.prefs().edit().putInt(__jinHost.otherKey(__jinHost.KEY_FAB_SIZE), __jinHost.fabSizeDp).apply();
                 }
-                sizeValue.setText("按钮大小：" + __jinHost.fabSizeDp + "dp");
+                sizeValue.setText("压制按钮大小：" + __jinHost.fabSizeDp + "dp");
                 __jinHost.applyFabSize();
                 __jinHost.fabGroup.post(__jinHost::applyFabPosition);
                 // 按钮变大/变小会改变上沿，展开范围随之上限实时跟着走

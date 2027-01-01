@@ -424,23 +424,35 @@ final class QuickPanelController {
     }
 
     LinearLayout buildQuickPanelToggleRow() {
-        LinearLayout quickPanelBox = __jinHost.okRow(R.drawable.ic_qp_hold_bar,
-            "长按底栏打开快面板", "关闭后长按底栏不再弹出快面板",
-            __jinHost.quickPanelEnabled ? "已开启" : "已关闭",
-            __jinHost.quickPanelEnabled ? Ui.color(__jinHost, R.color.blue) : null, v -> {
-                __jinHost.quickPanelEnabled = !__jinHost.quickPanelEnabled;
-                __jinHost.prefs().edit().putBoolean(__jinHost.KEY_QUICK_PANEL_ENABLED,
-                        __jinHost.quickPanelEnabled).apply();
-                __jinHost.okSetValue(v, __jinHost.quickPanelEnabled, null);
-                if (!__jinHost.quickPanelEnabled) {
-                    __jinHost.cancelQuickPanelArm();
-                }
-            });
+        final TextView[] stateRef = new TextView[1];
+        LinearLayout row = __jinHost.subLinkRow("底栏空白处长按",
+                __jinHost.quickPanelEnabled ? "快面板" : "未设置", stateRef);
+        final TextView state = stateRef[0];
+        row.setOnClickListener(v -> __jinHost.showRadioChoiceDialog("底栏空白处长按",
+                null,
+                new String[]{"未设置", "快面板"},
+                null,
+                __jinHost.quickPanelEnabled ? 1 : 0,
+                (dialog, which) -> {
+                    dialog.dismiss();
+                    boolean on = which == 1;
+                    __jinHost.quickPanelEnabled = on;
+                    __jinHost.prefs().edit().putBoolean(__jinHost.KEY_QUICK_PANEL_ENABLED,
+                            on).apply();
+                    if (state != null) {
+                        state.setText(on ? "快面板" : "未设置");
+                    }
+                    if (!on) {
+                        __jinHost.cancelQuickPanelArm();
+                    }
+                }));
+        __jinHost.addSubRowArrow(row);
+        __jinHost.okRowSpacing98Arrow(row);
         if (!__jinHost.geekMode) {
-            // 普通模式快面板入口收起，手势功能里「长按底栏打开快面板」同步隐藏
-            __jinHost.hideNormalModeSettingsView(quickPanelBox);
+            // 普通模式快面板入口收起，「底栏空白处长按」同步隐藏
+            __jinHost.hideNormalModeSettingsView(row);
         }
-        return quickPanelBox;
+        return row;
     }
 
     android.app.Dialog createQuickPanelDialog(FrameLayout root, FrameLayout shell, final android.app.Dialog[] qpHolder) {
@@ -466,7 +478,7 @@ final class QuickPanelController {
             case "icon_group":
                 return "列表应用";
             case "fab_group":
-                return "底部按钮";
+                return "底栏调节";
             case "gesture_group":
                 return "手势调节";
             case "wallpaper_group":
@@ -1020,17 +1032,17 @@ final class QuickPanelController {
             case "columns":
                 return "列数";
             case "fab_size":
-                return "按钮大小";
+                return "压制按钮大小";
             case "fab_dx":
-                return "左右偏移";
+                return "压制按钮左右偏移";
             case "fab_dy":
-                return "距底部";
+                return "压制按钮距底部";
             case "fab_alpha":
                 return "透明度";
             case "gesture_up":
-                return "上滑手势触发距离";
+                return "上滑全屏手势触发距离";
             case "gesture_down":
-                return "下滑手势触发距离";
+                return "下滑半屏手势触发距离";
             case "edge_left":
                 return "屏幕左边缘靠内触发手势距离";
             case "edge_right":
@@ -1138,7 +1150,7 @@ final class QuickPanelController {
             case "gesture_enabled":
                 return "长按列表空白处手势";
             case "quick_panel_enabled":
-                return "长按底栏打开快面板";
+                return "底栏空白处长按";
             case "edge_only":
                 return "仅在屏幕边缘触发上下滑";
             default:

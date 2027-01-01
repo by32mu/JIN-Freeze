@@ -746,12 +746,11 @@ final class AppearanceController {
         boolean dhizukuCh = com.jin.freeze.core.dhizuku.DhizukuGate.only(__jinHost)
                 || com.jin.freeze.core.AuthMode.DHIZUKU.equals(
                         com.jin.freeze.core.AuthMode.get(__jinHost));
+        final String closing = __jinHost.normalModeClosingText();
         if (dhizukuCh) {
-            __jinHost.compactOnboardingCard("选择执行方式",
-                    "先把名单内应用统一转成暂停方式：\n"
-                            + "· 暂停 = 图标保留并置灰，可在桌面点击后左下角继续打开。\n"
-                            + "选完立即把名单内应用全部转成该模式。",
-                    new String[]{"暂停", "取消"},
+            __jinHost.compactOnboardingCard("请选择普通模式的压制模式",
+                    closing,
+                    new String[]{"暂停模式", "取消"},
                     new Runnable[]{
                             () -> __jinHost.switchToNormal(true, after),
                             null
@@ -760,12 +759,9 @@ final class AppearanceController {
                     });
             return;
         }
-        __jinHost.compactOnboardingCard("选择执行方式",
-                "先定一个统一的执行方式，把名单内应用一次性转过去（之后仍可逐个互转）：\n"
-                        + "· 暂停 = 图标保留并置灰，可在桌面点击后左下角继续打开；\n"
-                        + "· 冻结 = 图标从桌面消失，仍在冻结列表打开。\n"
-                        + "选完立即把名单内应用全部转成该模式。",
-                new String[]{"暂停", "冻结", "取消"},
+        __jinHost.compactOnboardingCard("请选择普通模式的压制模式",
+                closing,
+                new String[]{"暂停模式", "冻结模式", "取消"},
                 new Runnable[]{
                         () -> __jinHost.switchToNormal(true, after),
                         () -> __jinHost.switchToNormal(false, after),

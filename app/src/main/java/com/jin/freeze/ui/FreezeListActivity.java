@@ -232,6 +232,8 @@ public class FreezeListActivity extends BaseActivity {
     static final String KEY_BOTTOM_LEFT_ACTION = "bottom_left_action";
     static final int BOTTOM_LEFT_ACTION_ADD = 0;
     static final int BOTTOM_LEFT_ACTION_SEARCH = 1;
+    /** 底栏右下角长按：默认开启「一键展开设置与全部栏目」。 */
+    static final String KEY_BOTTOM_RIGHT_LONG_EXPAND = "bottom_right_long_expand";
     private static final String KEY_UNFROZEN_RECENTS_ORDER = "unfrozen_recents_order";
     private static final String KEY_UNFROZEN_RECENTS_COLLAPSED = "unfrozen_recents_collapsed";
     private static final String KEY_UNFROZEN_RECENTS_DOCK_X = "unfrozen_recents_dock_x";
@@ -1596,6 +1598,9 @@ public class FreezeListActivity extends BaseActivity {
             // 长按设置按钮：面板回到默认位置，并把所有分组一键展开
             settingsBtn.setOnLongClickListener(v -> {
                 if (settingsDialog != null && settingsDialog.isShowing()) {
+                    return true;
+                }
+                if (settingsBtn.getId() == R.id.layout && !bottomRightLongExpand()) {
                     return true;
                 }
                 showLayoutDialogAtDefault();
@@ -6560,7 +6565,7 @@ public class FreezeListActivity extends BaseActivity {
 
     /** 「底部按钮仅压/解当前分组页」标题。 */
     String batchTabOnlyLabel() {
-        return "底部按钮仅压/解当前分组";
+        return "底栏调节仅压/解当前分组";
     }
 
 
@@ -7177,9 +7182,11 @@ public class FreezeListActivity extends BaseActivity {
     /** @param after 切完之后要做的事（首次引导用它接「模式说明」弹窗，避免两张卡片叠在一起）。 */
     private void applyGeekMode(boolean geek, Runnable after) {
         final boolean settingsOpen = settingsDialog != null;
-        if (!geek && geekMode && !migratePool().isEmpty()) {
-            showIconModeForNormal(after);
-            return;
+        if (!geek && geekMode) {
+            if (!migratePool().isEmpty() || !normalModeClosingText().isEmpty()) {
+                showIconModeForNormal(after);
+                return;
+            }
         }
         commitGeekMode(geek);
         if (settingsOpen && geek) {
@@ -7206,8 +7213,6 @@ public class FreezeListActivity extends BaseActivity {
      * 进度卡片紧接着浮出来，一步到位。
      */
     void switchToNormal(boolean pause, Runnable after) {
-        // 先算出「快面板里会被暂时收起的条目」，切完再提示用户：记录不删，切回极客自动恢复
-        final String hidden = quickPanelHiddenInNormalText();
         commitGeekMode(false);
         // 收起动画走完这一帧就开跑，不再等设置页重建
         main.post(() -> {
@@ -7218,13 +7223,28 @@ public class FreezeListActivity extends BaseActivity {
             if (after != null) {
                 after.run();
             }
-            if (!hidden.isEmpty()) {
-                main.postDelayed(() -> compactCard("快面板已精简",
-                        "普通模式下快面板暂时不显示：" + hidden + "。\n"
-                                + "添加记录不会删除，切回极客模式后原样恢复。",
-                        null, new String[]{"知道了"}, new Runnable[]{null}), 600);
-            }
         });
+    }
+
+    /** 切普通模式时在当前「选择执行方式」卡片顶部提示：已开启且将被关闭/收起的项目。 */
+    String normalModeClosingText() {
+        String features = com.jin.freeze.core.lsp.GeekOnlyTogglePolicy.activeFeatureSummary(this);
+        String hidden = quickPanelHiddenInNormalText();
+        if (features.isEmpty() && hidden.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder("切换普通模式后，以下已开启功能将关闭：\n");
+        if (!features.isEmpty()) {
+            sb.append(features);
+        }
+        if (!hidden.isEmpty()) {
+            sb.append("· 快面板暂时不显示：").append(hidden).append('\n');
+        }
+        // 去掉末尾换行，避免弹窗正文与按钮之间多出空白行
+        while (sb.length() > 0 && sb.charAt(sb.length() - 1) == '\n') {
+            sb.setLength(sb.length() - 1);
+        }
+        return sb.toString();
     }
 
     /** 当前快面板记录里、切到普通模式后会被过滤掉的条目名；空串表示一条都没有。 */
@@ -14495,6 +14515,9 @@ public class FreezeListActivity extends BaseActivity {
             boolean keepLauncherIcon) {
         // 按钮大小/偏移收进这一层，标题右侧箭头负责折叠
         final LinearLayout fabBody = createVerticalBox();
+        fabBody.addView(buildBottomLeftActionRow());
+        fabBody.addView(buildBottomRightLongPressRow());
+        fabBody.addView(buildQuickPanelToggleRow());
         fabBody.addView(sizeValue);
         fabBody.addView(fabSizeBar);
         fabBody.addView(xValue);
@@ -26773,7 +26796,7 @@ if (restoreAwaitAccess) {
     }
 
     private String bottomLeftActionName(int action) {
-        return action == BOTTOM_LEFT_ACTION_SEARCH ? "搜索列表应用" : "添加应用";
+        return action == BOTTOM_LEFT_ACTION_SEARCH ? "快捷搜索列表应用" : "选择应用添加功能";
     }
 
     private void applyBottomLeftActionIcon(View btn) {
@@ -26810,17 +26833,75 @@ if (restoreAwaitAccess) {
     }
 
     private void showBottomLeftActionDialog() {
+        showBottomLeftActionDialog(null);
+    }
+
+    private boolean bottomRightLongExpand() {
+        return prefs().getBoolean(KEY_BOTTOM_RIGHT_LONG_EXPAND, true);
+    }
+
+    private String bottomRightLongActionName() {
+        return bottomRightLongExpand() ? "一键展开设置与全部栏目" : "未设置";
+    }
+
+    private void showBottomLeftActionDialog(final TextView state) {
         int cur = bottomLeftAction();
-        showRadioChoiceDialog("左下角按钮功能",
-                new String[]{"添加应用", "搜索列表应用"}, null, cur,
+        showRadioChoiceDialog("底栏左下角单击",
+                "长按左下角标识，可快速切换功能；",
+                new String[]{"快捷搜索列表应用", "选择应用添加功能"},
+                new String[]{"点击底栏左下角按钮，直接搜索当前列表应用",
+                        "点击底栏左下角按钮，打开选择应用页添加应用"},
+                cur == BOTTOM_LEFT_ACTION_SEARCH ? 0 : 1,
                 (dialog, which) -> {
                     dialog.dismiss();
-                    int action = which == 1 ? BOTTOM_LEFT_ACTION_SEARCH : BOTTOM_LEFT_ACTION_ADD;
+                    int action = which == 0 ? BOTTOM_LEFT_ACTION_SEARCH : BOTTOM_LEFT_ACTION_ADD;
                     prefs().edit().putInt(KEY_BOTTOM_LEFT_ACTION, action).apply();
                     applyBottomLeftActionIcon(findViewById(R.id.panel_search));
                     applyBottomLeftActionIcon(findViewById(R.id.full_bottom_search));
-                    toast("左下角按钮已切换为「" + bottomLeftActionName(action) + "」");
+                    if (state != null) {
+                        state.setText(bottomLeftActionName(action));
+                    }
+                    toast("底栏左下角单击已切换为「" + bottomLeftActionName(action) + "」");
                 });
+    }
+
+    private void showBottomRightLongPressDialog(final TextView state) {
+        boolean enabled = bottomRightLongExpand();
+        showRadioChoiceDialog("底栏右下角长按",
+                "设置页左上角「设置」可一键折叠全部栏目",
+                new String[]{"未设置", "一键展开设置与全部栏目"},
+                null,
+                enabled ? 1 : 0,
+                (dialog, which) -> {
+                    dialog.dismiss();
+                    boolean on = which == 1;
+                    prefs().edit().putBoolean(KEY_BOTTOM_RIGHT_LONG_EXPAND, on).apply();
+                    if (state != null) {
+                        state.setText(bottomRightLongActionName());
+                    }
+                    toast("底栏右下角长按已切换为「" + bottomRightLongActionName() + "」");
+                });
+    }
+
+    private LinearLayout buildBottomLeftActionRow() {
+        final int cur = bottomLeftAction();
+        final TextView[] stateRef = new TextView[1];
+        LinearLayout row = subLinkRow("底栏左下角单击", bottomLeftActionName(cur), stateRef);
+        final TextView state = stateRef[0];
+        row.setOnClickListener(v -> showBottomLeftActionDialog(state));
+        addSubRowArrow(row);
+        okRowSpacing98Arrow(row);
+        return row;
+    }
+
+    private LinearLayout buildBottomRightLongPressRow() {
+        final TextView[] stateRef = new TextView[1];
+        LinearLayout row = subLinkRow("底栏右下角长按", bottomRightLongActionName(), stateRef);
+        final TextView state = stateRef[0];
+        row.setOnClickListener(v -> showBottomRightLongPressDialog(state));
+        addSubRowArrow(row);
+        okRowSpacing98Arrow(row);
+        return row;
     }
 
     /** 半屏搜索框是否已经随输入法弹出过；用于区分「输入法收起」与尚未弹出的 insets 回调。 */
@@ -27885,6 +27966,9 @@ if (restoreAwaitAccess) {
             fullBottomLayout.setOnClickListener(v -> showLayoutDialogExpanded());
             // 长按布局设置：与顶栏设置键同义——回默认位置并展开全部栏目
             fullBottomLayout.setOnLongClickListener(v -> {
+                if (!bottomRightLongExpand()) {
+                    return true;
+                }
                 showLayoutDialogAtDefault();
                 return true;
             });
@@ -29977,7 +30061,31 @@ if (restoreAwaitAccess) {
                 // 半屏启动优化只在半屏设置里显示（全屏设置不出现这一行），排在界面调节第一项
                 if (panelMode) {
                     itsBody.addView(buildPanelStartupAnimationRow(), 0);
+                    itsBody.addView(buildCurrentUiRow(), 1);
+                } else {
+                    itsBody.addView(buildCurrentUiRow(), 0);
                 }
+    }
+
+    private LinearLayout buildCurrentUiRow() {
+        final TextView[] stateRef = new TextView[1];
+        LinearLayout row = subLinkRow("当前界面", panelMode ? "半屏" : "全屏", stateRef);
+        final TextView state = stateRef[0];
+        row.setOnClickListener(v -> showRadioChoiceDialog("当前界面",
+                new String[]{"半屏", "全屏"},
+                new String[]{"悬浮半屏窗口，随用随收", "全屏展开列表界面"},
+                panelMode ? 0 : 1, (d, which) -> {
+                    d.dismiss();
+                    boolean toFull = which == 1;
+                    if (toFull == !panelMode) {
+                        return; // 选的就是当前形态
+                    }
+                    state.setText(toFull ? "全屏" : "半屏");
+                    switchForm(toFull);
+                }));
+        addSubRowArrow(row);
+        okRowSpacing98Arrow(row);
+        return row;
     }
 
     private String panelStartupAnimationText(int style) {
